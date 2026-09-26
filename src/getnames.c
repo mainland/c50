@@ -21,6 +21,8 @@
 /*      <http://www.gnu.org/licenses/>.					 */
 /*									 */
 /*************************************************************************/
+/* Modifications Copyright 2026 Geoffrey Mainland. */
+/* Modified 2026 by Geoffrey Mainland. */
 
 
 
@@ -34,6 +36,7 @@
 
 #include "defns.i"
 #include "extern.i"
+#include <stdint.h>
 
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -487,7 +490,7 @@ void ExplicitAtt(FILE *Nf)
 	    }
 
 	    AttValName[MaxAtt] = Alloc(v+3, String);
-	    AttValName[MaxAtt][0] = (char *) (long) v+1;
+	    AttValName[MaxAtt][0] = (String) (intptr_t) (v+1);
 	    AttValName[MaxAtt][(MaxAttVal[MaxAtt]=1)] = strdup("N/A");
 	}
 	else
@@ -616,7 +619,7 @@ void ListAttsUsed()
     {
 	if ( DefOp(D[e]) == OP_ATT )
 	{
-	    Att = (Attribute) DefSVal(D[e]);
+	    Att = (Attribute) (intptr_t) DefSVal(D[e]);
 	    if ( ! DefUses[Att] )
 	    {
 		DefUses[Att] = true;

@@ -21,6 +21,8 @@
 /*      <http://www.gnu.org/licenses/>.					 */
 /*									 */
 /*************************************************************************/
+/* Modifications Copyright 2026 Geoffrey Mainland. */
+/* Modified 2026 by Geoffrey Mainland. */
 
 
 
@@ -113,6 +115,8 @@ void PrintDistribution(Attribute Att, DiscrValue MinVal, DiscrValue MaxVal,
     DiscrValue v;
     ClassNo c;
     String Val;
+
+    (void) ValFreq;
 
     fprintf(Of, "\n\t\t\t ");
     ForEach(c, 1, MaxClass)
