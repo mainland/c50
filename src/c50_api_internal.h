@@ -28,7 +28,7 @@ struct c50_operation_abort { int status; };
 
 struct c50_implicit_state;
 struct _datablockrec;
-struct _environment;
+struct _split_workspace;
 union _attribute_value;
 struct _def_elt;
 struct _rulerec;
@@ -100,7 +100,7 @@ typedef struct
 {
     double *class_frequencies;
     float *boost_vote_block;
-    struct _environment *environment;
+    struct _split_workspace *environment;
     float *attribute_importance;
     unsigned char *split_attributes;
     unsigned char *used_attributes;

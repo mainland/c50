@@ -37,7 +37,7 @@
 #include "extern.i"
 #include "c50_api_internal.h"
 
-#define	PartInfo(n) (-(n)*Log((n)/GEnv.Cases))
+#define	PartInfo(n) (-(n)*Log((n)/Workspace.Cases))
 
 
 /*************************************************************************/
@@ -51,7 +51,7 @@
 /*************************************************************************/
 
 
-void EvalContinuousAtt(c50_context *Context, Attribute Att, CaseNo Fp,
+void EvalContinuousAtt(c50_context *Context, SplitWorkspace &Workspace, Attribute Att, CaseNo Fp,
 		       CaseNo Lp)
 /*   -----------------  */
 {
@@ -63,12 +63,12 @@ void EvalContinuousAtt(c50_context *Context, Attribute Att, CaseNo Fp,
 
     Verbosity(3, fprintf(Of, "\tAtt %s\n", Context->schema.attribute_names[Att]))
 
-    Gain[Att] = None;
-    PrepareForContin(Context, Att, Fp, Lp);
+    Context->splits.gain[Att] = None;
+    PrepareForContin(Context, Workspace, Att, Fp, Lp);
 
     /*  Special case when very few known values  */
 
-    if ( GEnv.ApplicCases < 2 * Context->options.minimum_cases )
+    if ( Workspace.ApplicCases < 2 * Context->options.minimum_cases )
     {
 	Verbosity(2,
 	    fprintf(Of, "\tAtt %s\tinsufficient cases with known values\n",
@@ -84,52 +84,52 @@ void EvalContinuousAtt(c50_context *Context, Attribute Att, CaseNo Fp,
 	the maximum of Context->options.minimum_cases or (the minimum of 25 and 10% of the cases
 	per class)  */
 
-    GEnv.MinSplit = 0.10 * GEnv.KnownCases / Context->schema.max_class;
-    if ( GEnv.MinSplit > 25 ) GEnv.MinSplit = 25;
-    if ( GEnv.MinSplit < Context->options.minimum_cases ) GEnv.MinSplit = Context->options.minimum_cases;
+    Workspace.MinSplit = 0.10 * Workspace.KnownCases / Context->schema.max_class;
+    if ( Workspace.MinSplit > 25 ) Workspace.MinSplit = 25;
+    if ( Workspace.MinSplit < Context->options.minimum_cases ) Workspace.MinSplit = Context->options.minimum_cases;
 
     /*	Find first possible cut point and initialise scan parameters  */
 
-    i = PrepareForScan(Context, Lp);
+    i = PrepareForScan(Context, Workspace, Lp);
 
     /*  Repeatedly check next possible cut  */
 
-    for ( ; i <= GEnv.Ep ; i++ )
+    for ( ; i <= Workspace.Ep ; i++ )
     {
-	c = GEnv.SRec[i].C;
-	w = GEnv.SRec[i].W;
+	c = Workspace.SRec[i].C;
+	w = Workspace.SRec[i].W;
 	assert(c >= 1 && c <= Context->schema.max_class);
 
-	GEnv.LowCases   += w;
-	GEnv.Freq[2][c] += w;
-	GEnv.Freq[3][c] -= w;
+	Workspace.LowCases   += w;
+	Workspace.Freq[2][c] += w;
+	Workspace.Freq[3][c] -= w;
 
-	GEnv.HighVal = GEnv.SRec[i+1].V;
-	if ( GEnv.HighVal > GEnv.LowVal )
+	Workspace.HighVal = Workspace.SRec[i+1].V;
+	if ( Workspace.HighVal > Workspace.LowVal )
 	{
 	    Tries++;
 
-	    GEnv.LowClass  = GEnv.HighClass;
-	    GEnv.HighClass = GEnv.SRec[i+1].C;
+	    Workspace.LowClass  = Workspace.HighClass;
+	    Workspace.HighClass = Workspace.SRec[i+1].C;
 	    for ( j = i+2 ;
-		  GEnv.HighClass && j <= GEnv.Ep && GEnv.SRec[j].V == GEnv.HighVal ;
+		  Workspace.HighClass && j <= Workspace.Ep && Workspace.SRec[j].V == Workspace.HighVal ;
 		  j++ )
 	    {
-		if ( GEnv.SRec[j].C != GEnv.HighClass ) GEnv.HighClass = 0;
+		if ( Workspace.SRec[j].C != Workspace.HighClass ) Workspace.HighClass = 0;
 	    }
 
-	    if ( ! GEnv.LowClass || GEnv.LowClass != GEnv.HighClass || j > GEnv.Ep )
+	    if ( ! Workspace.LowClass || Workspace.LowClass != Workspace.HighClass || j > Workspace.Ep )
 	    {
-		LowInfo = TotalInfo(GEnv.Freq[2], 1, Context->schema.max_class);
+		LowInfo = TotalInfo(Workspace.Freq[2], 1, Context->schema.max_class);
 
 		/*  If cannot improve on best so far, count remaining
 		    possible cuts and break  */
 
 		if ( LowInfo >= LeastInfo )
 		{
-		    for ( i++ ; i <= GEnv.Ep ; i++ )
+		    for ( i++ ; i <= Workspace.Ep ; i++ )
 		    {
-			if ( GEnv.SRec[i+1].V > GEnv.SRec[i].V )
+			if ( Workspace.SRec[i+1].V > Workspace.SRec[i].V )
 			{
 			    Tries++;
 			}
@@ -137,44 +137,44 @@ void EvalContinuousAtt(c50_context *Context, Attribute Att, CaseNo Fp,
 		    break;
 		}
 
-		LHInfo = LowInfo + TotalInfo(GEnv.Freq[3], 1, Context->schema.max_class);
+		LHInfo = LowInfo + TotalInfo(Workspace.Freq[3], 1, Context->schema.max_class);
 		if ( LHInfo < LeastInfo )
 		{
 		    LeastInfo = LHInfo;
 		    BestI     = i;
 
-		    BestInfo = (GEnv.FixedSplitInfo
-				+ PartInfo(GEnv.LowCases)
-				+ PartInfo(GEnv.ApplicCases - GEnv.LowCases))
-			       / GEnv.Cases;
+		    BestInfo = (Workspace.FixedSplitInfo
+				+ PartInfo(Workspace.LowCases)
+				+ PartInfo(Workspace.ApplicCases - Workspace.LowCases))
+			       / Workspace.Cases;
 		}
 
 		Verbosity(3,
 		{
 		    fprintf(Of, "\t\tCut at %.3f  (gain %.3f):",
-			   (GEnv.LowVal + GEnv.HighVal) / 2,
-			   (1 - GEnv.UnknownRate) *
-			   (GEnv.BaseInfo - (GEnv.NAInfo + LHInfo) / GEnv.KnownCases));
-		    PrintDistribution(Context, Att, 2, 3, GEnv.Freq, GEnv.ValFreq, true);
+			   (Workspace.LowVal + Workspace.HighVal) / 2,
+			   (1 - Workspace.UnknownRate) *
+			   (Workspace.BaseInfo - (Workspace.NAInfo + LHInfo) / Workspace.KnownCases));
+		    PrintDistribution(Context, Att, 2, 3, Workspace.Freq, Workspace.ValFreq, true);
 		})
 	    }
 
-	    GEnv.LowVal = GEnv.HighVal;
+	    Workspace.LowVal = Workspace.HighVal;
 	}
     }
 
-    BestGain = (1 - GEnv.UnknownRate) *
-	       (GEnv.BaseInfo - (GEnv.NAInfo + LeastInfo) / GEnv.KnownCases);
+    BestGain = (1 - Workspace.UnknownRate) *
+	       (Workspace.BaseInfo - (Workspace.NAInfo + LeastInfo) / Workspace.KnownCases);
 
     /*  The threshold cost is the lesser of the cost of indicating the
 	cases to split between or the interval containing the split  */
 
     if ( BestGain > 0 )
     {
-	Interval = (GEnv.SRec[Lp].V - GEnv.SRec[GEnv.Xp].V) /
-		   (GEnv.SRec[BestI+1].V - GEnv.SRec[BestI].V);
+	Interval = (Workspace.SRec[Lp].V - Workspace.SRec[Workspace.Xp].V) /
+		   (Workspace.SRec[BestI+1].V - Workspace.SRec[BestI].V);
 	ThreshCost = ( Interval < Tries ? Log(Interval) : Log(Tries) )
-		     / GEnv.Cases;
+		     / Workspace.Cases;
     }
 
     BestGain -= ThreshCost;
@@ -188,24 +188,24 @@ void EvalContinuousAtt(c50_context *Context, Attribute Att, CaseNo Fp,
     }
     else
     {
-	Gain[Att] = BestGain;
-	Info[Att] = BestInfo;
+	Context->splits.gain[Att] = BestGain;
+	Context->splits.information[Att] = BestInfo;
 
-	GEnv.LowVal  = GEnv.SRec[BestI].V;
-	GEnv.HighVal = GEnv.SRec[BestI+1].V;
+	Workspace.LowVal  = Workspace.SRec[BestI].V;
+	Workspace.HighVal = Workspace.SRec[BestI+1].V;
 
 	/*  Set threshold, making sure that rounding problems do not
 	    cause it to reach upper value  */
 
-	if ( (Bar[Att] = (ContValue) (0.5 * (GEnv.LowVal + GEnv.HighVal)))
-	     >= GEnv.HighVal )
+	if ( (Context->splits.thresholds[Att] = (ContValue) (0.5 * (Workspace.LowVal + Workspace.HighVal)))
+	     >= Workspace.HighVal )
 	{
-	    Bar[Att] = GEnv.LowVal;
+	    Context->splits.thresholds[Att] = Workspace.LowVal;
 	}
 
 	Verbosity(2,
 	    fprintf(Of, "\tAtt %s\tcut=%.3f, inf %.3f, gain %.3f\n",
-		   Context->schema.attribute_names[Att], Bar[Att], Info[Att], Gain[Att]))
+		   Context->schema.attribute_names[Att], Context->splits.thresholds[Att], Context->splits.information[Att], Context->splits.gain[Att]))
     }
 }
 
@@ -219,22 +219,22 @@ void EvalContinuousAtt(c50_context *Context, Attribute Att, CaseNo Fp,
 /*************************************************************************/
 
 
-void EstimateMaxGR(c50_context *Context, Attribute Att, CaseNo Fp, CaseNo Lp)
+void EstimateMaxGR(c50_context *Context, SplitWorkspace &Workspace, Attribute Att, CaseNo Fp, CaseNo Lp)
 /*   -------------  */
 {
     CaseNo	i, j;
     double	LHInfo, w, SplitInfo, ThisGain, GR;
     ClassNo	c;
 
-    EstMaxGR[Att] = 0;
+    Context->splits.estimated_max_gain_ratio[Att] = 0;
 
     if ( Skip(Att) || Att == Context->schema.class_attribute ) return;
 
-    PrepareForContin(Context, Att, Fp, Lp);
+    PrepareForContin(Context, Workspace, Att, Fp, Lp);
 
     /*  Special case when very few known values  */
 
-    if ( GEnv.ApplicCases < 2 * Context->options.minimum_cases * SampleFrac )
+    if ( Workspace.ApplicCases < 2 * Context->options.minimum_cases * Context->splits.sample_fraction )
     {
 	return;
     }
@@ -242,74 +242,74 @@ void EstimateMaxGR(c50_context *Context, Attribute Att, CaseNo Fp, CaseNo Lp)
     /*  Try possible cuts between cases i and i+1.  Use conservative
 	value of GEnv.MinSplit to allow for sampling  */
 
-    GEnv.MinSplit = 0.10 * GEnv.KnownCases / Context->schema.max_class;
-    if ( GEnv.MinSplit > 25 ) GEnv.MinSplit = 25;
-    if ( GEnv.MinSplit < Context->options.minimum_cases ) GEnv.MinSplit = Context->options.minimum_cases;
+    Workspace.MinSplit = 0.10 * Workspace.KnownCases / Context->schema.max_class;
+    if ( Workspace.MinSplit > 25 ) Workspace.MinSplit = 25;
+    if ( Workspace.MinSplit < Context->options.minimum_cases ) Workspace.MinSplit = Context->options.minimum_cases;
 
-    GEnv.MinSplit *= SampleFrac * 0.33;
+    Workspace.MinSplit *= Context->splits.sample_fraction * 0.33;
 
-    i = PrepareForScan(Context, Lp);
+    i = PrepareForScan(Context, Workspace, Lp);
 
     /*  Repeatedly check next possible cut  */
 
-    for ( ; i <= GEnv.Ep ; i++ )
+    for ( ; i <= Workspace.Ep ; i++ )
     {
-	c = GEnv.SRec[i].C;
-	w = GEnv.SRec[i].W;
+	c = Workspace.SRec[i].C;
+	w = Workspace.SRec[i].W;
 	assert(c >= 1 && c <= Context->schema.max_class);
 
-	GEnv.LowCases   += w;
-	GEnv.Freq[2][c] += w;
-	GEnv.Freq[3][c] -= w;
+	Workspace.LowCases   += w;
+	Workspace.Freq[2][c] += w;
+	Workspace.Freq[3][c] -= w;
 
-	GEnv.HighVal = GEnv.SRec[i+1].V;
-	if ( GEnv.HighVal > GEnv.LowVal )
+	Workspace.HighVal = Workspace.SRec[i+1].V;
+	if ( Workspace.HighVal > Workspace.LowVal )
 	{
-	    GEnv.LowClass  = GEnv.HighClass;
-	    GEnv.HighClass = GEnv.SRec[i+1].C;
+	    Workspace.LowClass  = Workspace.HighClass;
+	    Workspace.HighClass = Workspace.SRec[i+1].C;
 	    for ( j = i+2 ;
-		  GEnv.HighClass && j <= GEnv.Ep && GEnv.SRec[j].V == GEnv.HighVal ;
+		  Workspace.HighClass && j <= Workspace.Ep && Workspace.SRec[j].V == Workspace.HighVal ;
 		  j++ )
 	    {
-		if ( GEnv.SRec[j].C != GEnv.HighClass ) GEnv.HighClass = 0;
+		if ( Workspace.SRec[j].C != Workspace.HighClass ) Workspace.HighClass = 0;
 	    }
 
-	    if ( ! GEnv.LowClass || GEnv.LowClass != GEnv.HighClass || j > GEnv.Ep )
+	    if ( ! Workspace.LowClass || Workspace.LowClass != Workspace.HighClass || j > Workspace.Ep )
 	    {
-		LHInfo = TotalInfo(GEnv.Freq[2], 1, Context->schema.max_class)
-			 + TotalInfo(GEnv.Freq[3], 1, Context->schema.max_class);
+		LHInfo = TotalInfo(Workspace.Freq[2], 1, Context->schema.max_class)
+			 + TotalInfo(Workspace.Freq[3], 1, Context->schema.max_class);
 
-		SplitInfo = (GEnv.FixedSplitInfo
-			    + PartInfo(GEnv.LowCases)
-			    + PartInfo(GEnv.ApplicCases - GEnv.LowCases)) / GEnv.Cases;
+		SplitInfo = (Workspace.FixedSplitInfo
+			    + PartInfo(Workspace.LowCases)
+			    + PartInfo(Workspace.ApplicCases - Workspace.LowCases)) / Workspace.Cases;
 
-		ThisGain = (1 - GEnv.UnknownRate) *
-			   (GEnv.BaseInfo - (GEnv.NAInfo + LHInfo) / GEnv.KnownCases);
-		if ( ThisGain > Gain[Att] ) Gain[Att] = ThisGain;
+		ThisGain = (1 - Workspace.UnknownRate) *
+			   (Workspace.BaseInfo - (Workspace.NAInfo + LHInfo) / Workspace.KnownCases);
+		if ( ThisGain > Context->splits.gain[Att] ) Context->splits.gain[Att] = ThisGain;
 
 		/*  Adjust GR to make it more conservative upper bound  */
 
 		GR = (ThisGain + 1E-5) / SplitInfo;
-		if ( GR > EstMaxGR[Att] )
+		if ( GR > Context->splits.estimated_max_gain_ratio[Att] )
 		{
-		    EstMaxGR[Att] = GR;
+		    Context->splits.estimated_max_gain_ratio[Att] = GR;
 		}
 
 		Verbosity(3,
 		{
 		    fprintf(Of, "\t\tCut at %.3f  (gain %.3f):",
-			   (GEnv.LowVal + GEnv.HighVal) / 2, ThisGain);
-		    PrintDistribution(Context, Att, 2, 3, GEnv.Freq, GEnv.ValFreq, true);
+			   (Workspace.LowVal + Workspace.HighVal) / 2, ThisGain);
+		    PrintDistribution(Context, Att, 2, 3, Workspace.Freq, Workspace.ValFreq, true);
 		})
 	    }
 
-	    GEnv.LowVal = GEnv.HighVal;
+	    Workspace.LowVal = Workspace.HighVal;
 	}
     }
 
     Verbosity(2,
 	fprintf(Of, "\tAtt %s: max GR estimate %.3f\n",
-		    Context->schema.attribute_names[Att], EstMaxGR[Att]))
+		    Context->schema.attribute_names[Att], Context->splits.estimated_max_gain_ratio[Att]))
 }
 
 
@@ -322,7 +322,7 @@ void EstimateMaxGR(c50_context *Context, Attribute Att, CaseNo Fp, CaseNo Lp)
 /*************************************************************************/
 
 
-void PrepareForContin(c50_context *Context, Attribute Att, CaseNo Fp,
+void PrepareForContin(c50_context *Context, SplitWorkspace &Workspace, Attribute Att, CaseNo Fp,
 		      CaseNo Lp)
 /*   ----------------  */
 {
@@ -336,99 +336,99 @@ void PrepareForContin(c50_context *Context, Attribute Att, CaseNo Fp,
     {
 	ForEach(c, 1, Context->schema.max_class)
 	{
-	    GEnv.Freq[v][c] = 0;
+	    Workspace.Freq[v][c] = 0;
 	}
-	GEnv.ValFreq[v] = 0;
+	Workspace.ValFreq[v] = 0;
     }
 
     /*  Omit and count unknown and N/A values */
 
-    GEnv.Cases = 0;
+    Workspace.Cases = 0;
 
     if ( Context->cases.some_missing[Att] || Context->cases.some_not_applicable[Att] )
     {
-	GEnv.Xp = Lp+1;
+	Workspace.Xp = Lp+1;
 
 	ForEach(i, Fp, Lp)
 	{
 	    assert(Class(Context->cases.records[i]) >= 1 && Class(Context->cases.records[i]) <= Context->schema.max_class);
 
-	    GEnv.Cases += Weight(Context->cases.records[i]);
+	    Workspace.Cases += Weight(Context->cases.records[i]);
 
 	    if ( Unknown(Context->cases.records[i], Att) )
 	    {
-		GEnv.Freq[ 0 ][ Class(Context->cases.records[i]) ] += Weight(Context->cases.records[i]);
+		Workspace.Freq[ 0 ][ Class(Context->cases.records[i]) ] += Weight(Context->cases.records[i]);
 	    }
 	    else
 	    if ( NotApplic(Context, Context->cases.records[i], Att) )
 	    {
-		GEnv.Freq[ 1 ][ Class(Context->cases.records[i]) ] += Weight(Context->cases.records[i]);
+		Workspace.Freq[ 1 ][ Class(Context->cases.records[i]) ] += Weight(Context->cases.records[i]);
 	    }
 	    else
 	    {
-		GEnv.Freq[ 3 ][ Class(Context->cases.records[i]) ] += Weight(Context->cases.records[i]);
-		GEnv.Xp--;
-		GEnv.SRec[GEnv.Xp].V = CVal(Context->cases.records[i], Att);
-		GEnv.SRec[GEnv.Xp].W = Weight(Context->cases.records[i]);
-		GEnv.SRec[GEnv.Xp].C = Class(Context->cases.records[i]);
+		Workspace.Freq[ 3 ][ Class(Context->cases.records[i]) ] += Weight(Context->cases.records[i]);
+		Workspace.Xp--;
+		Workspace.SRec[Workspace.Xp].V = CVal(Context->cases.records[i], Att);
+		Workspace.SRec[Workspace.Xp].W = Weight(Context->cases.records[i]);
+		Workspace.SRec[Workspace.Xp].C = Class(Context->cases.records[i]);
 	    }
 	}
 
 	ForEach(c, 1, Context->schema.max_class)
 	{
-	    GEnv.ValFreq[0] += GEnv.Freq[0][c];
-	    GEnv.ValFreq[1] += GEnv.Freq[1][c];
+	    Workspace.ValFreq[0] += Workspace.Freq[0][c];
+	    Workspace.ValFreq[1] += Workspace.Freq[1][c];
 	}
 
-	GEnv.NAInfo = TotalInfo(GEnv.Freq[1], 1, Context->schema.max_class);
-	GEnv.FixedSplitInfo = PartInfo(GEnv.ValFreq[0]) + PartInfo(GEnv.ValFreq[1]);
+	Workspace.NAInfo = TotalInfo(Workspace.Freq[1], 1, Context->schema.max_class);
+	Workspace.FixedSplitInfo = PartInfo(Workspace.ValFreq[0]) + PartInfo(Workspace.ValFreq[1]);
 
-	Verbosity(3, PrintDistribution(Context, Att, 0, 1, GEnv.Freq, GEnv.ValFreq, true))
+	Verbosity(3, PrintDistribution(Context, Att, 0, 1, Workspace.Freq, Workspace.ValFreq, true))
     }
     else
     {
-	GEnv.Xp = Fp;
+	Workspace.Xp = Fp;
 
 	ForEach(i, Fp, Lp)
 	{
-	    GEnv.SRec[i].V = CVal(Context->cases.records[i], Att);
-	    GEnv.SRec[i].W = Weight(Context->cases.records[i]);
-	    GEnv.SRec[i].C = Class(Context->cases.records[i]);
+	    Workspace.SRec[i].V = CVal(Context->cases.records[i], Att);
+	    Workspace.SRec[i].W = Weight(Context->cases.records[i]);
+	    Workspace.SRec[i].C = Class(Context->cases.records[i]);
 
-	    GEnv.Freq[3][Class(Context->cases.records[i])] += Weight(Context->cases.records[i]);
+	    Workspace.Freq[3][Class(Context->cases.records[i])] += Weight(Context->cases.records[i]);
 	}
 
 	ForEach(c, 1, Context->schema.max_class)
 	{
-	    GEnv.Cases += GEnv.Freq[3][c];
+	    Workspace.Cases += Workspace.Freq[3][c];
 	}
 
-	GEnv.NAInfo = GEnv.FixedSplitInfo = 0;
+	Workspace.NAInfo = Workspace.FixedSplitInfo = 0;
     }
 
-    GEnv.KnownCases  = GEnv.Cases - GEnv.ValFreq[0];
-    GEnv.ApplicCases = GEnv.KnownCases - GEnv.ValFreq[1];
+    Workspace.KnownCases  = Workspace.Cases - Workspace.ValFreq[0];
+    Workspace.ApplicCases = Workspace.KnownCases - Workspace.ValFreq[1];
 
-    GEnv.UnknownRate = 1.0 - GEnv.KnownCases / GEnv.Cases;
+    Workspace.UnknownRate = 1.0 - Workspace.KnownCases / Workspace.Cases;
 
-    Cachesort(GEnv.Xp, Lp, GEnv.SRec);
+    Cachesort(Workspace.Xp, Lp, Workspace.SRec);
 
     /*  If unknowns or using sampling, must recompute base information  */
 
-    if ( GEnv.ValFreq[0] > 0 || SampleFrac < 1 )
+    if ( Workspace.ValFreq[0] > 0 || Context->splits.sample_fraction < 1 )
     {
 	/*  Determine base information using GEnv.Freq[0] as temp buffer  */
 
 	ForEach(c, 1, Context->schema.max_class)
 	{
-	    GEnv.Freq[0][c] = GEnv.Freq[1][c] + GEnv.Freq[3][c];
+	    Workspace.Freq[0][c] = Workspace.Freq[1][c] + Workspace.Freq[3][c];
 	}
 
-	GEnv.BaseInfo = TotalInfo(GEnv.Freq[0], 1, Context->schema.max_class) / GEnv.KnownCases;
+	Workspace.BaseInfo = TotalInfo(Workspace.Freq[0], 1, Context->schema.max_class) / Workspace.KnownCases;
     }
     else
     {
-	GEnv.BaseInfo = GlobalBaseInfo;
+	Workspace.BaseInfo = Context->splits.base_information;
     }
 }
 
@@ -442,7 +442,7 @@ void PrepareForContin(c50_context *Context, Attribute Att, CaseNo Fp,
 /*************************************************************************/
 
 
-CaseNo PrepareForScan(c50_context *Context, CaseNo Lp)
+CaseNo PrepareForScan(c50_context *Context, SplitWorkspace &Workspace, CaseNo Lp)
 /*     --------------  */
 {
     CaseNo	i, j;
@@ -451,41 +451,41 @@ CaseNo PrepareForScan(c50_context *Context, CaseNo Lp)
 
     /*  Find last possible split  */
 
-    GEnv.HighCases = GEnv.LowCases = 0;
+    Workspace.HighCases = Workspace.LowCases = 0;
 
-    for ( GEnv.Ep = Lp ; GEnv.Ep >= GEnv.Xp && GEnv.HighCases < GEnv.MinSplit ; GEnv.Ep-- )
+    for ( Workspace.Ep = Lp ; Workspace.Ep >= Workspace.Xp && Workspace.HighCases < Workspace.MinSplit ; Workspace.Ep-- )
     {
-	GEnv.HighCases += GEnv.SRec[GEnv.Ep].W;
+	Workspace.HighCases += Workspace.SRec[Workspace.Ep].W;
     }
 
     /*  Skip cases before first possible cut  */
 
-    for ( i = GEnv.Xp ;
-	  i <= GEnv.Ep &&
-	  ( GEnv.LowCases + GEnv.SRec[i].W < GEnv.MinSplit - 1E-5 ||
-	    GEnv.SRec[i].V == GEnv.SRec[i+1].V ) ;
+    for ( i = Workspace.Xp ;
+	  i <= Workspace.Ep &&
+	  ( Workspace.LowCases + Workspace.SRec[i].W < Workspace.MinSplit - 1E-5 ||
+	    Workspace.SRec[i].V == Workspace.SRec[i+1].V ) ;
 	  i++ )
     {
-	c = GEnv.SRec[i].C;
-	w = GEnv.SRec[i].W;
+	c = Workspace.SRec[i].C;
+	w = Workspace.SRec[i].W;
 	assert(c >= 1 && c <= Context->schema.max_class);
 
-	GEnv.LowCases   += w;
-	GEnv.Freq[2][c] += w;
-	GEnv.Freq[3][c] -= w;
+	Workspace.LowCases   += w;
+	Workspace.Freq[2][c] += w;
+	Workspace.Freq[3][c] -= w;
     }
 
     /*  Find the class key for the first interval  */
 
-    GEnv.HighClass = GEnv.SRec[i].C;
-    for ( j = i-1; GEnv.HighClass && j >= GEnv.Xp ; j-- )
+    Workspace.HighClass = Workspace.SRec[i].C;
+    for ( j = i-1; Workspace.HighClass && j >= Workspace.Xp ; j-- )
     {
-	if ( GEnv.SRec[j].C != GEnv.HighClass ) GEnv.HighClass = 0;
+	if ( Workspace.SRec[j].C != Workspace.HighClass ) Workspace.HighClass = 0;
     }
-    assert(GEnv.HighClass <= Context->schema.max_class);
-    assert(j+1 >= GEnv.Xp);
+    assert(Workspace.HighClass <= Context->schema.max_class);
+    assert(j+1 >= Workspace.Xp);
 
-    GEnv.LowVal = GEnv.SRec[i].V;
+    Workspace.LowVal = Workspace.SRec[i].V;
 
     return i;
 }
@@ -499,7 +499,7 @@ CaseNo PrepareForScan(c50_context *Context, CaseNo Lp)
 /*************************************************************************/
 
 
-void ContinTest(Tree Node, Attribute Att)
+void ContinTest(c50_context *Context, Tree Node, Attribute Att)
 /*   ----------  */
 {
     Sprout(Node, 3);
@@ -508,7 +508,7 @@ void ContinTest(Tree Node, Attribute Att)
     Node->Tested   = Att;
     Node->Cut 	   =
     Node->Lower	   =
-    Node->Upper    = Bar[Att];
+    Node->Upper    = Context->splits.thresholds[Att];
 }
 
 
@@ -553,24 +553,24 @@ void AdjustThresholds(c50_context *Context, Tree T, Attribute Att, CaseNo *Ep)
 	    {
 		if ( ! Unknown(Context->cases.records[i], Att) && ! NotApplic(Context, Context->cases.records[i], Att) )
 		{
-		    (&GEnv)->SRec[++(*Ep)].V = CVal(Context->cases.records[i], Att);
+		    (Context->training.environment)->SRec[++(*Ep)].V = CVal(Context->cases.records[i], Att);
 		}
 	    }
-	    Cachesort(0, *Ep, (&GEnv)->SRec);
+	    Cachesort(0, *Ep, (Context->training.environment)->SRec);
 
-	    if ( PossibleCuts && Context->trees.trial == 0 )
+	    if ( Context->splits.possible_cuts && Context->trees.trial == 0 )
 	    {
 		int Cuts=0;
 
 		ForEach(i, 1, *Ep)
 		{
-		    if ( (&GEnv)->SRec[i].V != (&GEnv)->SRec[i-1].V ) Cuts++;
+		    if ( (Context->training.environment)->SRec[i].V != (Context->training.environment)->SRec[i-1].V ) Cuts++;
 		}
-		PossibleCuts[Att] = Cuts;
+		Context->splits.possible_cuts[Att] = Cuts;
 	    }
 	}
 
-	T->Cut = T->Lower = T->Upper = GreatestValueBelow(T->Cut, Ep);
+	T->Cut = T->Lower = T->Upper = GreatestValueBelow(Context, T->Cut, Ep);
     }
 
     if ( T->NodeType )
@@ -592,7 +592,7 @@ void AdjustThresholds(c50_context *Context, Tree T, Attribute Att, CaseNo *Ep)
 /*************************************************************************/
 
 
-ContValue GreatestValueBelow(ContValue Th, CaseNo *Ep)
+ContValue GreatestValueBelow(c50_context *Context, ContValue Th, CaseNo *Ep)
 /*	  ------------------  */
 {
     CaseNo	Low, Mid, High;
@@ -604,7 +604,7 @@ ContValue GreatestValueBelow(ContValue Th, CaseNo *Ep)
     {
 	Mid = (Low + High + 1) / 2;
 
-	if ( (&GEnv)->SRec[Mid].V > Th )
+	if ( (Context->training.environment)->SRec[Mid].V > Th )
 	{
 	    High = Mid - 1;
 	}
@@ -614,5 +614,5 @@ ContValue GreatestValueBelow(ContValue Th, CaseNo *Ep)
 	}
     }
 
-    return (&GEnv)->SRec[Low].V;
+    return (Context->training.environment)->SRec[Low].V;
 }
