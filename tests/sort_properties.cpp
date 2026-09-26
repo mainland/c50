@@ -7,9 +7,11 @@
 #include <cstdint>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "c50_sort.h"
@@ -96,6 +98,104 @@ std::vector<SortRec> random_records(std::size_t count,
     return records;
 }
 
+/* Reference copy of Cachesort from C5.0 Release 2.07 GPL Edition,
+   Copyright 2010 Rulequest Research Pty Ltd. Its tie order defines the
+   classifier-compatible result. */
+void rulequest_cachesort(int Fp, int Lp, SortRec *SRec)
+{
+    while ( Fp < Lp )
+    {
+        const C50SortValue Thresh = SRec[(Fp + Lp) / 2].V;
+        int Middle, High;
+
+        for ( Middle = Fp; SRec[Middle].V < Thresh; Middle++ )
+            ;
+        for ( High = Lp; SRec[High].V > Thresh; High-- )
+            ;
+        for ( int i = Middle; i <= High; )
+        {
+            const C50SortValue Val = SRec[i].V;
+            if ( Val < Thresh )
+            {
+                std::swap(SRec[Middle], SRec[i]);
+                Middle++;
+                i++;
+            }
+            else if ( Val > Thresh )
+            {
+                std::swap(SRec[High], SRec[i]);
+                High--;
+            }
+            else
+            {
+                i++;
+            }
+        }
+
+        rulequest_cachesort(Fp, Middle - 1, SRec);
+        Fp = High + 1;
+    }
+}
+
+bool same_order(const std::vector<SortRec> &left,
+                const std::vector<SortRec> &right)
+{
+    return std::equal(left.begin(), left.end(), right.begin(), right.end(),
+                      [](const SortRec &a, const SortRec &b)
+                      {
+                          return key(a) == key(b);
+                      });
+}
+
+void require_rulequest_order(std::vector<SortRec> records,
+                             const std::string &what)
+{
+    std::vector<SortRec> expected = records;
+    rulequest_cachesort(0, static_cast<int>(expected.size()) - 1,
+                        expected.data());
+    sort_records(records);
+    require(same_order(records, expected), "RuleQuest order, " + what);
+}
+
+void reproduces_rulequest_order()
+{
+    constexpr std::array<C50SortValue, 3> alphabet = {-1.0F, 0.0F, 1.0F};
+    std::size_t combinations = 1;
+
+    for ( std::size_t length = 0; length <= 8; ++length )
+    {
+        for ( std::size_t encoded = 0; encoded < combinations; ++encoded )
+        {
+            std::size_t remaining = encoded;
+            std::vector<SortRec> records;
+            records.reserve(length);
+            for ( std::size_t index = 0; index < length; ++index )
+            {
+                records.push_back(
+                    {alphabet[remaining % alphabet.size()],
+                     static_cast<int>(index + 1), 1.0F});
+                remaining /= alphabet.size();
+            }
+            require_rulequest_order(
+                records, context("length", length) + ", " +
+                             context("encoding", encoded));
+        }
+        combinations *= alphabet.size();
+    }
+
+    for ( const std::size_t distinct_values : {2U, 8U, 1000U, 100000U} )
+    {
+        std::vector<SortRec> records =
+            random_records(100000, distinct_values);
+        for ( std::size_t index = 0; index < records.size(); ++index )
+        {
+            records[index].C = static_cast<int>(index + 1);
+        }
+        require_rulequest_order(records,
+                                context("distinct values", distinct_values));
+    }
+}
+
 void preserves_and_orders_records()
 {
     constexpr std::array<C50SortValue, 3> alphabet = {-1.0F, 0.0F, 1.0F};
@@ -141,14 +241,51 @@ void handles_large_inputs()
     }
 }
 
+void handles_extremes()
+{
+    const C50SortValue maximum =
+        std::numeric_limits<C50SortValue>::max();
+    const C50SortValue denormal =
+        std::numeric_limits<C50SortValue>::denorm_min();
+    const std::array<C50SortValue, 10> values = {
+        -maximum, -maximum / 2, -1, -denormal, -0.0,
+        0.0, denormal, 1, maximum / 2, maximum
+    };
+    deterministic_generator generator(UINT64_C(314159));
+
+    for ( std::size_t repetition = 0; repetition < 100; ++repetition )
+    {
+        std::vector<SortRec> records;
+        records.reserve(values.size());
+        for ( std::size_t index = 0; index < values.size(); ++index )
+        {
+            records.push_back(
+                {values[index], static_cast<int>(index + 1),
+                 static_cast<float>(index + 1)});
+        }
+        for ( std::size_t index = records.size(); index > 1; --index )
+        {
+            const std::size_t swap_index = generator.next() % index;
+            std::swap(records[index - 1], records[swap_index]);
+        }
+
+        const std::vector<SortRec> original = records;
+        sort_records(records);
+        require(valid_sort(original, records),
+                "extremes, " + context("repetition", repetition));
+    }
+}
+
 } // namespace
 
 int main()
 {
     try
     {
+        reproduces_rulequest_order();
         preserves_and_orders_records();
         handles_large_inputs();
+        handles_extremes();
     }
     catch ( const std::exception &error )
     {
