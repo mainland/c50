@@ -37,8 +37,21 @@
 #include "defns.i"
 #include "extern.i"
 #include "c50_api_internal.h"
+#include "c50_limits.h"
 
+#include <algorithm>
+#include <array>
+#include <exception>
+#include <future>
 #include <limits>
+#include <vector>
+
+#ifdef C50_TEST_SPLIT_FAILURE
+#include "split_failure_hooks.hpp"
+#else
+#define C50_SPLIT_TEST_POINT(Event, Worker) ((void) 0)
+#define C50_SPLIT_TEST_WORKER(Worker) ((void) 0)
+#endif
 
 
 #define		SAMPLEUNIT	2000
@@ -48,6 +61,7 @@ void c50_split_workspace_deleter::operator()(
     SplitWorkspace *Workspace) const noexcept
 {
     if ( ! Workspace ) return;
+    C50_SPLIT_TEST_POINT(workspace_release, 0);
 
     const DiscrValue MaxValue = Workspace->MaxDiscrValue;
     FreeVector((void **) Workspace->Freq, 0, Max(3, MaxValue+1));
@@ -71,10 +85,12 @@ void c50_split_workspace_deleter::operator()(
 /*************************************************************************/
 
 
-static auto MakeSplitWorkspace(c50_context *Context)
+using SplitWorkspacePtr =
+    std::unique_ptr<SplitWorkspace, c50_split_workspace_deleter>;
+
+
+static SplitWorkspacePtr MakeSplitWorkspace(c50_context *Context)
 {
-    using WorkspacePtr =
-        std::unique_ptr<SplitWorkspace, c50_split_workspace_deleter>;
     DiscrValue v;
     if ( Context->schema.max_discrete_value < 3 ||
          Context->schema.max_discrete_value >
@@ -86,7 +102,7 @@ static auto MakeSplitWorkspace(c50_context *Context)
         Error(Context, NOMEM, "", "");
     }
 
-    WorkspacePtr Workspace(new SplitWorkspace{});
+    SplitWorkspacePtr Workspace(new SplitWorkspace{});
     Workspace->MaxDiscrValue = Context->schema.max_discrete_value;
     DiscrValue vMax = Max(3, Context->schema.max_discrete_value + 1);
 
@@ -698,9 +714,148 @@ static void PublishSplitResult(c50_context *Context, Attribute Att,
 }
 
 
+static bool CanEvaluateQueueInParallel(c50_context *Context,
+                                       CaseNo WFp, CaseNo WLp)
+{
+    constexpr size_t MinimumCases = 10000;
+    return Context->split_worker_count > 1 &&
+           Context->splits.waiting_count > 1 &&
+           ! Context->splits.sampled &&
+           Context->splits.sample_fraction == 1 &&
+           Context->options.verbosity == 0 &&
+           WFp >= 0 && WLp >= WFp &&
+           static_cast<size_t>(WLp - WFp) + 1 >= MinimumCases;
+}
+
+
+namespace {
+
+/* The read-only inputs that every worker of one queue evaluation shares. Each
+ * worker writes only the results at its own queue indices. */
+struct SplitBatch
+{
+    c50_context *Context;
+    const std::vector<Attribute> &Queue;
+    const std::array<SplitWorkspace *, max_split_workers> &Workspaces;
+    size_t Workers;
+    CaseNo WFp;
+    CaseNo WLp;
+    CaseCount WCases;
+};
+
+/* Evaluate the attributes at queue indices Worker, Worker + Workers, and so on
+ * in the worker's own workspace. */
+void EvaluateWorker(const SplitBatch &Batch, std::vector<SplitResult> &Results,
+                    size_t Worker)
+{
+    C50_SPLIT_TEST_WORKER(Worker);
+    C50_SPLIT_TEST_POINT(worker_begin, Worker);
+    c50_context *Context = Batch.Context;
+    SplitWorkspace &Workspace = *Batch.Workspaces[Worker];
+    for ( size_t Index = Worker; Index < Batch.Queue.size();
+          Index += Batch.Workers )
+    {
+        Attribute Att = Batch.Queue[Index];
+        if ( Discrete(Att) )
+        {
+            EvalDiscrSplit(Context, Workspace, Results[Index], Att,
+                           Batch.WCases);
+        }
+        else
+        {
+            EvalContinuousAtt(Context, Workspace, Results[Index], Att,
+                              Batch.WFp, Batch.WLp);
+        }
+    }
+}
+
+}  // namespace
+
+
+static void EvaluateQueueInParallel(c50_context *Context, CaseNo WFp,
+                                    CaseNo WLp, CaseCount WCases)
+{
+    std::vector<Attribute> Queue;
+    std::vector<SplitResult> Results;
+    Queue.reserve(Context->splits.waiting_count);
+    Results.reserve(Context->splits.waiting_count);
+    while ( Context->splits.waiting_count > 0 )
+    {
+        Attribute Att = Context->splits.waiting_attributes[
+            --Context->splits.waiting_count];
+        Queue.push_back(Att);
+        Results.push_back(ReadSplitResult(Context, Att));
+    }
+
+    const size_t Workers = std::min<size_t>(Context->split_worker_count,
+                                            Queue.size());
+    std::array<SplitWorkspace *, max_split_workers> Workspaces{};
+    std::vector<SplitWorkspacePtr> ExtraWorkspaces;
+    ExtraWorkspaces.reserve(Workers - 1);
+    Workspaces[0] = Context->training.environment.get();
+    for ( size_t Worker = 1; Worker < Workers; ++Worker )
+    {
+        C50_SPLIT_TEST_POINT(workspace_begin, Worker);
+        ExtraWorkspaces.push_back(MakeSplitWorkspace(Context));
+        C50_SPLIT_TEST_POINT(workspace_ready, Worker);
+        Workspaces[Worker] = ExtraWorkspaces.back().get();
+    }
+
+    const SplitBatch Batch{Context, Queue, Workspaces, Workers, WFp, WLp,
+                           WCases};
+
+    std::vector<std::future<void>> Tasks;
+    Tasks.reserve(Workers - 1);
+    for ( size_t Worker = 1; Worker < Workers; ++Worker )
+    {
+        C50_SPLIT_TEST_POINT(task_launch, Worker);
+        // A worker thread starts in the process locale, not the caller's.
+        Tasks.push_back(std::async(std::launch::async, [&Batch, &Results, Worker]
+        {
+            const c50_c_locale_scope Locale(Batch.Context->c_locale);
+            EvaluateWorker(Batch, Results, Worker);
+        }));
+    }
+
+    std::exception_ptr Failure;
+    try
+    {
+        EvaluateWorker(Batch, Results, 0);
+    }
+    catch ( ... )
+    {
+        Failure = std::current_exception();
+    }
+    for ( auto &Task : Tasks )
+    {
+        try
+        {
+            Task.get();
+        }
+        catch ( ... )
+        {
+            if ( ! Failure ) Failure = std::current_exception();
+        }
+    }
+    if ( Failure ) std::rethrow_exception(Failure);
+
+    // Preserve the serial queue order for publication and tie selection.
+    for ( size_t Index = 0; Index < Queue.size(); ++Index )
+    {
+        PublishSplitResult(Context, Queue[Index], Results[Index]);
+    }
+}
+
+
 void ProcessQueue(c50_context *Context, CaseNo WFp, CaseNo WLp,
                   CaseCount WCases)
 {
+    if ( CanEvaluateQueueInParallel(Context, WFp, WLp) )
+    {
+        EvaluateQueueInParallel(Context, WFp, WLp, WCases);
+        return;
+    }
+
     float GR;
 
     for ( ; Context->splits.waiting_count > 0 ; )

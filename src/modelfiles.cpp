@@ -37,6 +37,7 @@
 #include "defns.i"
 #include "extern.i"
 #include "c50_api_internal.h"
+#include "c50_limits.h"
 
 #include <stdarg.h>
 #include <cerrno>
@@ -110,10 +111,10 @@ static void ValidateNumber(c50_context *Context, int Property)
     switch (Property)
     {
         case TYPEP: integer = true; high = BrSubset; break;
-        case ENTRIESP: integer = true; low = 1; high = 1000; break;
+        case ENTRIESP: integer = true; low = 1; high = max_trials; break;
         case FORKSP: integer = true; low = 1; high = INT_MAX - 1; break;
         case RULESP: case CONDSP: integer = true; high = INT_MAX - 1; break;
-        case INITP: integer = true; high = 4095; break;
+        case INITP: integer = true; high = max_seed; break;
         case COSTSP: integer = true; low = high = 1; break;
         case SAMPLEP: high = 1; break;
         case COVERP: case OKP: case LIFTP: break;

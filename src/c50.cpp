@@ -37,6 +37,7 @@
 #include "defns.i"
 #include "extern.i"
 #include "c50_api_internal.h"
+#include "c50_limits.h"
 #include <signal.h>
 
 #include <new>
@@ -44,6 +45,12 @@
 #include <sys/unistd.h>
 #include <sys/time.h>
 #include <sys/resource.h>
+
+// The command line reduces a seed to the sampling seeds by masking, which is
+// exact only when their number is a power of two.
+static_assert((seed_count & (seed_count - 1)) == 0,
+              "the seed mask needs a power of two");
+static const int SeedMask = static_cast<int>(max_seed);
 
 #define SetFOpt(V)	V = strtod(Context->io.option_argument, &EndPtr);\
 			if ( ! EndPtr || *EndPtr != '\00' ) break;\
@@ -106,7 +113,7 @@ void Run(c50_context *Context, void *UserData)
 	Context->io.output = stdout;
     }
 
-    Context->io.random_initial_seed = time(0) & 07777;
+    Context->io.random_initial_seed = time(0) & SeedMask;
 
     PrintHeader(Context, "");
 
@@ -145,7 +152,7 @@ void Run(c50_context *Context, void *UserData)
 #endif
 	case 't':   SetIOpt(Context->options.trials);
 		    c50_diagnostic_printf(Context->io.output, T_OptTrials, Context->options.trials);
-		    Check(Context, Context->options.trials, 3, 1000);
+		    Check(Context, Context->options.trials, 3, max_trials);
 		    Context->options.boosting = true;
 		    break;
 	case 's':   Context->options.subset_splits = true;
@@ -154,11 +161,11 @@ void Run(c50_context *Context, void *UserData)
 		    break;
 	case 'm':   SetFOpt(Context->options.minimum_cases);
 		    c50_diagnostic_printf(Context->io.output, T_OptMinCases, Context->options.minimum_cases);
-		    Check(Context, Context->options.minimum_cases, 1, 1000000);
+		    Check(Context, Context->options.minimum_cases, min_minimum_cases, max_minimum_cases);
 		    break;
 	case 'c':   SetFOpt(Context->options.confidence_factor);
 		    c50_diagnostic_printf(Context->io.output, T_OptCF, Context->options.confidence_factor);
-		    Check(Context, Context->options.confidence_factor, 0, 100);
+		    Check(Context, Context->options.confidence_factor, 0, max_confidence_factor * 100);
 		    Context->options.confidence_factor /= 100;
 		    break;
 	case 'r':   Context->options.rules = true;
@@ -167,12 +174,12 @@ void Run(c50_context *Context, void *UserData)
 		    break;
 	case 'S':   SetFOpt(Context->options.sample_fraction);
 		    c50_diagnostic_printf(Context->io.output, T_OptSampling, Context->options.sample_fraction);
-		    Check(Context, Context->options.sample_fraction, 0.1, 99.9);
+		    Check(Context, Context->options.sample_fraction, 0.1, max_sample_fraction * 100);
 		    Context->options.sample_fraction /= 100;
 		    break;
 	case 'I':   SetIOpt(Context->io.random_initial_seed);
 		    c50_diagnostic_printf(Context->io.output, T_OptSeed, Context->io.random_initial_seed);
-		    Context->io.random_initial_seed = Context->io.random_initial_seed & 07777;
+		    Context->io.random_initial_seed = Context->io.random_initial_seed & SeedMask;
 		    break;
 	case 'u':   SetIOpt(Context->options.utility_bands);
 		    c50_diagnostic_printf(Context->io.output, T_OptUtility, Context->options.utility_bands);

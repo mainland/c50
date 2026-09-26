@@ -161,6 +161,18 @@ if(BUILD_TESTING)
         list(APPEND C50_COMPILE_TARGETS c50_no_files)
         list(APPEND C50_EXECUTABLE_TARGETS c50_no_files)
         add_test(NAME in-memory-without-files COMMAND c50_no_files)
+        # Compile the production scheduler with private failure probes only in
+        # this executable. The installed core contains no test hooks.
+        add_executable(c50_parallel_failure tests/parallel_failure.cpp src/formtree.cpp)
+        target_include_directories(c50_parallel_failure PRIVATE
+                                   ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+        target_compile_definitions(c50_parallel_failure PRIVATE C50_TEST_SPLIT_FAILURE)
+        target_link_libraries(c50_parallel_failure PRIVATE C50::cpp)
+        target_link_options(c50_parallel_failure PRIVATE -Wl,--wrap=calloc)
+        list(APPEND C50_COMPILE_TARGETS c50_parallel_failure)
+        list(APPEND C50_EXECUTABLE_TARGETS c50_parallel_failure)
+        add_test(NAME parallel-failure COMMAND c50_parallel_failure)
+        set_tests_properties(parallel-failure PROPERTIES TIMEOUT 120)
     endif()
     add_executable(c50_parser_validation tests/parser_validation.cpp)
     target_link_libraries(c50_parser_validation PRIVATE C50::cpp)
@@ -177,6 +189,8 @@ if(BUILD_TESTING)
     add_test(NAME implicit-legacy COMMAND c50_implicit_legacy
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
     add_executable(c50_cpp_validation tests/cpp_validation.cpp)
+    target_include_directories(c50_cpp_validation PRIVATE
+                               ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(c50_cpp_validation PRIVATE C50::cpp)
     add_executable(c50_operation_failure tests/operation_failure.cpp)
     target_include_directories(c50_operation_failure PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -203,6 +217,8 @@ if(BUILD_TESTING)
     target_link_libraries(c50_sort_properties PRIVATE C50::core)
     add_executable(c50_parallel_workload tests/parallel_workload.cpp)
     target_compile_features(c50_parallel_workload PRIVATE cxx_std_17)
+    target_include_directories(c50_parallel_workload PRIVATE
+                               ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(c50_parallel_workload PRIVATE C50::core)
     list(
         APPEND C50_COMPILE_TARGETS
