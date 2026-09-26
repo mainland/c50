@@ -36,6 +36,7 @@
 
 #include "defns.i"
 #include "extern.i"
+#include "c50_api_internal.h"
 #include <stdint.h>
 
 
@@ -55,7 +56,8 @@
 /*************************************************************************/
 
 
-void GetData(c50_context *Context, FILE *Df, Boolean Train, Boolean AllowUnknownClass)
+void GetData(c50_context *Context, FILE *Df, Boolean Train,
+	     Boolean AllowUnknownClass)
 /*   -------  */
 {
     c50_input Input;
@@ -67,7 +69,8 @@ void GetData(c50_context *Context, FILE *Df, Boolean Train, Boolean AllowUnknown
 
 
 
-void GetDataInput(c50_context *Context, c50_input *Input, Boolean Train, Boolean AllowUnknownClass)
+void GetDataInput(c50_context *Context, c50_input *Input, Boolean Train,
+		  Boolean AllowUnknownClass)
 /*   ------------  */
 {
     DataRec	DVec;
@@ -105,7 +108,8 @@ void GetDataInput(c50_context *Context, c50_input *Input, Boolean Train, Boolean
 	WantTrain = Context->sample_from * SAMPLE + 0.5;
 	LeftTrain = Context->sample_from;
 
-	WantTest  = ( SAMPLE < 0.5 ? WantTrain : Context->sample_from - WantTrain );
+	WantTest  = ( SAMPLE < 0.5 ? WantTrain :
+		      Context->sample_from - WantTrain );
 	LeftTest  = Context->sample_from - WantTrain;
     }
 

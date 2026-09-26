@@ -164,8 +164,6 @@
 #define	 Int(x)			((int)(x+0.5))
 
 #define  Space(s)	(s == ' ' || s == '\n' || s == '\r' || s == '\t')
-#define  SkipComment	while ( ( c = InChar(Context, f) ) != '\n' && c != EOF )
-
 #define	 P1(x)		(rint((double) ((x) * 10)) / 10)
 
 #define	 No(f,l)	((l)-(f)+1)
@@ -471,8 +469,10 @@ void	    RecordAttUsage(DataRec Case, int *Usage);
 
 	/* getnames.c */
 
-Boolean	    ReadName(c50_context *Context, FILE *f, String s, int n, char ColonOpt);
-Boolean	    ReadNameInput(c50_context *Context, c50_input *f, String s, int n, char ColonOpt);
+Boolean	    ReadName(c50_context *Context, FILE *f, String s, int n,
+		     char ColonOpt);
+Boolean	    ReadNameInput(c50_context *Context, c50_input *f, String s,
+			  int n, char ColonOpt);
 void	    GetNames(c50_context *Context, c50_input *Nf);
 void	    ExplicitAtt(c50_context *Context, c50_input *Nf);
 int	    Which(String Val, String *List, int First, int Last);
@@ -493,23 +493,28 @@ Boolean	    Term(c50_context *Context);
 Boolean	    Factor(c50_context *Context);
 Boolean	    Primary(c50_context *Context);
 Boolean	    Atom(c50_context *Context);
-Boolean	    Find(c50_context *Context, String S);
-int	    FindOne(c50_context *Context, String *Alt);
+Boolean	    Find(c50_context *Context, const char *S);
+int	    FindOne(c50_context *Context, const char *Alt);
 Attribute   FindAttName(c50_context *Context);
 void	    DefSyntaxError(c50_context *Context, const char *Msg);
-void	    DefSemanticsError(c50_context *Context, int Fi, const char *Msg, int OpCode);
-void	    Dump(c50_context *Context, char OpCode, ContValue F, String S, int Fi);
+void	    DefSemanticsError(c50_context *Context, int Fi, const char *Msg,
+			      int OpCode);
+void	    Dump(c50_context *Context, char OpCode, ContValue F, String S,
+		     int Fi);
 void	    DumpOp(c50_context *Context, char OpCode, int Fi);
-Boolean	    UpdateTStack(c50_context *Context, char OpCode, ContValue F, String S, int Fi);
+Boolean	    UpdateTStack(c50_context *Context, char OpCode, ContValue F,
+			 String S, int Fi);
 AttValue    EvaluateDef(Definition D, DataRec Case);
 
 	/* getdata.c */
 
-void	    GetData(c50_context *Context, FILE *Df, Boolean Train, Boolean AllowUnknownClass);
+void	    GetData(c50_context *Context, FILE *Df, Boolean Train,
+		    Boolean AllowUnknownClass);
 void	    GetDataInput(c50_context *Context, c50_input *Input, Boolean Train,
 			 Boolean AllowUnknownClass);
 DataRec	    GetDataRec(c50_context *Context, FILE *Df, Boolean Train);
-DataRec	    GetDataRecInput(c50_context *Context, c50_input *Input, Boolean Train);
+DataRec	    GetDataRecInput(c50_context *Context, c50_input *Input,
+			    Boolean Train);
 CaseNo	    CountData(FILE *Df);
 CaseNo	    CountDataInput(c50_input *Input);
 int	    StoreIVal(String s);
@@ -770,17 +775,20 @@ void	    OutTree(Tree T);
 void	    SaveRules(c50_context *Context, CRuleSet RS, const char *Extension);
 void	    AsciiOut(const char *Pre, String S);
 void	    ReadHeader(c50_context *Context, c50_input *Input);
-void	    ReadHeaderMemory(c50_context *Context, c50_input *Input, c50_input *CostsInput);
+void	    ReadHeaderMemory(c50_context *Context, c50_input *Input,
+			     c50_input *CostsInput);
 Tree	    GetTree(c50_context *Context, const char *Extension);
 Tree	    InTree(c50_context *Context, c50_input *Input);
 Tree	    InTreeAt(c50_context *Context, c50_input *Input, Tree *Slot);
 CRuleSet    GetRules(c50_context *Context, const char *Extension);
 CRuleSet    InRules(c50_context *Context, c50_input *Input);
-CRuleSet    InRulesAt(c50_context *Context, c50_input *Input, CRuleSet *Slot);
+CRuleSet    InRulesAt(c50_context *Context, c50_input *Input,
+		      CRuleSet *Slot);
 CRule	    InRule(c50_context *Context, c50_input *Input);
 CRule	    InRuleAt(c50_context *Context, c50_input *Input, CRule *Slot);
 Condition   InCondition(c50_context *Context, c50_input *Input);
-Condition   InConditionAt(c50_context *Context, c50_input *Input, Condition *Slot);
+Condition   InConditionAt(c50_context *Context, c50_input *Input,
+			  Condition *Slot);
 int	    ReadProp(c50_context *Context, c50_input *Input, char *Delim);
 String	    RemoveQuotes(String S);
 Set	    MakeSubset(c50_context *Context, Attribute Att);

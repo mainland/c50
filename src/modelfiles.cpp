@@ -36,39 +36,12 @@
 
 #include "defns.i"
 #include "extern.i"
+#include "c50_api_internal.h"
 
-
-char*	Prop[]={"null",
-		"att",
-		"class",
-		"cut",
-		"conds",
-		"elts",
-		"entries",
-		"forks",
-		"freq",
-		"id",
-		"type",
-		"low",
-		"mid",
-		"high",
-		"result",
-		"rules",
-		"val",
-		"lift",
-		"cover",
-		"ok",
-		"default",
-		"costs",
-		"sample",
-		"init"
-	       };
-
-char	*PropVal=Nil,
-	*Unquoted;
-int	PropValSize=0;
-
-#define	PROPS 23
+static const char PropertyNames[] =
+    "null\0att\0class\0cut\0conds\0elts\0entries\0forks\0freq\0id\0"
+    "type\0low\0mid\0high\0result\0rules\0val\0lift\0cover\0ok\0"
+    "default\0costs\0sample\0init\0";
 
 #define ERRORP		0
 #define ATTP		1
@@ -96,6 +69,21 @@ int	PropValSize=0;
 #define INITP		23
 
 
+static int WhichProperty(const char *Name)
+{
+    const char *Property;
+    int Number;
+
+    for ( Number = 0, Property = PropertyNames ; *Property ; Number++ )
+    {
+	if ( ! strcmp(Name, Property) ) return Number;
+	Property += strlen(Property) + 1;
+    }
+
+    return 0;
+}
+
+
 /*************************************************************************/
 /*									 */
 /*	Check whether file is open.  If it is not, open it and		 */
@@ -107,11 +95,10 @@ int	PropValSize=0;
 void CheckFile(c50_context *Context, const char *Extension, Boolean Write)
 /*   ---------  */
 {
-    static const char	*LastExt="";
-
-    if ( ! TRf || strcmp(LastExt, Extension) )
+    if ( ! TRf || ! Context->last_model_extension ||
+	 strcmp(Context->last_model_extension, Extension) )
     {
-	LastExt = Extension;
+	Context->last_model_extension = Extension;
 
 	if ( TRf )
 	{
@@ -441,13 +428,14 @@ void AsciiOut(const char *Pre, String S)
 /*************************************************************************/
 
 
-static void ReadHeaderFrom(c50_context *Context, c50_input *Input, c50_input *CostsInput,
+static void ReadHeaderFrom(c50_context *Context, c50_input *Input,
+			   c50_input *CostsInput,
 			   Boolean AllowFileCosts)
 /*          --------------  */
 {
     Attribute	Att;
     DiscrValue	v;
-    char	*p, Dummy;
+    char	*p, *Unquoted, Dummy;
     int		Year, Month, Day;
     FILE	*F;
 
@@ -539,7 +527,8 @@ void ReadHeader(c50_context *Context, c50_input *Input)
 
 
 
-void ReadHeaderMemory(c50_context *Context, c50_input *Input, c50_input *CostsInput)
+void ReadHeaderMemory(c50_context *Context, c50_input *Input,
+		      c50_input *CostsInput)
 /*   ----------------  */
 {
     ReadHeaderFrom(Context, Input, CostsInput, false);
@@ -579,7 +568,7 @@ Tree InTreeAt(c50_context *Context, c50_input *Input, Tree *Slot)
 {
     Tree	T;
     DiscrValue	v, Subset=0;
-    char	Delim, *p;
+    char	Delim, *p, *Unquoted;
     ClassNo	c;
     int		X;
     double	XD;
@@ -714,7 +703,7 @@ CRuleSet InRulesAt(c50_context *Context, c50_input *Input, CRuleSet *Slot)
 {
     CRuleSet	RS;
     RuleNo	r;
-    char	Delim;
+    char	Delim, *Unquoted;
 
     RS = Alloc(1, RuleSetRec);
     *Slot = RS;
@@ -773,7 +762,7 @@ CRule InRuleAt(c50_context *Context, c50_input *Input, CRule *Slot)
 {
     CRule	R;
     int		d;
-    char	Delim;
+    char	Delim, *Unquoted;
     float	Lift;
 
     R = Alloc(1, RuleRec);
@@ -835,11 +824,12 @@ Condition InCondition(c50_context *Context, c50_input *Input)
 
 
 
-Condition InConditionAt(c50_context *Context, c50_input *Input, Condition *Slot)
+Condition InConditionAt(c50_context *Context, c50_input *Input,
+			Condition *Slot)
 /*        -------------  */
 {
     Condition	C;
-    char	Delim;
+    char	Delim, *Unquoted;
     int		X;
     double	XD;
 
@@ -916,6 +906,13 @@ int ReadProp(c50_context *Context, c50_input *Input, char *Delim)
     char	*p;
     Boolean	Quote=false;
 
+    if ( ! Context->property_value )
+    {
+	Context->property_value_size = 10000;
+	Context->property_value =
+	    Alloc(Context->property_value_size + 3, char);
+    }
+
     for ( p = Context->property_name ; (c = c50_input_getc(Input)) != '=' ;  )
     {
 	if ( p - Context->property_name >= 19 || c == EOF )
@@ -958,7 +955,7 @@ int ReadProp(c50_context *Context, c50_input *Input, char *Delim)
     *p = '\00';
     *Delim = c;
 
-    return Which(Context->property_name, Prop, 1, PROPS);
+    return WhichProperty(Context->property_name);
 }
 
 

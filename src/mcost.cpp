@@ -36,6 +36,7 @@
 
 #include "defns.i"
 #include "extern.i"
+#include "c50_api_internal.h"
 
 
 void GetMCostsInput(c50_context *Context, c50_input *Cf)
@@ -47,6 +48,8 @@ void GetMCostsInput(c50_context *Context, c50_input *Cf)
     float	Val, Sum=0;
 
     LineNo = 0;
+    Context->line_buffer_position = Context->line_buffer;
+    Context->line_buffer[0] = '\0';
 
     /*  Read entries from cost file  */
 

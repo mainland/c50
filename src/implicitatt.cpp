@@ -36,8 +36,10 @@
 
 #include "defns.i"
 #include "extern.i"
+#include "c50_api_internal.h"
 #include <ctype.h>
 #include <stdint.h>
+#include <string.h>
 
 typedef struct c50_implicit_state
 {
@@ -52,15 +54,32 @@ typedef struct c50_implicit_state
     Boolean previous_error;
 } c50_implicit_state;
 
+/*  Release 2.07 stores the unknown and N/A markers of a discrete value in a
+    continuous slot by their bit patterns.  Copy the bits instead of
+    converting the integers to numbers.  */
 
+static ContValue SentinelContValue(DiscrValue Sentinel)
+{
+    static_assert(sizeof(ContValue) == sizeof(DiscrValue),
+                  "sentinel bit patterns must fill a continuous value");
+    ContValue Value;
+    memcpy(&Value, &Sentinel, sizeof Value);
+    return Value;
+}
 
+static ContValue UnknownContValue()
+{
+    return SentinelContValue(UNKNOWN);
+}
 
-AttValue _UNK,			/* quasi-constant for unknown value */
-	 _NA;			/* ditto for not applicable */
+static ContValue NotApplicContValue()
+{
+    return SentinelContValue(NA);
+}
 
-
-#define FailSyn(Msg)	 {DefSyntaxError(Context, Msg); return false;}
-#define FailSem(Msg)	 {DefSemanticsError(Context, Fi, Msg, OpCode); return false;}
+#define FailSyn(Msg) {DefSyntaxError(Context, Msg); return false;}
+#define FailSem(Msg) \
+    {DefSemanticsError(Context, Fi, Msg, OpCode); return false;}
 
 typedef  union  _xstack_elt
          {
@@ -95,14 +114,7 @@ void ImplicitAtt(c50_context *Context, c50_input *Nf)
 
     Context->implicit_state = &State;
 
-#ifdef CUBIST
-    _UNK.cval = UNKNOWN;
-#else
-    _UNK.dval = UNKNOWN;
-#endif
-    _NA.dval  = NA;
-
-    /*  Get definition as a string in Buff  */
+    /*  Get definition as a string in Context->implicit_state->buffer  */
 
     ReadDefinition(Context, Nf);
 
@@ -117,10 +129,13 @@ void ImplicitAtt(c50_context *Context, c50_input *Nf)
     AttDef[MaxAtt] = Alloc(Context->implicit_state->definition_size = 100, DefElt);
     Context->implicit_state->definition_position = 0;
 
-    /*  Parse Buff as an expression terminated by a period  */
+    /*  Parse Context->implicit_state->buffer as an expression terminated by a period  */
 
     Expression(Context);
-    if ( ! Find(Context, ".") ) DefSyntaxError(Context, "'.' ending definition");
+    if ( ! Find(Context, ".") )
+    {
+	DefSyntaxError(Context, "'.' ending definition");
+    }
 
     /*  Final check -- defined attribute must not be of type String  */
 
@@ -188,7 +203,11 @@ void ReadDefinition(c50_context *Context, c50_input *f)
     {
 	c = InChar(Context, f);
 
-	if ( c == '|' ) SkipComment;
+	if ( c == '|' )
+	{
+	    while ( ( c = InChar(Context, f) ) != '\n' && c != EOF )
+		;
+	}
 
 	if ( c == EOF || ( c == '\n' && LastWasPeriod ) )
 	{
@@ -224,7 +243,7 @@ void ReadDefinition(c50_context *Context, c50_input *f)
 
 /*************************************************************************/
 /*									 */
-/*	Append a character to Buff, resizing it if necessary		 */
+/*	Append a character to Context->implicit_state->buffer, resizing it if necessary		 */
 /*									 */
 /*************************************************************************/
 
@@ -300,7 +319,7 @@ Boolean Conjunct(c50_context *Context)
 
 
 
-String RelOps[] = {">=", "<=", "!=", "<>", ">", "<", "=", (String) 0};
+static const char RelOps[] = ">=\0<=\0!=\0<>\0>\0<\0=\0";
 
 Boolean SExpression(c50_context *Context)
 /*      -----------  */
@@ -311,7 +330,7 @@ Boolean SExpression(c50_context *Context)
 
     if ( (o = FindOne(Context, RelOps)) >= 0 )
     {
-	Context->implicit_state->buffer_position += strlen(RelOps[o]);
+	Context->implicit_state->buffer_position += ( o < 4 ? 2 : 1 );
 
 	if ( ! AExpression(Context) ) FailSyn("expression");
 
@@ -329,7 +348,7 @@ Boolean SExpression(c50_context *Context)
 
 
 
-String AddOps[] = {"+", "-", (String) 0};
+static const char AddOps[] = "+\0-\0";
 
 Boolean AExpression(c50_context *Context)
 /*      -----------  */
@@ -361,7 +380,7 @@ Boolean AExpression(c50_context *Context)
 
 
 
-String MultOps[] = {"*", "/", "%", (String) 0};
+static const char MultOps[] = "*\0/\0%\0";
 
 Boolean Term(c50_context *Context)
 /*      ----  */
@@ -429,7 +448,7 @@ Boolean Primary(c50_context *Context)
 
 
 
-String Funcs[] = {"sin", "cos", "tan", "log", "exp", "int", (String) 0};
+static const char Funcs[] = "sin\0cos\0tan\0log\0exp\0int\0";
 
 Boolean Atom(c50_context *Context)
 /*      ----  */
@@ -538,7 +557,7 @@ Boolean Atom(c50_context *Context)
 	Context->implicit_state->buffer_position++;
 	if ( Context->implicit_state->type_stack[Context->implicit_state->type_stack_position-1].Type == 'N' )
 	{
-	    Dump(Context, OP_NUM, _UNK.cval, Nil, Fi);
+	    Dump(Context, OP_NUM, UnknownContValue(), Nil, Fi);
 	}
 	else
 	{
@@ -551,7 +570,7 @@ Boolean Atom(c50_context *Context)
 	Context->implicit_state->buffer_position += 3;
 	if ( Context->implicit_state->type_stack[Context->implicit_state->type_stack_position-1].Type == 'N' )
 	{
-	    Dump(Context, OP_NUM, _NA.cval, Nil, Fi);
+	    Dump(Context, OP_NUM, NotApplicContValue(), Nil, Fi);
 	}
 	else
 	{
@@ -575,7 +594,7 @@ Boolean Atom(c50_context *Context)
 /*************************************************************************/
 
 
-Boolean Find(c50_context *Context, String S)
+Boolean Find(c50_context *Context, const char *S)
 /*      ----  */
 {
     if ( Context->implicit_state->buffer[Context->implicit_state->buffer_position] == ' ' ) Context->implicit_state->buffer_position++;
@@ -592,14 +611,15 @@ Boolean Find(c50_context *Context, String S)
 /*************************************************************************/
 
 
-int FindOne(c50_context *Context, String *Alt)
+int FindOne(c50_context *Context, const char *Alt)
 /*  -------  */
 {
-    int	a;
+    int		a;
+    const char	*S;
 
-    for ( a = 0 ; Alt[a] ; a++ )
+    for ( a = 0, S = Alt ; *S ; a++, S += strlen(S) + 1 )
     {
-	if ( Find(Context, Alt[a]) ) return a;
+	if ( Find(Context, S) ) return a;
     }
 
     return -1;
@@ -781,7 +801,8 @@ void DumpOp(c50_context *Context, char OpCode, int Fi)
 
 
 
-Boolean UpdateTStack(c50_context *Context, char OpCode, ContValue F, String S, int Fi)
+Boolean UpdateTStack(c50_context *Context, char OpCode, ContValue F, String S,
+		     int Fi)
 /*      ------------  */
 {
     (void) F;
@@ -896,14 +917,14 @@ Boolean UpdateTStack(c50_context *Context, char OpCode, ContValue F, String S, i
 /*									 */
 /*************************************************************************/
 
-#define	CUnknownVal(AV)		(AV.cval==_UNK.cval)
-#define	DUnknownVal(AV)		(AV.dval==_UNK.dval)
+#define	CUnknownVal(AV)		(AV.cval==UnknownContValue())
+#define	DUnknownVal(AV)		(AV.dval==UNKNOWN)
 #define DUNA(a)	(DUnknownVal(XStack[a]) || NotApplicVal(XStack[a]))
 #define CUNA(a)	(CUnknownVal(XStack[a]) || NotApplicVal(XStack[a]))
-#define	C1(x)	(CUNA(XSN-1) ? _UNK.cval : (x))
-#define	C2(x)	(CUNA(XSN-1) || CUNA(XSN-2) ? _UNK.cval : (x))
-#define	CD2(x)	(CUNA(XSN-1) || CUNA(XSN-2) ? _UNK.dval : (x))
-#define	D2(x)	(DUNA(XSN-1) || DUNA(XSN-2) ? _UNK.dval : (x))
+#define	C1(x)	(CUNA(XSN-1) ? UnknownContValue() : (x))
+#define	C2(x)	(CUNA(XSN-1) || CUNA(XSN-2) ? UnknownContValue() : (x))
+#define	CD2(x)	(CUNA(XSN-1) || CUNA(XSN-2) ? UNKNOWN : (x))
+#define	D2(x)	(DUNA(XSN-1) || DUNA(XSN-2) ? UNKNOWN : (x))
 
 
 AttValue EvaluateDef(Definition D, DataRec Case)
@@ -1054,7 +1075,7 @@ AttValue EvaluateDef(Definition D, DataRec Case)
 			 NotApplicVal(XStack[XSN-2]) ||
 			 NotApplicVal(XStack[XSN-1]) )
 		    {
-			XStack[XSN-2].cval = _UNK.cval;
+			XStack[XSN-2].cval = UnknownContValue();
 		    }
 		    else
 		    {
@@ -1082,7 +1103,7 @@ AttValue EvaluateDef(Definition D, DataRec Case)
 		    cv2 = XStack[XSN-1].cval;
 		    XStack[XSN-2].cval =
 			( CUNA(XSN-1) || CUNA(XSN-2) ||
-			  ( cv1 < 0 && ceil(cv2) != cv2 ) ? _UNK.cval :
+			  ( cv1 < 0 && ceil(cv2) != cv2 ) ? UnknownContValue() :
 			  pow(cv1, cv2) );
 		    XSN--;
 		    break;
@@ -1110,7 +1131,7 @@ AttValue EvaluateDef(Definition D, DataRec Case)
 	    case OP_LOG:
 		    cv1 = XStack[XSN-1].cval;
 		    XStack[XSN-1].cval =
-			( CUNA(XSN-1) || cv1 <= 0 ? _UNK.cval : log(cv1) );
+			( CUNA(XSN-1) || cv1 <= 0 ? UnknownContValue() : log(cv1) );
 		    break;
 
 	    case OP_EXP:

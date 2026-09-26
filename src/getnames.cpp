@@ -36,18 +36,15 @@
 
 #include "defns.i"
 #include "extern.i"
+#include "c50_api_internal.h"
 #include <stdint.h>
 
 #include <sys/types.h>
 #include <sys/stat.h>
 
-#define	MAXLINEBUFFER	10000
-
-
-
 /*************************************************************************/
 /*									 */
-/*	Read a name from file f into string s, setting Delimiter.	 */
+/*	Read a name from file f into string s, setting the delimiter.	 */
 /*									 */
 /*	- Embedded periods are permitted, but periods followed by space	 */
 /*	  characters act as delimiters.					 */
@@ -61,7 +58,8 @@
 /*************************************************************************/
 
 
-Boolean ReadNameInput(c50_context *Context, c50_input *f, String s, int n, char ColonOpt)
+Boolean ReadNameInput(c50_context *Context, c50_input *f, String s, int n,
+		      char ColonOpt)
 /*      -------------  */
 {
     char *Sp=s;
@@ -72,7 +70,11 @@ Boolean ReadNameInput(c50_context *Context, c50_input *f, String s, int n, char 
 
     while ( (c = InChar(Context, f)) == '|' || Space(c) )
     {
-	if ( c == '|' ) SkipComment;
+	if ( c == '|' )
+	{
+	    while ( ( c = InChar(Context, f) ) != '\n' && c != EOF )
+		;
+	}
     }
 
     /*  Return false if no names to read  */
@@ -118,7 +120,11 @@ Boolean ReadNameInput(c50_context *Context, c50_input *f, String s, int n, char 
 	}
     }
 
-    if ( c == '|' ) SkipComment;
+    if ( c == '|' )
+    {
+	while ( ( c = InChar(Context, f) ) != '\n' && c != EOF )
+	    ;
+    }
     Context->delimiter = c;
 
     /*  Special case for ':='  */
@@ -149,7 +155,8 @@ Boolean ReadNameInput(c50_context *Context, c50_input *f, String s, int n, char 
 
 
 
-Boolean ReadName(c50_context *Context, FILE *f, String s, int n, char ColonOpt)
+Boolean ReadName(c50_context *Context, FILE *f, String s, int n,
+		 char ColonOpt)
 /*      --------  */
 {
     c50_input Input;
@@ -732,7 +739,7 @@ int InChar(c50_context *Context, c50_input *f)
     {
 	Context->line_buffer_position = Context->line_buffer;
 
-	if ( ! c50_input_gets(Context->line_buffer, MAXLINEBUFFER, f) )
+	if ( ! c50_input_gets(Context->line_buffer, C50_LINE_BUFFER_CAPACITY, f) )
 	{
 	    Context->line_buffer[0] = '\00';
 	    return EOF;
