@@ -8,9 +8,9 @@
 Each case trains one generated dataset with the same options in both programs,
 in separate empty directories. The comparison covers the exit status, the
 console output, and the written `.tree` or `.rules` file. It normalizes only
-the start time, the elapsed time, the date of the model `id`, and trailing
-white space. Any other difference, including a different exit status, fails the
-case.
+what `tests/test_cli.sh` normalizes: the start time, the elapsed time, the date
+of the model `id`, and trailing white space. Any other difference, including a
+different exit status, fails the case.
 
 usage: compare.py --reference REFC50 --candidate C50 [--only TEXT]
                   [--keep DIRECTORY] [--jobs N]
@@ -179,8 +179,9 @@ def _cases() -> list[Case]:
 
 _TIMESTAMP = re.compile(r"^C5\.0 \[Release 2\.07 GPL Edition\].*$")
 _ELAPSED = re.compile(r"^Time: .* secs$")
-# The characters that `[[:space:]]` matches in the C locale. `str.rstrip()`
-# without an argument also strips `\x1c` to `\x1f` and non-ASCII white space.
+# The characters that `[[:space:]]` matches in the C locale, which
+# `normalize_output` of `tests/test_cli.sh` strips. `str.rstrip()` without an
+# argument also strips `\x1c` to `\x1f` and non-ASCII white space.
 _TRAILING_SPACE = " \t\n\v\f\r"
 _MODEL_ID = re.compile(r'^id="See5/C5\.0 2\.07 GPL Edition [0-9-][0-9-]*"$')
 

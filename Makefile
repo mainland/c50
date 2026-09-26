@@ -5,10 +5,18 @@
 #*									 *#
 #*************************************************************************#
 
+# This file began as the Makefile of C5.0 Release 2.07 GPL Edition,
+# copyright 2010 Rulequest Research Pty Ltd, distributed under the GNU
+# General Public License, version 3 or later (see gpl.txt).
+# Modifications Copyright 2026 Geoffrey Mainland.
+# Modified 2026 by Geoffrey Mainland: test target.
+
 
 CC	= gcc -ffloat-store
 CFLAGS = -g -Wall -DVerbOpt -O0
 LFLAGS = $(S)
+
+.PHONY: all test
 
 
 #	Definitions of file sets
@@ -62,9 +70,16 @@ headers =\
 	$(SRC_DIR)/extern.i\
 	$(SRC_DIR)/text.i
 
-all:
-	$(MAKE) c5.0
-	$(CC) $(LFLAGS) -o report $(SRC_DIR)/report.c -lm
+all: c5.0 report
+
+
+test: c5.0 report
+	./tests/test_cli.sh
+	./tests/test_report.sh
+
+
+report: $(SRC_DIR)/report.c Makefile
+	$(CC) $(LFLAGS) -o $@ $(SRC_DIR)/report.c -lm
 
 
 # debug version (including verbosity option)

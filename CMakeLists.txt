@@ -25,6 +25,9 @@ if(NOT c50_is_multi_config AND NOT c50_build_type_given)
     message(STATUS "Setting the build type to Release, as none was given")
 endif()
 
+option(C50_ENABLE_SANITIZERS
+       "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+
 set(C50_SOURCES
     src/attwinnow.c
     src/c50.c
@@ -69,4 +72,46 @@ endif()
 if(NOT MSVC)
     target_link_libraries(c50_cli PRIVATE m)
     target_link_libraries(c50_report PRIVATE m)
+endif()
+
+if(C50_ENABLE_SANITIZERS)
+    if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        foreach(target IN ITEMS c50_cli c50_report)
+            target_compile_options(
+                ${target}
+                PRIVATE
+                    -fsanitize=address,undefined
+                    -fno-omit-frame-pointer
+                    -fno-sanitize-recover=all
+            )
+            target_link_options(
+                ${target}
+                PRIVATE
+                    -fsanitize=address,undefined
+                    -fno-sanitize-recover=all
+            )
+        endforeach()
+    else()
+        message(FATAL_ERROR
+                "C50_ENABLE_SANITIZERS requires GCC, Clang, or AppleClang")
+    endif()
+endif()
+
+include(CTest)
+
+if(BUILD_TESTING)
+    add_test(
+        NAME cli-regression
+        COMMAND
+            ${CMAKE_COMMAND} -E env
+            "C50_BINARY=$<TARGET_FILE:c50_cli>"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cli.sh"
+    )
+    add_test(
+        NAME report-regression
+        COMMAND
+            ${CMAKE_COMMAND} -E env
+            "REPORT_BINARY=$<TARGET_FILE:c50_report>"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_report.sh"
+    )
 endif()
