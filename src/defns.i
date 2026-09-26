@@ -742,14 +742,13 @@ void	    Scan(c50_context *Context, Tree T);
 void	    SetupNCost(c50_context *Context);
 void	    PushCondition(c50_context *Context);
 void	    PopCondition(c50_context *Context);
-void	    PruneRule(c50_context *Context, Condition Cond[],
-		      ClassNo TargetClass);
+void	    PruneRule(c50_context *Context, Condition Cond[]);
 void	    ProcessLists(c50_context *Context);
 void	    AddToList(c50_context *Context, CaseNo *List, CaseNo N);
 void	    DeleteFromList(c50_context *Context, CaseNo *Before, CaseNo N);
 int	    SingleFail(c50_context *Context, CaseNo i);
 void	    Increment(c50_context *Context, int d, CaseNo i,
-		      double *Total, double *Errors);
+		      double *totals, double *errors);
 void	    FreeFormRuleData(c50_context *Context);
 
 	/* rules.c */
@@ -800,7 +799,8 @@ void	    ConstructRuleTree(c50_context *Context, CRuleSet RS);
 void	    SetTestIndex(c50_context *Context, Condition C);
 RuleTree    GrowRT(c50_context *Context, RuleNo *RR, int RRN, CRule *Rule);
 int	    DesiredOutcome(c50_context *Context, CRule R, int TI);
-int	    SelectTest(c50_context *Context, RuleNo *RR, int RRN, CRule *Rule);
+int	    SelectTest(c50_context *Context, RuleNo *RR, int RRN,
+		       CRule *Rule);
 void	    FreeRuleTree(RuleTree RT);
 
 	/* modelfiles.c */

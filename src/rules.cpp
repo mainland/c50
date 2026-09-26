@@ -173,10 +173,11 @@ Boolean NewRule(c50_context *Context, Condition Cond[], int NCond,
     R->Prior   = Prior;
     R->Vote    = Vote;
 
-    /*  Record entry in Fires and CovBy  */
+    /*  Record entry in Context->rule_build.fires and Context->rule_build.coverage_counts  */
 
     ListSort(Context->rule_build.list, 1, Context->rule_build.list[0]);
-    Context->rule_build.fires[Context->rules.count] = Compress(Context, Context->rule_build.list);
+    Context->rule_build.fires[Context->rules.count] =
+	Compress(Context, Context->rule_build.list);
 
     ForEach(i, 1, Context->rule_build.list[0])
     {

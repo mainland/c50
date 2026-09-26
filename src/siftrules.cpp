@@ -40,7 +40,6 @@
 #include "c50_api_internal.h"
 
 
-
 /*************************************************************************/
 /*									 */
 /*	Main rule selection routine.					 */
@@ -62,7 +61,7 @@ void SiftRules(c50_context *Context, float EstErrRate)
     NotifyStage(SIFTRULES);
     Progress(-(float) Context->rules.count);
 
-    /*  Determine inverse of Fires in CovBy, CovByPtr, CovByBlock  */
+    /*  Determine inverse of Context->rule_build.fires in Context->rule_build.coverage_counts, Context->rule_selection.coverage_pointers, Context->rule_selection.coverage_block  */
 
     InvertFires(Context);
 
@@ -88,8 +87,12 @@ void SiftRules(c50_context *Context, float EstErrRate)
 
     if ( ! Context->rule_build.branch_bits || Context->rules.count > Context->cases.max_case )
     {
-	GenerateLogs(Context, Max(Context->cases.max_case+1, Max(Context->schema.max_attribute, Max(Context->schema.max_class,
-			 Max(Context->schema.max_discrete_value, Context->rules.count)))));
+	GenerateLogs(Context,
+	    Max(Context->cases.max_case+1,
+		Max(Context->schema.max_attribute,
+		    Max(Context->schema.max_class,
+			Max(Context->schema.max_discrete_value,
+			    Context->rules.count)))));
     }
 
     if ( ! Context->rule_build.branch_bits )
@@ -158,12 +161,12 @@ void SiftRules(c50_context *Context, float EstErrRate)
 
 /*************************************************************************/
 /*								  	 */
-/*	Find inverse of Fires[][] in CovBy, CovByPtr, and CovByBlock.	 */
+/*	Find inverse of Context->rule_build.fires[][] in Context->rule_build.coverage_counts, Context->rule_selection.coverage_pointers, and Context->rule_selection.coverage_block.	 */
 /*								  	 */
-/*	CovBy[i] = number of rules covering case i (set by NewRule)	 */
+/*	Context->rule_build.coverage_counts[i] = number of rules covering case i (set by NewRule)	 */
 /*								  	 */
-/*	Set up CovByPtr as pointers into CovByBlock so that		 */
-/*	CovByPtr[i] is the start of the compressed entry for case i	 */
+/*	Set up Context->rule_selection.coverage_pointers as pointers into Context->rule_selection.coverage_block so that		 */
+/*	Context->rule_selection.coverage_pointers[i] is the start of the compressed entry for case i	 */
 /*								  	 */
 /*************************************************************************/
 
@@ -228,7 +231,7 @@ void InvertFires(c50_context *Context)
 
     Free(Context->rule_selection.last_covering_rule);					Context->rule_selection.last_covering_rule = Nil;
 
-    /*  Reset CovByPtr entries and compact  */
+    /*  Reset Context->rule_selection.coverage_pointers entries and compact  */
 
     To   = Context->rule_selection.coverage_pointers[0];
     From = Context->rule_selection.coverage_pointers[0] = Context->rule_selection.coverage_block;
@@ -245,7 +248,7 @@ void InvertFires(c50_context *Context)
 	}
     }
 
-    /*  Reduce CovByBlock to size actually used  */
+    /*  Reduce Context->rule_selection.coverage_block to size actually used  */
 
     From = Context->rule_selection.coverage_block;			/* current address */
 
@@ -253,7 +256,7 @@ void InvertFires(c50_context *Context)
 
     if ( Context->rule_selection.coverage_block != From )
     {
-	/*  CovByBlock has been moved  */
+	/*  Context->rule_selection.coverage_block has been moved  */
 
 	ForEach(i, 0, Context->cases.max_case)
 	{
@@ -469,7 +472,7 @@ void CoverClass(c50_context *Context, ClassNo Target)
 	    }
 	}
 
-	/*  If coverage is not increased, set RuleIn to 2 so that
+	/*  If coverage is not increased, set Context->rule_selection.rules_included to 2 so that
 	    the rule can be removed later  */
 
 	if ( NewTruePos - NewFalsePos <= Context->options.minimum_cases + Epsilon )
@@ -558,7 +561,7 @@ void HillClimb(c50_context *Context)
     InitialiseVotes(Context);
     Verbosity(1, fprintf(Of, "\n"))
 
-    /*  Initialise DeltaErrs[]  */
+    /*  Initialise Context->rule_selection.delta_errors[]  */
 
     Errs = CalculateDeltaErrs(Context);
 
@@ -637,7 +640,7 @@ void HillClimb(c50_context *Context)
 	{
 	    i = Context->rule_build.list[j];
 
-	    /*  Downdate DeltaErrs for all rules except Toggle that cover i  */
+	    /*  Downdate Context->rule_selection.delta_errors for all rules except Toggle that cover i  */
 
 	    UpdateDeltaErrs(Context, i, -Weight(Context->cases.records[i]), Toggle);
 
@@ -652,7 +655,7 @@ void HillClimb(c50_context *Context)
 
 	    CountVotes(Context, i);
 
-	    /*  Update DeltaErrs for all rules except Toggle that cover i  */
+	    /*  Update Context->rule_selection.delta_errors for all rules except Toggle that cover i  */
 
 	    UpdateDeltaErrs(Context, i, Weight(Context->cases.records[i]), Toggle);
 	}
@@ -729,7 +732,7 @@ void InitialiseVotes(c50_context *Context)
 /*************************************************************************/
 /*									 */
 /*	Find the best and second-best class for each case using the	 */
-/*	current values of TotVote					 */
+/*	current values of Context->rule_selection.total_votes					 */
 /*									 */
 /*************************************************************************/
 
@@ -831,7 +834,7 @@ void UpdateDeltaErrs(c50_context *Context, CaseNo i, double Delta,
 
 /*************************************************************************/
 /*									 */
-/*	Calculate initial value of DeltaErrs and total errors		 */
+/*	Calculate initial value of Context->rule_selection.delta_errors and total errors		 */
 /*									 */
 /*************************************************************************/
 
@@ -1050,7 +1053,7 @@ void SwapRule(c50_context *Context, RuleNo A, RuleNo B)
 /*************************************************************************/
 /*									 */
 /*	Order rules by utility, least important first			 */
-/*	(Called after HilClimb(), so RuleIn etc already known.)		 */
+/*	(Called after HilClimb(), so Context->rule_selection.rules_included etc already known.)		 */
 /*									 */
 /*************************************************************************/
 
@@ -1105,7 +1108,7 @@ int OrderByUtility(c50_context *Context)
 	{
 	    i = Context->rule_build.list[j];
 
-	    /*  Downdate DeltaErrs for all rules except Toggle that cover i  */
+	    /*  Downdate Context->rule_selection.delta_errors for all rules except Toggle that cover i  */
 
 	    UpdateDeltaErrs(Context, i, -Weight(Context->cases.records[i]), Toggle);
 
@@ -1113,7 +1116,7 @@ int OrderByUtility(c50_context *Context)
 
 	    CountVotes(Context, i);
 
-	    /*  Update DeltaErrs for all rules except Toggle that cover i  */
+	    /*  Update Context->rule_selection.delta_errors for all rules except Toggle that cover i  */
 
 	    UpdateDeltaErrs(Context, i, Weight(Context->cases.records[i]), Toggle);
 	}

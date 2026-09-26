@@ -42,9 +42,6 @@
 #include "extern.i"
 #include "c50_api_internal.h"
 
-
-
-
 /*************************************************************************/
 /*                                                              	 */
 /*    Construct ruletree for ruleset RS					 */
@@ -91,7 +88,7 @@ void ConstructRuleTree(c50_context *Context, CRuleSet RS)
 /*************************************************************************/
 /*                                                              	 */
 /*	Set test number for a condition.  If no existing test matches,	 */
-/*	add new test to Test[]						 */
+/*	add new test to Context->rule_tree.tests[]						 */
 /*                                                              	 */
 /*************************************************************************/
 
@@ -271,7 +268,7 @@ RuleTree GrowRT(c50_context *Context, RuleNo *RR, int RRN, CRule *Rule)
 
 /*************************************************************************/
 /*                                                              	 */
-/*	Check whether rule uses Test[TI].				 */
+/*	Check whether rule uses Context->rule_tree.tests[TI].				 */
 /*	Return 0 (no) or test outcome required for rule			 */
 /*                                                              	 */
 /*************************************************************************/

@@ -32,10 +32,10 @@
 /*	----------------------------------------			 */
 /*								  	 */
 /*	The cases are partitioned into sublists:			 */
-/*	  * Fail0: those cases that satisfy all undeleted conditions	 */
-/*	  * Fail1: those that satisfy all but one of the above		 */
-/*	  * FailMany: the remaining cases				 */
-/*	Lists are implemented via Succ; Succ[i] is the number of the	 */
+/*	  * Context->rule_build.fail_zero: those cases that satisfy all undeleted conditions	 */
+/*	  * Context->rule_build.fail_one: those that satisfy all but one of the above		 */
+/*	  * Context->rule_build.fail_many: the remaining cases				 */
+/*	Lists are implemented via Context->rule_build.successors; Context->rule_build.successors[i] is the number of the	 */
 /*	case that follows case i.					 */
 /*									 */
 /*************************************************************************/
@@ -44,7 +44,6 @@
 #include "defns.i"
 #include "extern.i"
 #include "c50_api_internal.h"
-
 
 
 /*************************************************************************/
@@ -101,7 +100,11 @@ CRuleSet FormRules(c50_context *Context, Tree T)
 
     if ( ! Context->rule_build.branch_bits )
     {
-	GenerateLogs(Context, Max(Context->cases.max_case+1, Max(Context->schema.max_attribute, Max(Context->schema.max_class, Context->schema.max_discrete_value))));
+	GenerateLogs(Context,
+	    Max(Context->cases.max_case+1,
+		Max(Context->schema.max_attribute,
+		    Max(Context->schema.max_class,
+			Context->schema.max_discrete_value))));
 	FindTestCodes(Context);
     }
 
@@ -121,7 +124,8 @@ CRuleSet FormRules(c50_context *Context, Tree T)
     /*  Select final rules  */
 
     SiftRules(Context,
-	      (T->Errors + Context->schema.max_class-1) / (Context->cases.max_case+1 + Context->schema.max_class));
+	      (T->Errors + Context->schema.max_class-1) /
+	      (Context->cases.max_case+1 + Context->schema.max_class));
 
     FreeVector((void **) Context->costs.normalized_matrix, 0, Context->schema.max_class);		Context->costs.normalized_matrix = Nil;
 
@@ -283,7 +287,7 @@ void Scan(c50_context *Context, Tree T)
 	memcpy(Context->rule_build.local_failure_count, Context->rule_build.failure_count, (Context->cases.max_case + 1) * sizeof(short));
 
 	Context->rule_build.target_class = T->Leaf;
-	PruneRule(Context, Context->rule_build.condition_stack, T->Leaf);
+	PruneRule(Context, Context->rule_build.condition_stack);
 
 	if ( ! T->NodeType ) Progress(T->Cases);
     }
@@ -293,7 +297,7 @@ void Scan(c50_context *Context, Tree T)
 
 /*************************************************************************/
 /*								  	 */
-/*	Update NFail when a condition is added to/removed from Stack	 */
+/*	Update Context->rule_build.failure_count when a condition is added to/removed from Context->rule_build.condition_stack	 */
 /*								  	 */
 /*************************************************************************/
 
@@ -334,7 +338,7 @@ void PopCondition(c50_context *Context)
 /*************************************************************************/
 /*									 */
 /*	Prune the rule given by the conditions Cond, and the number of	 */
-/*	conditions NCond, and add the resulting rule to the current	 */
+/*	conditions Context->rule_build.condition_count, and add the resulting rule to the current	 */
 /*	ruleset if it is sufficiently accurate				 */
 /*									 */
 /*************************************************************************/
@@ -342,7 +346,7 @@ void PopCondition(c50_context *Context)
 #define TI(a,b)		(((a)+(b)) * Log((a)+(b)) - (a) * Log(a) - (b) * Log(b))
 
 
-void PruneRule(c50_context *Context, Condition Cond[], ClassNo TargetClass)
+void PruneRule(c50_context *Context, Condition Cond[])
 /*   ---------  */
 {
     int		d, id, Bestid, Remaining=Context->rule_build.condition_count;
@@ -363,7 +367,7 @@ void PruneRule(c50_context *Context, Condition Cond[], ClassNo TargetClass)
     }
     Cost -= Context->rule_build.log_factorial[Context->rule_build.condition_count];
 
-    Base = TI(Context->training.class_frequencies[TargetClass], Context->cases.max_case+1 - Context->training.class_frequencies[TargetClass]);
+    Base = TI(Context->training.class_frequencies[Context->rule_build.target_class], Context->cases.max_case+1 - Context->training.class_frequencies[Context->rule_build.target_class]);
 
     /*  Initialise all fail lists  */
 
@@ -378,7 +382,7 @@ void PruneRule(c50_context *Context, Condition Cond[], ClassNo TargetClass)
 
     /*  Find conditions to delete  */
 
-    Verbosity(1, fprintf(Of, "\n  Pruning rule for %s", Context->schema.class_names[TargetClass]))
+    Verbosity(1, fprintf(Of, "\n  Pruning rule for %s", Context->schema.class_names[Context->rule_build.target_class]))
 
     while (true )
     {
@@ -389,8 +393,8 @@ void PruneRule(c50_context *Context, Condition Cond[], ClassNo TargetClass)
 	Context->rule_build.best_condition = id = 0;
 
 	Gain = Base - TI(Context->rule_build.condition_totals[0]-Context->rule_build.condition_errors[0], Context->rule_build.condition_errors[0])
-		    - TI(Context->training.class_frequencies[TargetClass]-Context->rule_build.condition_totals[0]+Context->rule_build.condition_errors[0],
-			 Context->cases.max_case+1-Context->training.class_frequencies[TargetClass]-Context->rule_build.condition_errors[0]);
+		    - TI(Context->training.class_frequencies[Context->rule_build.target_class]-Context->rule_build.condition_totals[0]+Context->rule_build.condition_errors[0],
+			 Context->cases.max_case+1-Context->training.class_frequencies[Context->rule_build.target_class]-Context->rule_build.condition_errors[0]);
 
 	Verbosity(1,
 	    fprintf(Of, "\n       Err   Used   Pess\tAbsent condition\n"))
@@ -419,7 +423,7 @@ void PruneRule(c50_context *Context, Condition Cond[], ClassNo TargetClass)
 
 		Verbosity(1, PrintCondition(Context, Cond[d]))
 
-		/*  Bestd identifies the condition with lowest pessimistic
+		/*  Context->rule_build.best_condition identifies the condition with lowest pessimistic
 		    error  estimate  */
 
 		if ( ! Context->rule_build.best_condition || Context->rule_build.pessimistic_errors[d] <= Context->rule_build.pessimistic_errors[Context->rule_build.best_condition] )
@@ -430,7 +434,7 @@ void PruneRule(c50_context *Context, Condition Cond[], ClassNo TargetClass)
 	    }
 	}
 
-	if ( Remaining == 1 || ! Context->rule_build.best_condition || 
+	if ( Remaining == 1 || ! Context->rule_build.best_condition ||
 	     ( THEORYFRAC * Cost <= Gain &&
 	       Context->rule_build.pessimistic_errors[Context->rule_build.best_condition] > Context->rule_build.pessimistic_errors[0] ) )
 	{
@@ -459,7 +463,7 @@ void PruneRule(c50_context *Context, Condition Cond[], ClassNo TargetClass)
 
     if ( Remaining && Context->rule_build.condition_totals[0] > 0.99 && THEORYFRAC * Cost <= Gain )
     {
-	Prior = Context->training.class_frequencies[TargetClass] / (Context->cases.max_case+1.0);
+	Prior = Context->training.class_frequencies[Context->rule_build.target_class] / (Context->cases.max_case+1.0);
 
 	/*  Find list of cases covered by this rule and adjust coverage
 	    if using costs  */
@@ -479,7 +483,7 @@ void PruneRule(c50_context *Context, Condition Cond[], ClassNo TargetClass)
 	{
 	    /*  Adjust distributions to reverse case weighting  */
 
-	    Prior /= Context->costs.weight_multipliers[TargetClass];
+	    Prior /= Context->costs.weight_multipliers[Context->rule_build.target_class];
 
 	    RealTotal = 0;
 	    for ( i = Context->rule_build.fail_zero ; i >= 0 ; i = Context->rule_build.successors[i] )
@@ -487,18 +491,18 @@ void PruneRule(c50_context *Context, Condition Cond[], ClassNo TargetClass)
 		RealTotal += Weight(Context->cases.records[i]) / Context->costs.weight_multipliers[Class(Context->cases.records[i])];
 		Context->rule_build.list[++LL] = i;
 	    }
-	    RealCorrect = (Context->rule_build.condition_totals[0] - Context->rule_build.condition_errors[0]) / Context->costs.weight_multipliers[TargetClass];
+	    RealCorrect = (Context->rule_build.condition_totals[0] - Context->rule_build.condition_errors[0]) / Context->costs.weight_multipliers[Context->rule_build.target_class];
 	}
 	else
 	{
-	    /*  Errors have been weighted by Context->costs.normalized_matrix -- undo  */
+	    /*  Context->rule_build.condition_errors have been weighted by Context->costs.normalized_matrix -- undo  */
 
 	    RealTotal   = Context->rule_build.condition_totals[0];
 	    RealCorrect = 0;
 	    for ( i = Context->rule_build.fail_zero ; i >= 0 ; i = Context->rule_build.successors[i] )
 	    {
 		RealCorrect += Weight(Context->cases.records[i]) *
-			       (Class(Context->cases.records[i]) == TargetClass);
+			       (Class(Context->cases.records[i]) == Context->rule_build.target_class);
 		Context->rule_build.list[++LL] = i;
 	    }
 	}
@@ -506,7 +510,7 @@ void PruneRule(c50_context *Context, Condition Cond[], ClassNo TargetClass)
 
 	if ( (RealCorrect + 1) / ((RealTotal + 2) * Prior) >= 0.95 )
 	{
-	    NewRule(Context, Cond, Context->rule_build.condition_count, TargetClass, Context->rule_build.deleted_conditions, Nil,
+	    NewRule(Context, Cond, Context->rule_build.condition_count, Context->rule_build.target_class, Context->rule_build.deleted_conditions, Nil,
 		    RealTotal, RealCorrect, Prior);
 	}
     }
@@ -516,10 +520,10 @@ void PruneRule(c50_context *Context, Condition Cond[], ClassNo TargetClass)
 
 /*************************************************************************/
 /*								  	 */
-/*	Change Fail0, Fail1, and FailMany.				 */
-/*	If Bestd has not been set, initialise the lists; otherwise	 */
-/*	record the changes for deleting condition Bestd and reduce	 */
-/*	LocalNFail for cases that do not satisfy condition Bestd	 */
+/*	Change Context->rule_build.fail_zero, Context->rule_build.fail_one, and Context->rule_build.fail_many.				 */
+/*	If Context->rule_build.best_condition has not been set, initialise the lists; otherwise	 */
+/*	record the changes for deleting condition Context->rule_build.best_condition and reduce	 */
+/*	Context->rule_build.local_failure_count for cases that do not satisfy condition Context->rule_build.best_condition	 */
 /*								  	 */
 /*************************************************************************/
 
@@ -558,9 +562,9 @@ void ProcessLists(c50_context *Context)
     }
     else
     {
-	/*  Change the fail list to remove condition Bestd  */
+	/*  Change the fail list to remove condition Context->rule_build.best_condition  */
 
-	/*  Promote cases from Fail1 to Fail0  */
+	/*  Promote cases from Context->rule_build.fail_one to Context->rule_build.fail_zero  */
 
 	Prev = &Context->rule_build.fail_one;
 
@@ -579,7 +583,7 @@ void ProcessLists(c50_context *Context)
 	    i = iNext;
 	}
 
-	/*  Check cases in FailMany  */
+	/*  Check cases in Context->rule_build.fail_many  */
 
 	Prev = &Context->rule_build.fail_many;
 
@@ -607,16 +611,16 @@ void ProcessLists(c50_context *Context)
 
 /*************************************************************************/
 /*								  	 */
-/*	Add case to list whose first case is *List			 */
+/*	Add case to list whose first case is *head						 */
 /*								  	 */
 /*************************************************************************/
 
 
-void AddToList(c50_context *Context, CaseNo *List, CaseNo N)
+void AddToList(c50_context *Context, CaseNo *head, CaseNo N)
 /*   ---------  */
 {
-    Context->rule_build.successors[N] = *List;
-    *List   = N;
+    Context->rule_build.successors[N] = *head;
+    *head   = N;
 }
 
 
@@ -660,17 +664,19 @@ int SingleFail(c50_context *Context, CaseNo i)
 
 /*************************************************************************/
 /*								  	 */
-/*	Case i covers all conditions except d; update Total and Errors	 */
+/*	Case i covers all conditions except d; update Context->rule_build.condition_totals and Context->rule_build.condition_errors	 */
 /*								  	 */
 /*************************************************************************/
 
 
 void Increment(c50_context *Context, int d, CaseNo i,
-	       double *Total, double *Errors)
+	       double *totals, double *errors)
 /*   ---------  */
 {
-    Total[d] += Weight(Context->cases.records[i]);
-    Errors[d]+= Weight(Context->cases.records[i]) * Context->costs.normalized_matrix[Context->rule_build.target_class][Class(Context->cases.records[i])];
+    totals[d] += Weight(Context->cases.records[i]);
+    errors[d] += Weight(Context->cases.records[i]) *
+	Context->costs.normalized_matrix[Context->rule_build.target_class]
+					 [Class(Context->cases.records[i])];
 }
 
 
