@@ -4,8 +4,10 @@ This repository modernizes the single-threaded C5.0 Release 2.07 GPL Edition
 while preserving its learning behavior and model compatibility. It provides a
 compiled C++17 library, compatible command-line programs, and Python bindings.
 
-The [project documentation](docs/index.md) contains build and testing guides
-and describes ownership and concurrency.
+The [project documentation](docs/index.md) contains build and testing guides,
+ownership and concurrency contracts, and generated C++ and Python API
+references. The repository includes configuration for publishing that site on
+Read the Docs.
 
 Geoffrey Mainland maintains this modernization project. The C5.0 sources were
 subsequently migrated from C to C++; the imported implementation remains

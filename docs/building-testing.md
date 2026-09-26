@@ -264,6 +264,29 @@ on large random inputs. It also tests floating-point extremes.
 two, four, and eight split workers. It requires the same serialized classifier
 at 9,999, 10,000, and 20,000 rows and checks subset splits at 20,000 rows.
 
+## API documentation
+
+Build the warning-strict Doxygen reference directly with CMake:
+
+```sh
+cmake -S . -B build/docs \
+    -DC50_BUILD_DOCUMENTATION=ON \
+    -DBUILD_TESTING=OFF
+cmake --build build/docs --target c50-docs
+```
+
+The HTML output is under `build/docs/docs/doxygen/html`, and the XML consumed
+by Breathe is under `build/docs/docs/doxygen/xml`.
+
+Build the complete Sphinx site with:
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install '.[docs]'
+.venv/bin/python -m sphinx -W --keep-going \
+    -b html docs docs/_build/html
+```
+
 On Linux with GCC or Clang, `allocation-failure` injects failures into native
 `malloc`, `calloc`, `realloc`, and `strdup` calls and C++ allocations. It
 checks basic model loading, training, prediction, schema growth, and
