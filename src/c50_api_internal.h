@@ -352,6 +352,22 @@ void c50_record_error(c50_context *context, c50::error_code code,
  * utility.cpp, frees what operations leave behind and is safe to repeat. */
 void Cleanup(c50_context *Context);
 void c50_clear_prediction_state(c50_context *context);
+
+/* The training-row sampling shared by the text and dense readers. Want is the
+ * number of rows still to select and Left the number of rows not yet drawn. */
+struct TrainSample
+{
+    int Want;
+    int Left;
+};
+
+/* Reset the training generator and round the requested training count from
+ * Context->sample_from and the sample fraction. */
+TrainSample StartTrainSample(c50_context *Context);
+
+/* Decide whether the next row joins the training set. */
+bool DrawTrainSample(c50_context *Context, TrainSample &Sample);
+
 std::unique_ptr<c50_context> c50_make_context();
 
 /* A null diagnostic stream discards output for in-memory library calls. */
