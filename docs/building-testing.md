@@ -73,8 +73,10 @@ ASAN_OPTIONS=detect_leaks=0 \
     ctest --test-dir build/sanitize --output-on-failure
 ```
 
-Leak detection is disabled in the example because ptrace restrictions prevent
-LeakSanitizer from running reliably in some containers.
+Leak detection is disabled in the example because some traced or restricted
+environments prevent LeakSanitizer from attaching to the process. This still
+checks AddressSanitizer and UndefinedBehaviorSanitizer, but it does not check
+for leaks. Use the leak-enabled command below for the release gate.
 
 ## LeakSanitizer
 
@@ -88,6 +90,49 @@ ASAN_OPTIONS=detect_leaks=1 \
 
 LeakSanitizer runs through the AddressSanitizer configuration. It does not
 require a separate CMake option.
+
+Run that command from a Linux terminal where the test processes are not under
+`strace`, `gdb`, or another process tracer and where LeakSanitizer can attach
+to them. If the output says `LeakSanitizer does not work under ptrace`, leave
+the traced session and rerun the same command on the host. On a host with an
+accessible user systemd manager, a transient scope can run the command
+outside a traced command runner:
+
+```sh
+systemd-run --user --scope --quiet env \
+    ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
+    ctest --test-dir build/sanitize --output-on-failure
+```
+
+If the user systemd manager is unavailable, run from an ordinary host
+terminal or use the `address-undefined-leak` CI job. On Linux, also check
+the [Yama ptrace setting](https://docs.kernel.org/admin-guide/LSM/Yama.html)
+if an untraced run still cannot attach:
+
+```sh
+sysctl kernel.yama.ptrace_scope
+```
+
+The value is `1` on the development host, where the leak-enabled native suite
+passes. Some environments may require `0` for LeakSanitizer. If an untraced
+run fails because Yama prevents attachment, an administrator can temporarily
+set `kernel.yama.ptrace_scope=0` and restore the prior value after the test.
+For a prior value of `1` or `2`:
+
+```sh
+previous=$(sysctl -n kernel.yama.ptrace_scope)
+sudo sysctl -w kernel.yama.ptrace_scope=0
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
+    ctest --test-dir build/sanitize --output-on-failure
+sudo sysctl -w kernel.yama.ptrace_scope="$previous"
+```
+
+The temporary setting relaxes ptrace restrictions system-wide. A value of
+`3` cannot be changed until reboot. Changing this setting does not help a
+process already running under a tracer; leave the traced session first.
+
+A passing run with `detect_leaks=0` does not establish that leak detection
+passed.
 
 ## ThreadSanitizer
 
@@ -318,13 +363,20 @@ pinned action revisions. A checked-in workflow defines the intended checks.
 Hosted results must be inspected before claiming a platform or dependency
 configuration passed.
 
+`.github/workflows/sanitizers.yml` runs separate Clang address/undefined/leak
+and GCC thread-sanitizer jobs on pull requests, integration-branch pushes,
+manual dispatch, and a weekly schedule. Sanitizer failures fail the job.
+The thread job disables address randomization for the test process to avoid
+GCC TSan's Linux shadow-memory mapping conflict. The ordinary local test target
+does not run these additional builds.
+
 `parallel-failure` compiles the production split scheduler with private test
 probes. The installed core contains no probes. The test fails every allocation
 in each additional worker workspace, injects task-launch errors after earlier
 tasks start, and throws from the calling worker, background workers, and all
 workers together. It checks that all started tasks finish before workspace
 release and operation return, then retrains with the same context and compares
-classifiers and predictions.
+classifiers and predictions. These cases also run in the sanitizer jobs.
 
 `cpp-contracts` compares normalized classifiers and exact class predictions,
 confidence values, and class scores at one, two, four, and eight split workers.
