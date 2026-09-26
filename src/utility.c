@@ -21,6 +21,8 @@
 /*      <http://www.gnu.org/licenses/>.					 */
 /*									 */
 /*************************************************************************/
+/* Modifications Copyright 2026 Geoffrey Mainland. */
+/* Modified 2026 by Geoffrey Mainland. */
 
 
 
@@ -471,7 +473,7 @@ void Error(int ErrNo, String S1, String S2)
 	    break;
     }
 
-    fprintf(Of, Buffer);
+    fputs(Buffer, Of);
 	
     if ( ! WarningOnly ) ErrMsgs++;
 
