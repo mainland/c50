@@ -29,6 +29,7 @@ option(C50_ENABLE_SANITIZERS
        "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
 include(CTest)
+find_package(Threads REQUIRED)
 
 set(C50_CORE_SOURCES
     src/attwinnow.cpp
@@ -67,6 +68,7 @@ set(C50_CORE_SOURCES
 add_library(c50_core STATIC ${C50_CORE_SOURCES})
 add_library(C50::core ALIAS c50_core)
 target_include_directories(c50_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(c50_core PUBLIC Threads::Threads)
 add_library(c50_cpp INTERFACE)
 add_library(C50::cpp ALIAS c50_cpp)
 target_link_libraries(c50_cpp INTERFACE C50::core)
@@ -166,12 +168,30 @@ if(BUILD_TESTING)
 endif()
 
 if(BUILD_TESTING)
+    add_executable(c50_operation_state tests/operation_state.cpp)
+    target_include_directories(c50_operation_state PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(c50_operation_state PRIVATE C50::cpp)
+    list(APPEND C50_COMPILE_TARGETS c50_operation_state)
+    list(APPEND C50_EXECUTABLE_TARGETS c50_operation_state)
+    add_test(NAME operation-state COMMAND c50_operation_state)
+endif()
+
+if(BUILD_TESTING)
     add_executable(c50_implicit_legacy tests/implicit_legacy.cpp)
     target_include_directories(c50_implicit_legacy PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(c50_implicit_legacy PRIVATE C50::cpp)
     list(APPEND C50_COMPILE_TARGETS c50_implicit_legacy)
     list(APPEND C50_EXECUTABLE_TARGETS c50_implicit_legacy)
     add_test(NAME implicit-legacy COMMAND c50_implicit_legacy "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+endif()
+
+if(BUILD_TESTING)
+    add_executable(c50_cpp_contracts tests/cpp_contracts.cpp)
+    target_include_directories(c50_cpp_contracts PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(c50_cpp_contracts PRIVATE C50::cpp)
+    list(APPEND C50_COMPILE_TARGETS c50_cpp_contracts)
+    list(APPEND C50_EXECUTABLE_TARGETS c50_cpp_contracts)
+    add_test(NAME cpp-contracts COMMAND c50_cpp_contracts)
 endif()
 
 if(BUILD_TESTING)

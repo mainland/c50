@@ -15,8 +15,9 @@
 CC	= gcc
 CXX	= g++ -ffloat-store
 CXXSTD = -std=c++17
+CXXTHREAD = -pthread
+CXXFLAGS = $(CXXSTD) $(CXXTHREAD) -g -Wall -DVerbOpt -O0
 CPPFLAGS = -Iinclude
-CXXFLAGS = $(CXXSTD) -g -Wall -DVerbOpt -O0
 LFLAGS = $(S)
 
 .PHONY: all test
@@ -97,7 +98,7 @@ prediction-probe:\
 	$(prediction_sources) $(headers) Makefile
 	cat $(SRC_DIR)/defns.i $(prediction_sources)\
 		| egrep -v 'defns.i|extern.i' >$(SRC_DIR)/predictiongt.cpp
-	$(CXX) $(CXXSTD) $(CPPFLAGS) $(LFLAGS) -O3 -o $@ $(SRC_DIR)/predictiongt.cpp -lm
+	$(CXX) $(CXXSTD) $(CXXTHREAD) $(CPPFLAGS) $(LFLAGS) -O3 -o $@ $(SRC_DIR)/predictiongt.cpp -lm
 	rm $(SRC_DIR)/predictiongt.cpp
 
 
@@ -105,7 +106,7 @@ prediction-probe:\
 
 c5.0dbg:\
 	$(objects) $(headers) Makefile
-	$(CXX) $(CXXSTD) $(CPPFLAGS) -g -o c5.0dbg $(objects) -lm
+	$(CXX) $(CXXSTD) $(CXXTHREAD) $(CPPFLAGS) -g -o c5.0dbg $(objects) -lm
 
 
 # production version
@@ -114,7 +115,7 @@ c5.0:\
 	$(sources) $(headers) Makefile
 	cat $(SRC_DIR)/defns.i $(sources)\
 		| egrep -v 'defns.i|extern.i' >$(SRC_DIR)/c50gt.cpp
-	$(CXX) $(CXXSTD) $(CPPFLAGS) $(LFLAGS) -O3 -o c5.0 $(SRC_DIR)/c50gt.cpp -lm
+	$(CXX) $(CXXSTD) $(CXXTHREAD) $(CPPFLAGS) $(LFLAGS) -O3 -o c5.0 $(SRC_DIR)/c50gt.cpp -lm
 	strip c5.0
 	rm $(SRC_DIR)/c50gt.cpp
 
