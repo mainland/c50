@@ -328,7 +328,7 @@ void SetMinGainThresh(c50_context *Context)
 /*    - on the basis of these figures, and depending on the current	 */
 /*	selection criterion, find the best attribute to branch on. 	 */
 /*	Note:  this version will not allow a split on an attribute	 */
-/*	unless two or more subsets have at least MINITEMS cases 	 */
+/*	unless two or more subsets have at least Context->options.minimum_cases cases 	 */
 /*								 	 */
 /*    - try branching and test whether the resulting tree is better than */
 /*	forming a leaf						 	 */
@@ -1094,7 +1094,8 @@ CaseCount SumNocostWeights(c50_context *Context, CaseNo Fp, CaseNo Lp)
 /*************************************************************************/
 
 
-void FindClassFreq(c50_context *Context, double *CF, CaseNo Fp, CaseNo Lp)
+void FindClassFreq(c50_context *Context, double *Frequencies,
+		   CaseNo Fp, CaseNo Lp)
 /*   -------------  */
 {
     ClassNo	c;
@@ -1104,14 +1105,15 @@ void FindClassFreq(c50_context *Context, double *CF, CaseNo Fp, CaseNo Lp)
 
     ForEach(c, 0, Context->schema.max_class)
     {
-	CF[c] = 0;
+	Frequencies[c] = 0;
     }
 
     ForEach(i, Fp, Lp)
     {
 	assert(Class(Context->cases.records[i]) >= 1 && Class(Context->cases.records[i]) <= Context->schema.max_class);
 
-	CF[ Class(Context->cases.records[i]) ] += Weight(Context->cases.records[i]);
+	Frequencies[Class(Context->cases.records[i])] +=
+	    Weight(Context->cases.records[i]);
     }
 }
 

@@ -133,7 +133,7 @@ void GetMCostsInput(c50_context *Context, c50_input *Cf)
     Context->costs.weight_multipliers[1] = Context->costs.matrix[2][1] / Sum;
     Context->costs.weight_multipliers[2] = Context->costs.matrix[1][2] / Sum;
 
-    /*  Adjust MINITEMS to take account of case reweighting  */
+    /*  Adjust Context->options.minimum_cases to take account of case reweighting  */
 
     Context->options.minimum_cases *= Min(Context->costs.weight_multipliers[1], Context->costs.weight_multipliers[2]);
 

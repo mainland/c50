@@ -100,15 +100,13 @@ int		*AttValues=0,	/* number of attribute values in the data */
 double		*LogCaseNo=0,	/* LogCaseNo[i] = log2(i) */
 		*LogFact=0;	/* LogFact[i] = log2(i!) */
 
-
-
 /*************************************************************************/
 /*									 */
 /*		Misc							 */
 /*									 */
 /*************************************************************************/
 
-int		KRInit=0,	/* KRandom initializer for SAMPLE */
+int		KRInit=0,	/* KRandom initializer for Context->options.sample_fraction */
 		Now=0;		/* current stage */
 
 FILE		*TRf=0;		/* file pointer for tree and rule i/o */

@@ -45,7 +45,7 @@
 #define	  UPDATE		1	/* flag: change tree */
 #define	  REGROW		2	/*       regrow branches */
 #define	  REPORTPROGRESS	4	/*	 original tree */
-#define	  UNITWEIGHTS		8	/*	 UnitWeights is true*/
+#define	  UNITWEIGHTS		8	/*	 Context->costs.unit_weights is true*/
 
 Set		*PossibleValues;
 
@@ -89,7 +89,7 @@ void Prune(c50_context *Context, Tree T)
 
     if ( Context->costs.matrix )
     {
-	/*  Remove any effects of WeightMul and reset leaf classes  */
+	/*  Remove any effects of Context->costs.weight_multipliers and reset leaf classes  */
 
 	RestoreDistribs(Context, T);
     }
@@ -334,7 +334,8 @@ void EstimateErrs(c50_context *Context, Tree T, CaseNo Fp, CaseNo Lp,
 	}
 
 	Errs = SmallBranchCases - SmallBranches[BestClass];
-	TreeErrs += Errs + ExtraErrs(Context, SmallBranchCases, Errs, BestClass);
+	TreeErrs += Errs +
+	    ExtraErrs(Context, SmallBranchCases, Errs, BestClass);
     }
     Free(SmallBranches);
     Free(BranchCases);
@@ -848,7 +849,7 @@ void InitialiseExtraErrs(c50_context *Context)
 /*									 */
 /*	Calculate extra errors to correct the resubstitution error	 */
 /*	rate at a leaf with N cases, E errors, predicted class C.	 */
-/*	If CostWeights are used, N and E are normalised by removing	 */
+/*	If cost weights are used, N and E are normalised by removing	 */
 /*	the effects of cost weighting and then reapplying weights to	 */
 /*	the result.							 */
 /*									 */
@@ -870,7 +871,8 @@ float ExtraErrs(c50_context *Context, CaseCount N, CaseCount E, ClassNo C)
     NormC = (N - E) / Context->costs.weight_multipliers[C];	/* normalised cases of class C */
     NormEC = E / Context->costs.weight_multipliers[EC];		/* ditto the other class */
 
-    return Context->costs.weight_multipliers[EC] * RawExtraErrs(Context, NormC + NormEC, NormEC);
+    return Context->costs.weight_multipliers[EC] *
+	RawExtraErrs(Context, NormC + NormEC, NormEC);
 }
 
 
@@ -996,7 +998,7 @@ void CompressBranches(c50_context *Context, Tree T)
 	    else
 	    {
 		/*  Check whether some previous branch is mergeable.
-		    For Trial 0, leaves are mergeable if they are
+		    For Context->trees.trial 0, leaves are mergeable if they are
 		    both empty or both non-empty and have the same class;
 		    for later trials, they must both be empty  */
 

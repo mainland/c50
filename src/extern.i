@@ -69,7 +69,6 @@ extern	int		*AttValues,
 extern	double		*LogCaseNo,
 			*LogFact;
 
-
 extern	int		KRInit,
 			Now;
 

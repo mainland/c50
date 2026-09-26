@@ -81,7 +81,7 @@ void EvalContinuousAtt(c50_context *Context, Attribute Att, CaseNo Fp,
 
     /*  We have to be wary of splitting a small number of cases off one end,
 	as this has little predictive power.  The minimum split GEnv.MinSplit is
-	the maximum of MINITEMS or (the minimum of 25 and 10% of the cases
+	the maximum of Context->options.minimum_cases or (the minimum of 25 and 10% of the cases
 	per class)  */
 
     GEnv.MinSplit = 0.10 * GEnv.KnownCases / Context->schema.max_class;

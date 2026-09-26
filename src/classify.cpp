@@ -687,21 +687,23 @@ float Interpolate(Tree T, ContValue Val)
 /*************************************************************************/
 
 
-void FreeClassifier(c50_context *Context, int Trial)
+void FreeClassifier(c50_context *Context, int trial)
 /*   --------------  */
 {
     if ( Context->trees.raw )
     {
-	FreeTree(Context->trees.raw[Trial]);				Context->trees.raw[Trial] = Nil;
+	FreeTree(Context->trees.raw[trial]);
+	Context->trees.raw[trial] = Nil;
     }
 
     if ( Context->trees.pruned )
     {
-	FreeTree(Context->trees.pruned[Trial]);			Context->trees.pruned[Trial] = Nil;
+	FreeTree(Context->trees.pruned[trial]);
+	Context->trees.pruned[trial] = Nil;
     }
 
-    if ( Context->options.rules && Context->rules.sets && Context->rules.sets[Trial] )
+    if ( Context->options.rules && Context->rules.sets && Context->rules.sets[trial] )
     {
-	FreeRules(Context->rules.sets[Trial]);			Context->rules.sets[Trial] = Nil;
+	FreeRules(Context->rules.sets[trial]);			Context->rules.sets[trial] = Nil;
     }
 }

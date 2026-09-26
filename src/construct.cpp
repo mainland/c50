@@ -82,7 +82,7 @@ void ConstructClassifiers(c50_context *Context)
 
     if ( Context->options.trials > 1 )
     {
-	/*  BVoteBlock contains each case's class votes  */
+	/*  Context->training.boost_vote_block contains each case's class votes  */
 
 	Context->training.boost_vote_block = AllocZero((Context->cases.max_case+1) * (Context->schema.max_class+1), float);
     }

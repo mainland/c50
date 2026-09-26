@@ -940,7 +940,7 @@ void Cleanup(c50_context *Context)
 
     if ( Context->options.rules )
     {
-	/*  May be incomplete ruleset in Rule[]  */
+	/*  May be incomplete ruleset in Context->rules.rules[]  */
 
 	if ( Context->rules.rules )
 	{

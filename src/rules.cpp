@@ -41,8 +41,8 @@
 
 /*************************************************************************/
 /*								  	 */
-/*	Add a new rule to the current ruleset, by updating Rule[],  	 */
-/*	NRules and, if necessary, RuleSpace			  	 */
+/*	Add a new rule to the current ruleset, by updating Context->rules.rules[],  	 */
+/*	Context->rules.count and, if necessary, Context->rules.capacity			  	 */
 /*								  	 */
 /*************************************************************************/
 

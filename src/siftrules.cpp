@@ -1167,7 +1167,7 @@ int OrderByUtility(c50_context *Context)
 
 /*************************************************************************/
 /*									 */
-/*	Order rules by class and then by rule CF			 */
+/*	Order rules by class and then by rule vote			 */
 /*									 */
 /*************************************************************************/
 
@@ -1210,7 +1210,7 @@ int OrderByClass(c50_context *Context)
 /*************************************************************************/
 /*									 */
 /*	Discard deleted rules and sequence and renumber those remaining. */
-/*	Sort by class and then by rule CF or by utility			 */
+/*	Sort by class and then by rule vote or by utility		 */
 /*									 */
 /*************************************************************************/
 

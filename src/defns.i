@@ -458,7 +458,7 @@ typedef struct _rulesetrec
 	/* c50.c */
 
 int	    main(int, char *[]);
-void	    FreeClassifier(c50_context *Context, int Trial);
+void	    FreeClassifier(c50_context *Context, int trial);
 
 	/* construct.c */
 
@@ -620,7 +620,8 @@ void	    FindMinCC(Tree T);
 void	    InsertParents(c50_context *Context, Tree T, Tree P);
 void	    CheckSubsets(c50_context *Context, Tree T, Boolean);
 void	    InitialiseExtraErrs(c50_context *Context);
-float	    ExtraErrs(c50_context *Context, CaseCount N, CaseCount E, ClassNo C);
+float	    ExtraErrs(c50_context *Context, CaseCount N, CaseCount E,
+		      ClassNo C);
 float	    RawExtraErrs(c50_context *Context, CaseCount N, CaseCount E);
 void	    RestoreDistribs(c50_context *Context, Tree T);
 void	    CompressBranches(c50_context *Context, Tree T);

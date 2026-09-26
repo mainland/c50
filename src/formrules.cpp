@@ -167,8 +167,8 @@ CRuleSet FormRules(c50_context *Context, Tree T)
 
 /*************************************************************************/
 /*								  	 */
-/*	Set up normalised costs.  These are all 0/1 if MCost is not	 */
-/*	defined or if cost weighting is used.  Otherwise, MCost is	 */
+/*	Set up normalised costs.  These are all 0/1 if Context->costs.matrix is not	 */
+/*	defined or if cost weighting is used.  Otherwise, Context->costs.matrix is	 */
 /*	divided by an estimated average error cost, determined as	 */
 /*	follows:							 */
 /*									 */
@@ -181,7 +181,7 @@ CRuleSet FormRules(c50_context *Context, Tree T)
 /*									 */
 /*	The above tends to be pessimistic, so we reduce it somewhat.	 */
 /*								  	 */
-/*	Siftrules requires a row of NCost corresponding to predicted	 */
+/*	Siftrules requires a row of Context->costs.normalized_matrix corresponding to predicted	 */
 /*	class 0 (case not covered by any rule).  All costs in this row	 */
 /*	are set to 1.							 */
 /*								  	 */
@@ -516,7 +516,7 @@ void PruneRule(c50_context *Context, Condition Cond[], ClassNo TargetClass)
 	}
 	else
 	{
-	    /*  Errors have been weighted by NCost -- undo  */
+	    /*  Errors have been weighted by Context->costs.normalized_matrix -- undo  */
 
 	    RealTotal   = Total[0];
 	    RealCorrect = 0;
