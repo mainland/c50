@@ -85,6 +85,8 @@ void c50_record_error(c50_context *context, c50::error_code code,
 {
     if (context->error)
         throw c50::exception(*context->error, context->error_message);
+    // The caller printed a diagnostic before it asked to stop.
+    context->failure_reported = 1;
     throw c50::exception(c50::error_code::internal_error,
                         exit_status ? "C5.0 operation failed" :
                                       "C5.0 operation terminated");
@@ -97,6 +99,7 @@ void c50_run_operation(c50_context *context, c50_operation_fn operation,
         throw c50::exception(c50::error_code::internal_error,
                             "a C5.0 operation is already active on this context");
     context->error.reset();
+    context->failure_reported = 0;
     context->error_message[0] = '\0';
 
     context->operation_active = 1;

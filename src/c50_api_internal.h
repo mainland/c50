@@ -273,6 +273,9 @@ struct c50::detail::context_state
     std::optional<c50::error_code> error;
     char error_message[C50_ERROR_MESSAGE_CAPACITY];
     int operation_active;
+    /* True once the operation has printed its own diagnostic for the failure
+     * that ends it, so that a front end need not print the message again. */
+    int failure_reported;
     int sample_from;
     int suppress_error_messages;
     int delimiter;

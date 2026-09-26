@@ -39,6 +39,8 @@
 #include "c50_api_internal.h"
 #include <signal.h>
 
+#include <new>
+
 #include <sys/unistd.h>
 #include <sys/time.h>
 #include <sys/resource.h>
@@ -362,8 +364,29 @@ int main(int Argc, char *Argv[])
         c50_run_operation(context.get(), Run, CleanupCli, &Arguments);
         return 0;
     }
+    catch (const std::bad_alloc &)
+    {
+        // Report every allocation failure that Error has not reported with the
+        // message of Release 2.07, including those in storage that Release
+        // 2.07 did not allocate. The fixed text needs no allocation.
+        if ( ! context || ! context->failure_reported )
+        {
+            std::fputs("\n*** " E_NOMEM,
+                       context && context->io.output ? context->io.output :
+                       stderr);
+        }
+        return 1;
+    }
     catch (const std::exception &error)
     {
+        // Error and the option checks print their own diagnostics. Report
+        // every other failure, which Release 2.07 had no way to raise, on the
+        // stream that Error uses.
+        if ( ! context || ! context->failure_reported )
+        {
+            std::fprintf(context && context->io.output ? context->io.output :
+                         stderr, "\n*** %s\n", error.what());
+        }
         return 1;
     }
 }

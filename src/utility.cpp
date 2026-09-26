@@ -490,8 +490,12 @@ void ErrorContext(c50_context *Context, int ErrNo, const char *S1,
     if ( ! WarningOnly )
     {
 	Context->io.error_count++;
+	/*  Only an error that ends the run counts as reported.  A later
+	    failure that Error does not print still needs its message.  */
+
 	const bool Ends = Quit || ErrNo == NOMEM ||
 			  Context->io.error_count >= 10;
+	if ( Context->io.output && Ends ) Context->failure_reported = 1;
 	if (ErrNo == NOMEM) throw std::bad_alloc();
 	/*  The command-line program prints the decorated text above.  The
 	    exception carries the diagnostic alone.  */
