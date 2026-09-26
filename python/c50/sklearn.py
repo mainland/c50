@@ -1,0 +1,509 @@
+"""Scikit-learn-compatible estimator backed by the C5.0 core."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator, Sequence
+from typing import Any, Literal, TypeAlias, cast
+
+import numpy as np
+from joblib import effective_n_jobs
+from numpy.typing import ArrayLike, NDArray
+from sklearn.base import BaseEstimator, ClassifierMixin
+from sklearn.preprocessing import LabelEncoder
+from sklearn.utils import Tags, check_random_state
+from sklearn.utils.multiclass import check_classification_targets
+from sklearn.utils.validation import (
+    check_is_fitted,
+    validate_data,
+)
+
+from ._c50 import (
+    _MAX_SPLIT_WORKERS,
+    _MAX_TRIALS,
+    _SEED_COUNT,
+    Model,
+    ModelKind,
+    Options,
+)
+from ._data import (
+    Schema,
+    as_integer,
+    encode_costs,
+    fit_schema,
+    is_integer_time_dtype,
+    is_real_number,
+    validate_costs,
+)
+
+ModelKindName: TypeAlias = Literal["tree", "rules"]
+UnknownCategoryPolicy: TypeAlias = Literal["error", "missing"]
+
+_BOOLEAN_PARAMETERS = (
+    "subset_splits",
+    "winnow",
+    "global_pruning",
+    "probabilistic_thresholds",
+    "ignore_costs",
+)
+_REAL_PARAMETERS = ("minimum_cases", "confidence_factor", "sample_fraction")
+
+
+class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
+    """Classify dense array-like data with C5.0.
+
+    Numeric features are continuous by default. Non-numeric and Boolean
+    features are categorical by default. Set ``categorical_features`` to a
+    sequence of column indices or names to override inference. When it is set,
+    every unlisted feature is continuous.
+
+    The estimator converts arrays to the native dense representation, then
+    delegates training and prediction to the low-level binding. It does not
+    implement a separate learning algorithm.
+
+    Args:
+        model_kind: Build a decision tree or a rule set.
+        trials: Number of boosting trials, from 1 through 1000. One disables
+            boosting. A value that is not an integer raises ``ValueError`` at
+            ``fit``. That includes a ``bool``, ``numpy.bool_``, and
+            ``numpy.timedelta64``.
+        subset_splits: Allow subset splits for categorical features.
+        winnow: Enable attribute winnowing.
+        global_pruning: Enable global tree pruning.
+        probabilistic_thresholds: Use probabilistic thresholds for continuous
+            features.
+        ignore_costs: Ignore supplied costs during training and prediction.
+        minimum_cases: Minimum cases associated with a branch of a split.
+        confidence_factor: Pruning confidence factor.
+        sample_fraction: Fraction of cases used for training. Zero disables
+            sampling.
+        random_state: Controls native sampling when ``sample_fraction`` is
+            positive. An integer or ``numpy.random.RandomState`` draws the
+            native seed from 0 through 4095. ``None`` uses NumPy's global
+            random state.
+        n_jobs: Number of native split-evaluation workers. ``None`` means one
+            unless a ``joblib.parallel_config`` context sets another value, and
+            ``-1`` means all processors. At most 8 workers are used. The worker
+            count does not change the classifier. Zero and a value that is not
+            an integer, including a ``bool``, ``numpy.bool_``, and
+            ``numpy.timedelta64``, raise ``ValueError`` at ``fit``.
+        categorical_features: Categorical column indices or, for inputs with
+            string feature names, column names. ``None`` infers feature types.
+        unknown_categories: Raise an error for an unseen prediction-time
+            category or pass it to C5.0 as a missing value.
+        prediction_batch_size: Maximum rows converted and predicted in one
+            native call. ``None`` processes all prediction rows together. A
+            value below one and a value that is not an integer, including a
+            ``bool``, ``numpy.bool_``, and ``numpy.timedelta64``, raise
+            ``ValueError`` at ``fit``, and at prediction if ``set_params``
+            changes the value after ``fit``.
+        cost_matrix: Optional predicted-by-actual misclassification-cost
+            matrix. Its shape must be ``(n_classes, n_classes)``. It must hold
+            real numbers. A complex, datetime, or timedelta matrix raises
+            ``ValueError``.
+
+    Attributes:
+        classes_: Original class labels in probability-column order.
+        model_: Fitted low-level :class:`c50.Model`.
+        n_features_in_: Number of input features seen by :meth:`fit`.
+        feature_names_in_: String feature names when supplied by the input.
+        categorical_features_: Indices of fitted categorical features.
+        categories_: A one-dimensional object array of categories for every
+            feature. Continuous features have an empty category array.
+        cost_matrix_: Validated copy of the fitted cost matrix, or ``None``.
+    """
+
+    classes_: NDArray[Any]
+    model_: Model
+    n_features_in_: int
+    feature_names_in_: NDArray[Any]
+    categorical_features_: NDArray[np.signedinteger[Any]]
+    categories_: tuple[NDArray[Any], ...]
+    cost_matrix_: NDArray[np.float64] | None
+    _label_encoder: LabelEncoder
+    _schema: Schema
+
+    def __init__(
+        self,
+        *,
+        model_kind: ModelKindName = "tree",
+        trials: int = 1,
+        subset_splits: bool = False,
+        winnow: bool = False,
+        global_pruning: bool = True,
+        probabilistic_thresholds: bool = False,
+        ignore_costs: bool = False,
+        minimum_cases: float = 2.0,
+        confidence_factor: float = 0.25,
+        sample_fraction: float = 0.0,
+        random_state: int | np.random.RandomState | None = None,
+        n_jobs: int | None = None,
+        categorical_features: Sequence[int | str] | None = None,
+        unknown_categories: UnknownCategoryPolicy = "error",
+        prediction_batch_size: int | None = 65536,
+        cost_matrix: ArrayLike | None = None,
+    ) -> None:
+        """Store the parameters documented on the class."""  # noqa: DOC301
+        self.model_kind = model_kind
+        self.trials = trials
+        self.subset_splits = subset_splits
+        self.winnow = winnow
+        self.global_pruning = global_pruning
+        self.probabilistic_thresholds = probabilistic_thresholds
+        self.ignore_costs = ignore_costs
+        self.minimum_cases = minimum_cases
+        self.confidence_factor = confidence_factor
+        self.sample_fraction = sample_fraction
+        self.random_state = random_state
+        self.n_jobs = n_jobs
+        self.categorical_features = categorical_features
+        self.unknown_categories = unknown_categories
+        self.prediction_batch_size = prediction_batch_size
+        self.cost_matrix = cost_matrix
+
+    def fit(self, X: ArrayLike, y: ArrayLike) -> C50Classifier:
+        """Fit a C5.0 classifier.
+
+        A failed fit clears all fitted state, including any previous model.
+
+        Args:
+            X: Dense two-dimensional training data.
+            y: One-dimensional class labels.
+
+        Returns:
+            This fitted estimator.
+
+        Raises:
+            TypeError: If a continuous feature contains a non-numeric value.
+            ValueError: If the data, schema, options, or cost matrix is
+                invalid.
+        """  # noqa: DOC503
+        self._clear_fitted_state()
+        fitted = False
+        try:
+            self._validate_configuration()
+            X_checked, y_checked = validate_data(
+                self,
+                X,
+                y,
+                reset=True,
+                dtype=_validation_dtype(X),
+                ensure_all_finite=False,
+            )
+            check_classification_targets(y_checked)
+
+            label_encoder = LabelEncoder().fit(y_checked)
+            classes = label_encoder.classes_
+            if classes.shape[0] < 2:
+                raise ValueError(
+                    "C5.0 classification requires at least two classes; "
+                    "one class was provided"
+                )
+            class_indices = label_encoder.transform(y_checked)
+
+            feature_names = getattr(self, "feature_names_in_", None)
+            schema = fit_schema(
+                X_checked,
+                self.categorical_features,
+                feature_names,
+            )
+            names_data = schema.names_data(classes.shape[0])
+            training_values = schema.dense_data(X_checked, "error")
+            native_class_indices = np.asarray(class_indices, dtype=np.uintp)
+            costs = validate_costs(classes.shape[0], self.cost_matrix)
+            costs_data = encode_costs(costs)
+            options = self._native_options()
+            model = Model.train_dense(
+                names_data,
+                training_values,
+                native_class_indices,
+                self._native_model_kind(),
+                options,
+                costs_data,
+                self._native_workers(),
+            )
+
+            self.classes_ = classes
+            self.model_ = model
+            self.categorical_features_ = np.asarray(
+                schema.categorical_indices,
+                dtype=np.intp,
+            )
+            self.categories_ = tuple(
+                _category_array(categories) for categories in schema.categories
+            )
+            self.cost_matrix_ = costs
+            self._label_encoder = label_encoder
+            self._schema = schema
+            fitted = True
+            return self
+        finally:
+            if not fitted:
+                self._clear_fitted_state()
+
+    def _clear_fitted_state(self) -> None:
+        for name in (
+            "classes_",
+            "model_",
+            "n_features_in_",
+            "feature_names_in_",
+            "categorical_features_",
+            "categories_",
+            "cost_matrix_",
+            "_label_encoder",
+            "_schema",
+        ):
+            self.__dict__.pop(name, None)
+
+    def predict(self, X: ArrayLike) -> NDArray[Any]:
+        """Predict a class label for each row in ``X``.
+
+        Args:
+            X: Dense two-dimensional prediction data.
+
+        Returns:
+            An array of labels with the fitted class-label dtype.
+
+        Raises:
+            ValueError: If the input shape or a feature value is invalid.
+        """  # noqa: DOC502
+        X_checked = self._validate_prediction_input(X)
+        indices = np.empty(X_checked.shape[0], dtype=np.intp)
+        for row_slice, values in self._prediction_batches(X_checked):
+            details = self.model_.predict_details_dense(values)
+            indices[row_slice] = np.asarray(
+                details.class_indices, dtype=np.intp
+            )
+        return self.classes_[indices]
+
+    def predict_proba(self, X: ArrayLike) -> NDArray[np.float64]:
+        """Return class probabilities in ``classes_`` order.
+
+        C5.0's native class scores need not sum to one: a ruleset averages the
+        votes of the rules that match a case, and soft thresholds drop small
+        branch weights. Each row is divided by its sum, which keeps the order
+        of the classes. A row without any score assigns probability one to the
+        predicted class. ``Model.predict_details`` returns the native scores.
+
+        Args:
+            X: Dense two-dimensional prediction data.
+
+        Returns:
+            A two-dimensional array with one row per input and one column per
+            fitted class.
+
+        Raises:
+            ValueError: If the input shape or a feature value is invalid.
+        """  # noqa: DOC502
+        X_checked = self._validate_prediction_input(X)
+        scores = np.empty(
+            (X_checked.shape[0], self.classes_.shape[0]),
+            dtype=np.float64,
+        )
+        predicted = np.empty(X_checked.shape[0], dtype=np.intp)
+        for row_slice, values in self._prediction_batches(X_checked):
+            details = self.model_.predict_details_dense(values)
+            scores[row_slice] = np.asarray(details.scores, dtype=np.float64)
+            predicted[row_slice] = np.asarray(
+                details.class_indices, dtype=np.intp
+            )
+        return _normalize_scores(scores, predicted)
+
+    def __sklearn_is_fitted__(self) -> bool:
+        """Return whether native model state has been fitted.
+
+        Returns:
+            True once the estimator has a trained model.
+        """
+        return hasattr(self, "model_")
+
+    def __sklearn_tags__(self) -> Tags:
+        """Declare input capabilities to scikit-learn.
+
+        Returns:
+            Tags describing the estimator to scikit-learn.
+        """
+        tags = super().__sklearn_tags__()
+        tags.input_tags.allow_nan = True
+        tags.input_tags.categorical = True
+        tags.input_tags.string = True
+        return tags
+
+    def _validate_prediction_input(self, X: ArrayLike) -> NDArray[Any]:
+        check_is_fitted(self)
+        # set_params() may change prediction parameters after fitting.
+        self._validate_prediction_configuration()
+        return cast(
+            NDArray[Any],
+            validate_data(
+                self,
+                X,
+                reset=False,
+                dtype=_validation_dtype(X),
+                ensure_all_finite=False,
+            ),
+        )
+
+    def _prediction_batches(
+        self,
+        X: NDArray[Any],
+    ) -> Iterator[tuple[slice, NDArray[np.float64]]]:
+        batch_size = self._batch_size() or max(1, X.shape[0])
+        for start in range(0, X.shape[0], batch_size):
+            stop = min(start + batch_size, X.shape[0])
+            yield (
+                slice(start, stop),
+                self._schema.dense_data(
+                    X[start:stop],
+                    self.unknown_categories,
+                    first_row=start,
+                ),
+            )
+
+    def _validate_configuration(self) -> None:
+        # Check types here so that errors name the estimator parameter. The
+        # native options validate numeric ranges.
+        for name in _BOOLEAN_PARAMETERS:
+            if not isinstance(getattr(self, name), (bool, np.bool_)):
+                raise ValueError(f"{name} must be a Boolean")
+        # Parameters hold whatever `set_params` stored, whatever their
+        # annotations say.
+        self._trials()
+        for name in _REAL_PARAMETERS:
+            value = getattr(self, name)
+            if not is_real_number(value):
+                raise ValueError(f"{name} must be a real number")
+            try:
+                float(value)
+            except (OverflowError, ValueError, TypeError) as error:
+                raise ValueError(
+                    f"{name} cannot be represented as a float"
+                ) from error
+        if self.model_kind not in ("tree", "rules"):
+            raise ValueError("model_kind must be 'tree' or 'rules'")
+        self._n_jobs()
+        self._validate_prediction_configuration()
+
+    def _validate_prediction_configuration(self) -> None:
+        if self.unknown_categories not in ("error", "missing"):
+            raise ValueError("unknown_categories must be 'error' or 'missing'")
+        self._batch_size()
+
+    # The three integer parameters are read only through these methods. Each
+    # checks the rule in the estimator documentation and returns a Python int,
+    # because the batch arithmetic and joblib follow NumPy's scalar promotion
+    # for a NumPy integer. A method must not store the result in the parameter,
+    # because an estimator must not change its parameters.
+
+    def _trials(self) -> int:
+        trials = as_integer(self.trials)
+        if trials is None or not 1 <= trials <= _MAX_TRIALS:
+            raise ValueError(
+                f"trials must be an integer from 1 through {_MAX_TRIALS}"
+            )
+        return trials
+
+    def _n_jobs(self) -> int | None:
+        value = self.n_jobs
+        if value is None:
+            return None
+        n_jobs = as_integer(value)
+        if not n_jobs:
+            raise ValueError("n_jobs must be None or a nonzero integer")
+        return n_jobs
+
+    def _batch_size(self) -> int | None:
+        value = self.prediction_batch_size
+        if value is None:
+            return None
+        batch_size = as_integer(value)
+        if batch_size is None or batch_size < 1:
+            raise ValueError(
+                "prediction_batch_size must be a positive integer or None"
+            )
+        return batch_size
+
+    def _native_workers(self) -> int:
+        return min(int(effective_n_jobs(self._n_jobs())), _MAX_SPLIT_WORKERS)
+
+    def _native_model_kind(self) -> ModelKind:
+        return ModelKind.TREE if self.model_kind == "tree" else ModelKind.RULES
+
+    def _native_options(self) -> Options:
+        options = Options()
+        options.trials = self._trials()
+        options.subset_splits = bool(self.subset_splits)
+        options.winnow = bool(self.winnow)
+        options.global_pruning = bool(self.global_pruning)
+        options.probabilistic_thresholds = bool(self.probabilistic_thresholds)
+        options.ignore_costs = bool(self.ignore_costs)
+        options.minimum_cases = float(self.minimum_cases)
+        options.confidence_factor = float(self.confidence_factor)
+        options.sample_fraction = float(self.sample_fraction)
+        random_state = check_random_state(self.random_state)
+        # Sampling is the only native use of the seed. Without it, leave a
+        # supplied RandomState unchanged.
+        if self.sample_fraction:
+            options.random_seed = int(random_state.randint(_SEED_COUNT))
+        return options
+
+
+def _normalize_scores(
+    scores: NDArray[np.float64], predicted: NDArray[np.intp]
+) -> NDArray[np.float64]:
+    """Scale each row of native class scores to sum to one, in place.
+
+    Args:
+        scores: Matrix of native class scores, one row per sample.
+        predicted: Predicted class indices for the corresponding rows.
+
+    Returns:
+        The normalized score matrix.
+    """
+    totals = scores.sum(axis=1)
+    scored = totals > 0
+    scores[scored] /= totals[scored, np.newaxis]
+    unscored = np.flatnonzero(~scored)
+    scores[unscored] = 0.0
+    scores[unscored, predicted[unscored]] = 1.0
+    return scores
+
+
+def _category_array(categories: tuple[object, ...]) -> NDArray[np.object_]:
+    """Return a one-dimensional array of the fitted category objects.
+
+    Args:
+        categories: Fitted values for one categorical feature.
+
+    Returns:
+        One object-array entry per category, including tuple-valued categories.
+    """
+    array = np.empty(len(categories), dtype=object)
+    # Scalar assignment keeps tuples and other sequence-like categories intact.
+    for index, category in enumerate(categories):
+        array[index] = category
+    return array
+
+
+def _validation_dtype(X: ArrayLike) -> type[object] | None:
+    """Preserve numeric arrays while retaining mixed Python scalar types.
+
+    An array of dates or durations whose values NumPy converts to ``int``
+    objects also keeps its dtype, because scikit-learn's conversion to
+    ``object`` would turn the values into integers and make the feature
+    continuous. Iterating the array yields ``numpy.datetime64`` and
+    ``numpy.timedelta64`` scalars, which the encoder keeps.
+
+    Args:
+        X: Input features in sample-by-feature order.
+
+    Returns:
+        Object dtype for mixed inputs, or None to preserve the dtype.
+    """
+    if isinstance(X, np.ndarray) and (
+        X.dtype.kind in "iufb" or is_integer_time_dtype(X.dtype)
+    ):
+        return None
+    return object
+
+
+__all__ = ["C50Classifier"]

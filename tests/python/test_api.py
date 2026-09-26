@@ -157,6 +157,22 @@ def test_training_worker_count_preserves_model(workers: int) -> None:
     assert dense_model.predict(CASES) == ["low", "high"]
 
 
+def test_split_worker_limit_is_shared_with_the_estimator() -> None:
+    from c50 import _c50, sklearn
+
+    assert _c50._MAX_SPLIT_WORKERS == 8
+    assert sklearn._MAX_SPLIT_WORKERS == _c50._MAX_SPLIT_WORKERS
+
+
+def test_trial_and_seed_limits_are_shared_with_the_estimator() -> None:
+    from c50 import _c50, sklearn
+
+    assert _c50._MAX_TRIALS == 1000
+    assert _c50._SEED_COUNT == 4096
+    assert sklearn._MAX_TRIALS == _c50._MAX_TRIALS
+    assert sklearn._SEED_COUNT == _c50._SEED_COUNT
+
+
 @pytest.mark.parametrize("workers", [0, 9])
 def test_training_rejects_invalid_worker_count(workers: int) -> None:
     with pytest.raises(ValueError, match="split worker count"):

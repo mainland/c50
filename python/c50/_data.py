@@ -389,7 +389,7 @@ def _infer_categorical(column: Array) -> bool:
     values = [
         _normalize_scalar(value) for value in column if not _is_missing(value)
     ]
-    return bool(values) and not all(_is_number(value) for value in values)
+    return bool(values) and not all(is_real_number(value) for value in values)
 
 
 def _fit_categories(
@@ -639,7 +639,7 @@ def _continuous_value(
     if _is_missing(value):
         return math.nan
     value = _normalize_scalar(value)
-    if not _is_number(value):
+    if not is_real_number(value):
         raise TypeError(
             f"feature {feature_index} is continuous but contains {value!r}"
         )
@@ -670,7 +670,7 @@ def _category_key(value: object, feature_index: int) -> CategoryKey:
         ) from exc
     if isinstance(value, (np.datetime64, np.timedelta64)):
         return _category_group(value), _time_identity(value)
-    if _is_number(value):
+    if is_real_number(value):
         return float, _real_identity(value)
     return _category_group(value), value
 
@@ -745,12 +745,12 @@ def _category_group(value: object) -> type[object]:
     # Real numbers other than bool match by value, whatever their type, so that
     # 1 and 1.0 are one category as they are for scikit-learn. A float32 value
     # equals only the double with the same value.
-    if _is_number(value):
+    if is_real_number(value):
         return float
     return type(value)
 
 
-def _is_number(value: object) -> bool:
+def is_real_number(value: object) -> bool:
     """Return whether ``value`` is a real number that is not a duration.
 
     ``numpy.timedelta64`` is registered as an integer, but it is a duration, so
@@ -760,10 +760,10 @@ def _is_number(value: object) -> bool:
         value: Value to convert or inspect.
 
     Returns:
-        Whether ``value`` is a real number that is not a duration.
+        True for an accepted real scalar.
     """
     return isinstance(value, Real) and not isinstance(
-        value, (bool, np.timedelta64)
+        value, (bool, np.bool_, np.timedelta64)
     )
 
 

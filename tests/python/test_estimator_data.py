@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import dataclasses
 import math
+from decimal import Decimal
+from fractions import Fraction
 
 import numpy as np
 import pytest
 from c50._data import encode_costs, fit_schema, validate_costs
+from c50.sklearn import C50Classifier
 
 
 def test_schema_encodes_continuous_and_categorical_features() -> None:
@@ -248,3 +252,139 @@ def test_continuous_array_accepts_signaling_nan(
         schema = fit_schema(values, categorical_features=())
         result = schema.dense_data(values, "error")
     assert np.isnan(result[1, 0])
+
+
+@pytest.mark.parametrize(
+    "zero",
+    [
+        np.longdouble(0),
+        -np.longdouble(0),
+        Decimal("-0"),
+        Decimal("0E-500"),
+        Fraction(0),
+        "-0",
+        "0e-9999",
+    ],
+)
+def test_exact_zero_costs_stay_permitted(zero: object) -> None:
+    matrix = np.empty((3, 3), dtype=object)
+    matrix[:] = [[0, 1, 1], [1, 0, 1], [1, 1, 0]]
+    matrix[0, 1] = zero
+    costs = validate_costs(3, matrix)
+    assert costs is not None
+    assert costs[0, 1] == 0
+
+
+# An object that converts to float and defines no equality.
+class _FloatOnly:
+    def __init__(self, value: float) -> None:
+        self.value = value
+
+    def __float__(self) -> float:
+        return self.value
+
+
+def test_zero_cost_needs_no_equality_of_its_own() -> None:
+    matrix = np.array(
+        [
+            [_FloatOnly(0.0), _FloatOnly(2.0)],
+            [_FloatOnly(1.0), _FloatOnly(0.0)],
+        ],
+        dtype=object,
+    )
+    costs = validate_costs(2, matrix)
+    assert costs is not None
+    assert costs.tolist() == [[0.0, 2.0], [1.0, 0.0]]
+
+
+@dataclasses.dataclass(frozen=True)
+class _Money:
+    amount: float
+
+    def __float__(self) -> float:
+        return float(self.amount)
+
+
+class _UnequalMoney(_Money):
+    def __eq__(self, other: object) -> bool:
+        raise TypeError("cannot compare")
+
+    __hash__ = _Money.__hash__
+
+
+# A real number whose equality does not recognize the integer 0.
+class _ExactReal:
+    def __init__(self, value: str) -> None:
+        self.value = Fraction(value)
+
+    def __float__(self) -> float:
+        return float(self.value)
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _ExactReal) and other.value == self.value
+
+    __hash__ = None  # type: ignore[assignment]
+
+
+def _cost_matrix(element: object, position: tuple[int, int]) -> object:
+    matrix = np.empty((3, 3), dtype=object)
+    matrix[:] = [[0, 1, 1], [1, 0, 1], [1, 1, 0]]
+    matrix[position] = element
+    return matrix
+
+
+@pytest.mark.parametrize("position", [(0, 1), (1, 1)])
+@pytest.mark.parametrize(
+    "zero",
+    [
+        _Money(0.0),
+        _UnequalMoney(0.0),
+        _ExactReal("0"),
+        np.array(b"0"),
+    ],
+    ids=["no-equality", "raising-equality", "unequal-to-int", "0d-bytes"],
+)
+def test_exact_zero_cost_of_any_convertible_type_is_permitted(
+    zero: object, position: tuple[int, int]
+) -> None:
+    costs = validate_costs(3, _cost_matrix(zero, position))
+    assert costs is not None
+    assert costs[position] == 0
+
+
+def test_cost_below_the_float64_range_is_a_zero_cost() -> None:
+    matrix = _cost_matrix(Decimal("1e-400"), (0, 1))
+    X = np.arange(12, dtype=float).reshape(6, 2)
+    y = np.array([0, 1, 2, 0, 1, 2])
+
+    fitted = C50Classifier(minimum_cases=1, cost_matrix=matrix).fit(X, y)
+
+    assert fitted.cost_matrix_[0, 1] == 0.0
+
+
+# A 0-d array whose index by () returns a new 0-d instance of itself, as the
+# zero of a units library does. Unwrapping it never ends, so it fails after a
+# bounded number of calls.
+class _SelfWrappingZero(np.ndarray):
+    calls = 0
+
+    def __getitem__(self, key: object) -> object:
+        type(self).calls += 1
+        if type(self).calls > 100:
+            raise RuntimeError("unwrapped without end")
+        if key == ():
+            return np.zeros((), dtype=float).view(type(self))
+        return super().__getitem__(key)
+
+
+def test_zero_cost_that_wraps_itself_is_a_zero_cost() -> None:
+    _SelfWrappingZero.calls = 0
+    zero = np.zeros((), dtype=float).view(_SelfWrappingZero)
+    matrix = _cost_matrix(Decimal("2"), (0, 1))
+    matrix[1, 0] = zero
+    X = np.arange(12, dtype=float).reshape(6, 2)
+    y = np.array([0, 1, 2, 0, 1, 2])
+
+    fitted = C50Classifier(minimum_cases=1, cost_matrix=matrix).fit(X, y)
+
+    assert fitted.cost_matrix_[1, 0] == 0.0
