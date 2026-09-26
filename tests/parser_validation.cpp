@@ -1,0 +1,236 @@
+/* Copyright 2026 Geoffrey Mainland. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include <c50/c50.hpp>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+
+static const std::string names = "no, yes.\nx: continuous.\n";
+static const std::string header = "id=\"See5/C5.0 2.07 GPL Edition\"\nentries=\"1\"\n";
+static const std::string leaf = "type=\"0\" class=\"no\" freq=\"2,0\"\n";
+
+template<class F> static void rejects(F operation)
+{
+    try { operation(); }
+    catch (const c50::exception &error) {
+        if (error.code() != c50::error_code::parse_error ||
+            std::string(error.what()).empty()) throw;
+        return;
+    }
+    throw std::runtime_error("malformed input accepted");
+}
+
+static void structure(c50::context &context)
+{
+    const auto kind = c50::model_kind::tree;
+    for (const auto &bad : {
+        "type=\"2\" class=\"no\" att=\"x\" forks=\"1\" cut=\"0\" freq=\"1,1\"\n",
+        "type=\"0\" freq=\"1,1\"\n",
+        "class=\"no\" freq=\"1,1\"\n",
+        "type=\"999999999999999999999\" class=\"no\"\n",
+        "type=\"9\" class=\"no\"\n",
+        "type=\"0junk\" class=\"no\"\n",
+        "type=\"0\" type=\"0\" class=\"no\"\n",
+        "type=\"0\" class=\"no\" freq=\"1\"\n",
+        "type=\"0\" class=\"no\" freq=\"1,1,1\"\n",
+        "type=\"0\" class=\"no\" freq=\"nan,1\"\n",
+        "type=\"0\" class=\"no\" freq=\"-1,1\"\n",
+        "type=\"0\" class=\"no\" freq=\"0,0\"\n",
+        "type=\"0\" class=\"no\" freq=\"1e-30,0\"\n",
+        "type=\"0\" class=\"no\" freq=\"1e100,1\"\n",
+        "type=\"2\" class=\"no\" att=\"x\" forks=\"-1\" cut=\"0\"\n",
+        "type=\"2\" class=\"no\" att=\"x\" forks=\"3\" cut=\"inf\"\n",
+        "type=\"2\" class=\"no\" att=\"x\" forks=\"3\" cut=\"1e100\"\n",
+        "type=\"3\" class=\"no\" att=\"x\" forks=\"2\" elts=\"a\"\n"})
+        rejects([&] { c50::model::load(context, kind, names, header + bad); });
+    for (const auto &prefix : {"att=\"x\" elts=\"a\",\"b\"\n",
+                               "elts=\"a\",\"b\"\n", "entries=\"-1\"\n",
+                               "entries=\"1001\"\n", "entries=\"one\"\n"})
+        rejects([&] { c50::model::load(context, kind, names, prefix + header + leaf); });
+    const std::string dynamic_names = "no, yes.\nx: discrete 2.\n";
+    rejects([&] { c50::model::load(context, kind, dynamic_names,
+        "att=\"x\" elts=\"a\",\"b\",\"c\"\n" + header + leaf); });
+    const std::string discrete_names = "no, yes.\nx: a, b.\n";
+    for (const auto &subsets : {"elts=\"a\"", "elts=\"a\" elts=\"unknown\"",
+                               "elts=\"a\" elts=\"b\" elts=\"a\""})
+        rejects([&] { c50::model::load(context, kind, discrete_names,
+            header + "type=\"3\" class=\"no\" att=\"x\" forks=\"2\" freq=\"2,0\" " + subsets + "\n"); });
+    const auto rules = c50::model_kind::rules;
+    for (const auto &bad : {"rules=\"-1\" default=\"no\"\n", "rules=\"1\"\n",
+        "rules=\"1\" default=\"no\"\nconds=\"-1\"\n",
+        "rules=\"1\" default=\"no\"\nconds=\"0\" cover=\"1\" ok=\"1\" class=\"no\"\n",
+        "rules=\"1\" default=\"no\"\nconds=\"0\" cover=\"1\" ok=\"2\" lift=\"1\" class=\"no\"\n",
+        "rules=\"1\" default=\"no\"\nconds=\"0\" cover=\"1\" ok=\"1\" lift=\"0\" class=\"no\"\n"})
+        rejects([&] { c50::model::load(context, rules, names, header + bad); });
+    const std::string rule = header + "rules=\"1\" default=\"no\"\n"
+        "conds=\"1\" cover=\"1\" ok=\"1\" lift=\"1\" class=\"no\"\n";
+    for (const auto &condition : {"type=\"0\" att=\"x\"\n",
+        "type=\"2\" att=\"x\" cut=\"0\" result=\"bad\"\n",
+        "type=\"2\" val=\"N/A\" att=\"x\"\n",
+        "type=\"2\" att=\"x\" val=\"bad\"\n",
+        "type=\"3\" att=\"x\" elts=\"a\"\n"})
+        rejects([&] { c50::model::load(context, rules, names, rule + condition); });
+
+    // Zero-case child nodes are valid legacy output and use their parent.
+    auto empty_child = c50::model::load(context, kind, names, header +
+        "type=\"2\" class=\"no\" att=\"x\" forks=\"3\" cut=\"1\" freq=\"2,0\"\n" +
+        "type=\"0\" class=\"no\"\n" + leaf + "type=\"0\" class=\"no\"\n");
+    if (empty_child.predict(context, "5, ?\n").class_index(0) != 0)
+        throw std::runtime_error("empty child prediction changed");
+
+    rejects([&] { c50::model::load(context, kind, names, header +
+        "type=\"2\" class=\"no\" att=\"x\" cut=\"1\" forks=\"3\" freq=\"2,0\"\n" +
+        "type=\"0\" class=\"no\"\n" +
+        "type=\"2\" class=\"no\" att=\"x\" cut=\"0\" forks=\"3\"\n" +
+        "type=\"0\" class=\"no\"\n" + "type=\"0\" class=\"no\"\n" +
+        "type=\"0\" class=\"no\"\n" + leaf); });
+
+    const auto zero_vote = c50::model::load(context, rules, names, header +
+        "rules=\"1\" default=\"yes\"\n"
+        "conds=\"0\" cover=\"10000\" ok=\"0\" lift=\"1\" class=\"no\"\n");
+    const auto default_prediction = zero_vote.predict(context, "0, ?\n");
+    if (default_prediction.class_index(0) != 1 ||
+        default_prediction.confidence(0) != 0.5)
+        throw std::runtime_error("zero-vote rules did not use the default class");
+}
+
+// A condition's outcome must be one that its type has. Release 2.07 accepts
+// the rejected texts, and its matcher never fires a rule that holds one.
+static void condition_outcomes(c50::context &context)
+{
+    const auto rules = c50::model_kind::rules;
+    const std::string multi_names =
+        "yes, no.\ne: a, b.\nd: discrete 5.\no: [ordered] lo, mid, hi, top.\n"
+        "x: continuous.\n";
+    const std::string class_names =
+        "target.\ntarget: yes, no.\nx: continuous.\n";
+    const std::string one = header + "rules=\"1\" default=\"yes\"\n"
+        "conds=\"1\" cover=\"10\" ok=\"9\" lift=\"1.5\" class=\"no\"\n";
+    const std::string two = header + "rules=\"2\" default=\"yes\"\n"
+        "conds=\"2\" cover=\"10\" ok=\"9\" lift=\"1.5\" class=\"no\"\n"
+        "type=\"3\" att=\"e\" elts=\"a\" result=\">\"\n"
+        "type=\"2\" att=\"x\" cut=\"100\" result=\"<\"\n"
+        "conds=\"1\" cover=\"10\" ok=\"9\" lift=\"1.5\" class=\"no\"\n"
+        "type=\"3\" att=\"e\" elts=\"a\"\n";
+    for (const auto &bad : {
+        "type=\"1\" att=\"d\" val=\"N/A\" result=\">\"\n",
+        "type=\"1\" att=\"d\" val=\"N/A\" result=\"<\"\n",
+        "type=\"1\" att=\"e\" val=\"N/A\" result=\">\"\n",
+        "type=\"1\" att=\"o\" val=\"top\" result=\">\"\n",
+        "type=\"1\" result=\">\" att=\"o\" val=\"top\"\n",
+        "type=\"3\" att=\"e\" elts=\"a\" result=\">\"\n",
+        "type=\"3\" att=\"e\" elts=\"a\" result=\"<\"\n",
+        "type=\"3\" att=\"e\" elts=\"a\" val=\"b\"\n",
+        "type=\"2\" att=\"x\" val=\"N/A\" result=\">\"\n",
+        "type=\"2\" att=\"x\" val=\"N/A\" cut=\"1\"\n",
+        "type=\"2\" att=\"x\" val=\"N/A\" cut=\"1\" result=\"<\"\n",
+        "type=\"2\" att=\"x\" cut=\"1\"\n",
+        "type=\"2\" att=\"x\" result=\">\"\n",
+        "type=\"2\" att=\"e\" cut=\"1\" result=\">\"\n"})
+        rejects([&] { c50::model::load(context, rules, multi_names, one + bad); });
+    rejects([&] { c50::model::load(context, rules, class_names, one +
+        "type=\"1\" att=\"target\" val=\"yes\" result=\">\"\n"); });
+    rejects([&] { c50::model::load(context, rules, multi_names, two); });
+
+    // The same conditions without the outcome that their types lack load.
+    for (const auto &good : {
+        "type=\"1\" att=\"d\" val=\"N/A\"\n",
+        "type=\"1\" att=\"e\" val=\"b\"\n",
+        "type=\"3\" att=\"e\" elts=\"a\"\n",
+        "type=\"2\" att=\"x\" val=\"N/A\"\n",
+        "type=\"2\" att=\"x\" cut=\"1\" result=\">\"\n",
+        "type=\"2\" result=\"<\" att=\"x\" cut=\"1\"\n"}) {
+        c50::model::load(context, rules, multi_names, one + good);
+    }
+}
+
+// The writer prints a cut as a float, so the text of -FLT_MAX, which is a
+// little below that value as a double, must load. A number that rounds to
+// infinity as a float must not.
+static void float_limit_cuts(c50::context &context)
+{
+    const auto tree = c50::model_kind::tree;
+    const auto rules = c50::model_kind::rules;
+    const std::string lowest = "-3.4028235e+38";
+    const std::string highest = "3.4028235e+38";
+
+    // Training writes the cut that the lower neighbour of the split gives.
+    std::string cases;
+    for (int row = 0; row < 5; ++row)
+        cases += "-3.4028235e+38, no\n0, yes\n";
+    for (const auto kind : {tree, rules}) {
+        const auto trained = c50::model::train(context, kind, names, cases);
+        if (trained.serialized_data().find(lowest) == std::string::npos)
+            throw std::runtime_error("the model has no cut at -FLT_MAX");
+        const auto loaded = c50::model::load(context, kind, names,
+                                             trained.serialized_data());
+        const std::string probes = "-3.4028235e+38, ?\n0, ?\n";
+        const auto expected = trained.predict(context, probes);
+        const auto actual = loaded.predict(context, probes);
+        if (actual.class_index(0) != 0 || actual.class_index(1) != 1 ||
+            expected.class_index(0) != 0 || expected.class_index(1) != 1)
+            throw std::runtime_error("a cut at -FLT_MAX changed predictions");
+    }
+
+    // Text that Release 2.07 wrote for such a cut, in both formats.
+    const auto written = c50::model::load(context, tree, names, header +
+        "type=\"2\" class=\"no\" att=\"x\" forks=\"3\" cut=\"" + lowest +
+        "\" freq=\"5,5\"\n" + "type=\"0\" class=\"no\" freq=\"0,0\"\n" +
+        "type=\"0\" class=\"no\" freq=\"5,0\"\n" +
+        "type=\"0\" class=\"yes\" freq=\"0,5\"\n");
+    const auto written_predictions =
+        written.predict(context, "-3.4028235e+38, ?\n1, ?\n");
+    if (written_predictions.class_index(0) != 0 ||
+        written_predictions.class_index(1) != 1)
+        throw std::runtime_error("a written cut changed predictions");
+    for (const auto &cut : {lowest, highest}) {
+        c50::model::load(context, rules, names, header +
+            "rules=\"1\" default=\"no\"\n"
+            "conds=\"1\" cover=\"3.4028235e+38\" ok=\"1\" lift=\"1\" "
+            "class=\"no\"\ntype=\"2\" att=\"x\" cut=\"" + cut +
+            "\" result=\">\"\n");
+    }
+
+    // The next float would be infinity, so these round to it.
+    for (const auto &cut : {"3.4028236e+38", "-3.4028236e+38", "1e39"})
+        rejects([&] { c50::model::load(context, rules, names, header +
+            "rules=\"1\" default=\"no\"\n"
+            "conds=\"1\" cover=\"1\" ok=\"1\" lift=\"1\" class=\"no\"\n"
+            "type=\"2\" att=\"x\" cut=\"" + std::string(cut) +
+            "\" result=\">\"\n"); });
+    rejects([&] { c50::model::load(context, rules, names, header +
+        "rules=\"1\" default=\"no\"\n"
+        "conds=\"0\" cover=\"3.4028236e+38\" ok=\"1\" lift=\"1\" "
+        "class=\"no\"\n"); });
+}
+
+int main()
+{
+    try {
+        c50::context context;
+        const auto kind = c50::model_kind::tree;
+        auto model = c50::model::load(context, kind, names, header + leaf);
+        rejects([&] { c50::model::load(context, kind,
+            "no, yes.\n" + std::string(2000, 'x') + ": continuous.\n", header + leaf); });
+        rejects([&] { model.predict(context, std::string(2000, '1') + ", ?\n"); });
+        rejects([&] { c50::model::load(context, kind, names,
+            header + "type=\"0\" class=\"" + std::string(30000, 'x') + "\" freq=\"2,0\"\n"); });
+        for (const auto &bad : {
+            "type=\"0\" class=no freq=\"2,0\"\n",
+            "type=\"0\" class=\"no\"junk freq=\"2,0\"\n",
+            "type=\"0\" class=\"no\",\"yes\" freq=\"2,0\"\n",
+            "type=\"0\" class=\"no\\",
+            "type=\"0\" class=\"no\n"})
+            rejects([&] { c50::model::load(context, kind, names, header + bad); });
+        auto short_id = c50::model::load(context, kind, names,
+                                         "id=\"x\"\nentries=\"1\"\n" + leaf);
+        if (short_id.predict(context, "0, ?\n").class_index(0) != 0) return 1;
+        structure(context);
+        condition_outcomes(context);
+        float_limit_cuts(context);
+        if (model.predict(context, "0, ?\n").class_index(0) != 0) return 1;
+    } catch (const std::exception &error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}
