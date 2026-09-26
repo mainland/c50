@@ -1,12 +1,17 @@
 /* Copyright 2026 Geoffrey Mainland. */
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 
+#include <algorithm>
 #include <exception>
+#include <cstdint>
+#include <limits>
+#include <type_traits>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include <pybind11/native_enum.h>
+#include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
@@ -15,6 +20,125 @@
 #include "c50_limits.h"
 
 namespace py = pybind11;
+
+namespace
+{
+
+// The aligned flag makes NumPy copy an array whose data does not start at a
+// multiple of the element alignment, such as one from numpy.frombuffer at an
+// odd offset. The native loads and copies read the elements through typed
+// pointers, which is undefined for a misaligned address.
+template<class T>
+using dense_values = py::array_t<
+    T,
+    py::array::c_style | py::array::forcecast |
+        py::detail::npy_api::NPY_ARRAY_ALIGNED_>;
+
+// The feature matrix of a training call. Its conversion to a C-contiguous,
+// aligned float64 array is the one that every dense function performs, but an
+// object that NumPy cannot convert, such as an array of words or a ragged
+// list, raises ValueError that names the argument. pybind11 would raise an
+// unnamed TypeError for it.
+class training_matrix
+{
+public:
+    using array_type = dense_values<double>;
+
+    training_matrix() = default;
+    explicit training_matrix(array_type array) : array_(std::move(array)) {}
+
+    const array_type &array() const noexcept { return array_; }
+
+private:
+    array_type array_;
+};
+
+// Convert with NumPy, as the converting pass of an array_t parameter does, but
+// keep the Python error. pybind11 clears the error of a failed conversion, so
+// the caller could neither say why it failed nor tell a MemoryError or a
+// KeyboardInterrupt from an object that NumPy cannot read. An Exception other
+// than MemoryError becomes a ValueError chained to it. MemoryError and any
+// exception that is not an Exception propagate as they are.
+py::object convert_to_float64(py::handle source)
+{
+    try
+    {
+        return py::module_::import("numpy").attr("asarray")(
+            source, py::arg("dtype") = "float64", py::arg("order") = "C");
+    }
+    catch ( py::error_already_set &error )
+    {
+        if ( !error.matches(PyExc_Exception) ||
+             error.matches(PyExc_MemoryError) )
+        {
+            throw;
+        }
+        py::raise_from(
+            error, PyExc_ValueError,
+            "values cannot be converted to a float64 array");
+        throw py::error_already_set();
+    }
+}
+
+// Define a Boolean option as a property. The setter accepts only True, False,
+// and a NumPy boolean. Without no-convert mode, pybind11 reads None, numbers,
+// and one-element arrays as Booleans.
+void def_bool_option(py::class_<c50::options> &type, const char *name,
+                     bool c50::options::*member, const char *doc)
+{
+    type.def_property(
+        name,
+        py::cpp_function(
+            [member](const c50::options &options) {
+                return options.*member;
+            },
+            py::is_method(type)),
+        py::cpp_function(
+            [member](c50::options &options, bool value) {
+                options.*member = value;
+            },
+            py::is_method(type), py::arg("value").noconvert()),
+        doc);
+}
+
+} // namespace
+
+namespace pybind11::detail
+{
+
+// Accept what a float64 array parameter accepts. A float64, C-contiguous, and
+// aligned array is read directly. In the converting pass, NumPy converts
+// anything else, and a failure raises ValueError that chains its cause instead
+// of rejecting the argument.
+template <>
+struct type_caster<training_matrix>
+{
+    PYBIND11_TYPE_CASTER(
+        training_matrix, make_caster<training_matrix::array_type>::name);
+
+    bool load(handle source, bool convert)
+    {
+        make_caster<training_matrix::array_type> array;
+        if ( !array.load(source, false) )
+        {
+            if ( !convert )
+            {
+                return false;
+            }
+            const object converted = convert_to_float64(source);
+            if ( !array.load(converted, false) )
+            {
+                throw py::value_error(
+                    "values cannot be converted to a float64 array");
+            }
+        }
+        value = training_matrix(
+            cast_op<training_matrix::array_type &&>(std::move(array)));
+        return true;
+    }
+};
+
+} // namespace pybind11::detail
 
 namespace
 {
@@ -75,6 +199,96 @@ Raises:
         support.
     MemoryError: If memory is exhausted.
 )doc";
+
+const char train_dense_doc[] = R"doc(
+Train a C5.0 classifier from a dense NumPy feature matrix.
+
+Continuous columns contain their numeric values. Categorical columns contain
+zero-based indices into the explicit values declared by ``names``. NaN denotes
+a missing feature.
+
+Args:
+    names: Contents of a C5.0 names file.
+    values: A two-dimensional matrix with one column per feature and one row
+        per case.
+    class_indices: A one-dimensional integer array with one nonnegative
+        zero-based class index per row.
+    kind: Whether to build a tree or a ruleset.
+    options: Training options. The call reads a copy, so later changes to
+        the object do not affect it.
+    costs: Contents of a C5.0 costs file, or an empty string.
+    split_workers: Number of native split-evaluation workers, from 1
+        through 8.
+
+Returns:
+    The trained model.
+
+Raises:
+    ValueError: If an array has the wrong shape or dtype, ``values`` cannot be
+        converted to a float64 array (the error chains the cause), the row
+        counts differ, a class index or a value is out of range, or an option,
+        the schema, or the costs are invalid.
+    C50Error: If the schema has an implicit, ignored, label, date, time, or
+        timestamp attribute, a class attribute, or a discrete attribute
+        without explicit values, which dense data does not support. The
+        number of columns does not matter.
+    MemoryError: If memory is exhausted, including while converting
+        ``values``. A ``KeyboardInterrupt`` or any other exception that is not
+        an ``Exception`` raised by that conversion also propagates.
+)doc";
+
+const char predict_details_dense_doc[] = R"doc(
+Predict a dense NumPy feature matrix.
+
+The matrix uses the same continuous, categorical, and missing-value encoding
+as ``train_dense``.
+
+Args:
+    values: A two-dimensional matrix with one column per feature and one row
+        per case.
+
+Returns:
+    The labels, confidences, and per-class scores of the rows.
+
+Raises:
+    ValueError: If the array is not two-dimensional, has the wrong number of
+        columns, or holds a value that is out of range for its feature.
+    C50Error: If the model's schema has an implicit, ignored, label, date,
+        time, or timestamp attribute, a class attribute, or a discrete
+        attribute without explicit values, which the dense interface does not
+        support. The number of columns does not matter. Use the text methods
+        for such a model.
+    MemoryError: If memory is exhausted.
+)doc";
+
+
+template<class T>
+std::vector<std::size_t> copy_checked_classes(const dense_values<T> &classes)
+{
+    std::vector<std::size_t> result(static_cast<std::size_t>(classes.shape(0)));
+    const auto values = classes.template unchecked<1>();
+    for ( py::ssize_t row = 0; row < values.shape(0); ++row )
+    {
+        const auto value = values(row);
+        if constexpr ( std::is_signed_v<T> )
+            if ( value < 0 )
+                throw py::value_error("class_indices must be nonnegative");
+        if ( value >= std::numeric_limits<int>::max() )
+            throw py::value_error("class_indices exceed the native class range");
+        result[static_cast<std::size_t>(row)] = static_cast<std::size_t>(value);
+    }
+    return result;
+}
+
+std::vector<std::size_t> checked_classes(const py::array &classes)
+{
+    const char kind = classes.dtype().kind();
+    if ( kind != 'i' && kind != 'u' )
+        throw py::value_error("class_indices must have an integer dtype");
+    if ( kind == 'i' )
+        return copy_checked_classes(dense_values<std::int64_t>(classes));
+    return copy_checked_classes(dense_values<std::uint64_t>(classes));
+}
 
 const char predict_details_doc[] = R"doc(
 Predict cases and return labels, confidences, and per-class scores.
@@ -229,6 +443,42 @@ public:
             context, kind, names, training_data, options, costs));
     }
 
+    static python_model train_dense(const std::string &names,
+                                    const training_matrix &matrix,
+                                    const py::array &class_indices,
+                                    c50::model_kind kind,
+                                    c50::options options,
+                                    const std::string &costs,
+                                    unsigned int split_workers)
+    {
+        const dense_values<double> &values = matrix.array();
+        if ( values.ndim() != 2 )
+        {
+            throw py::value_error("values must be a two-dimensional array");
+        }
+        if ( class_indices.ndim() != 1 )
+        {
+            throw py::value_error("class_indices must be a one-dimensional array");
+        }
+        if ( values.shape(0) != class_indices.shape(0) )
+        {
+            throw py::value_error(
+                "values and class_indices have inconsistent row counts");
+        }
+
+        const auto indices = checked_classes(class_indices);
+        std::vector<double> value_copy(static_cast<std::size_t>(values.size()));
+        std::copy_n(values.data(), value_copy.size(), value_copy.data());
+        const c50::dense_dataset dataset(
+            value_copy.data(), static_cast<std::size_t>(values.shape(0)),
+            static_cast<std::size_t>(values.shape(1)), indices.data());
+        c50::context context;
+        context.split_workers(split_workers);
+        py::gil_scoped_release release;
+        return python_model(c50::model::train(
+            context, kind, names, dataset, options, costs));
+    }
+
     static python_model load(const std::string &names,
                              const std::string &serialized_data,
                              c50::model_kind kind,
@@ -250,6 +500,23 @@ public:
         c50::context context;
         py::gil_scoped_release release;
         return model_.predict(context, cases);
+    }
+
+    c50::predictions predict_details_dense(const dense_values<double> &values) const
+    {
+        if ( values.ndim() != 2 )
+        {
+            throw py::value_error("values must be a two-dimensional array");
+        }
+
+        std::vector<double> value_copy(static_cast<std::size_t>(values.size()));
+        std::copy_n(values.data(), value_copy.size(), value_copy.data());
+        const c50::dense_dataset dataset(
+            value_copy.data(), static_cast<std::size_t>(values.shape(0)),
+            static_cast<std::size_t>(values.shape(1)));
+        c50::context context;
+        py::gil_scoped_release release;
+        return model_.predict(context, dataset);
     }
 
     std::vector<std::string> predict(const std::string &cases) const
@@ -300,27 +567,6 @@ void translate_c50_exception(std::exception_ptr pointer)
             PyErr_SetString(type, exception.what());
         }
     }
-}
-
-// Define a Boolean option as a property. The setter accepts only True, False,
-// and a NumPy boolean. Without no-convert mode, pybind11 reads None, numbers,
-// and one-element arrays as Booleans.
-void def_bool_option(py::class_<c50::options> &type, const char *name,
-                     bool c50::options::*member, const char *doc)
-{
-    type.def_property(
-        name,
-        py::cpp_function(
-            [member](const c50::options &options) {
-                return options.*member;
-            },
-            py::is_method(type)),
-        py::cpp_function(
-            [member](c50::options &options, bool value) {
-                options.*member = value;
-            },
-            py::is_method(type), py::arg("value").noconvert()),
-        doc);
 }
 
 // pybind11 objects have no pickle support unless a class defines it. Without a
@@ -512,6 +758,14 @@ GIL while training, loading, or predicting.
                     py::arg("options") = c50::options(),
                     py::arg("costs") = "",
                     py::arg("split_workers") = 1)
+        .def_static("train_dense", &python_model::train_dense,
+                    train_dense_doc,
+                    py::arg("names"), py::arg("values"),
+                    py::arg("class_indices"),
+                    py::arg("kind") = c50::model_kind::tree,
+                    py::arg("options") = c50::options(),
+                    py::arg("costs") = "",
+                    py::arg("split_workers") = 1)
         .def_static("load", &python_model::load,
                     load_doc,
                     py::arg("names"), py::arg("serialized_data"),
@@ -534,6 +788,8 @@ GIL while training, loading, or predicting.
             "Class names in score-column order.")
         .def("predict_details", &python_model::predict_details,
              predict_details_doc, py::arg("cases"))
+        .def("predict_details_dense", &python_model::predict_details_dense,
+             predict_details_dense_doc, py::arg("values"))
         .def("predict", &python_model::predict,
              predict_doc, py::arg("cases"))
         .def("predict_scores", &python_model::predict_scores,
@@ -558,6 +814,14 @@ GIL while training, loading, or predicting.
     module.def("train", &python_model::train,
                train_doc,
                py::arg("names"), py::arg("training_data"),
+               py::arg("kind") = c50::model_kind::tree,
+               py::arg("options") = c50::options(),
+               py::arg("costs") = "",
+               py::arg("split_workers") = 1);
+    module.def("train_dense", &python_model::train_dense,
+               train_dense_doc,
+               py::arg("names"), py::arg("values"),
+               py::arg("class_indices"),
                py::arg("kind") = c50::model_kind::tree,
                py::arg("options") = c50::options(),
                py::arg("costs") = "",

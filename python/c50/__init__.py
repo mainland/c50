@@ -8,6 +8,7 @@ from ._c50 import (
     Predictions,
     load,
     train,
+    train_dense,
 )
 
 # Version of the state that ``Model`` pickles. Increase it when the state
@@ -110,4 +111,5 @@ __all__ = [
     "Predictions",
     "load",
     "train",
+    "train_dense",
 ]

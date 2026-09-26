@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import pickle
+import warnings
 from collections.abc import Callable
 
 import c50
+import numpy as np
 import pytest
+from model_text import without_date
 
 NAMES = """low, high.
 
@@ -27,6 +30,22 @@ TRAINING = """0, alpha, low
 CASES = """0.5, alpha, ?
 3.5, beta, ?
 """
+
+DENSE_TRAINING = np.asarray(
+    [
+        [0, 0],
+        [0.5, 1],
+        [1, 0],
+        [1.5, 1],
+        [2.5, 0],
+        [3, 1],
+        [3.5, 0],
+        [4, 1],
+    ],
+    dtype=np.float64,
+)
+DENSE_CLASSES = np.asarray([0, 0, 0, 0, 1, 1, 1, 1], dtype=np.uintp)
+DENSE_CASES = np.asarray([[0.5, 0], [3.5, 1]], dtype=np.float64)
 
 
 def test_exception_hierarchy() -> None:
@@ -107,10 +126,45 @@ def test_tree_and_rules_round_trips() -> None:
     assert loaded_rules.predict(CASES) == ["low", "high"]
 
 
+@pytest.mark.parametrize("factory", [c50.train_dense, c50.Model.train_dense])
+def test_dense_training_matches_text_training(
+    factory: Callable[..., c50.Model],
+) -> None:
+    text_model = c50.train(NAMES, TRAINING)
+    dense_model = factory(NAMES, DENSE_TRAINING, DENSE_CLASSES)
+
+    assert without_date(dense_model.serialized_data) == without_date(
+        text_model.serialized_data
+    )
+    details = dense_model.predict_details_dense(DENSE_CASES)
+    assert details.class_indices == [0, 1]
+    assert details.scores == [[1.0, 0.0], [0.0, 1.0]]
+
+
+@pytest.mark.parametrize("workers", [1, 2, 4, 8])
+def test_training_worker_count_preserves_model(workers: int) -> None:
+    text_model = c50.train(NAMES, TRAINING, split_workers=workers)
+    dense_model = c50.train_dense(
+        NAMES, DENSE_TRAINING, DENSE_CLASSES, split_workers=workers
+    )
+
+    assert without_date(text_model.serialized_data) == without_date(
+        dense_model.serialized_data
+    )
+    assert dense_model.predict(CASES) == ["low", "high"]
+
+
 @pytest.mark.parametrize("workers", [0, 9])
 def test_training_rejects_invalid_worker_count(workers: int) -> None:
     with pytest.raises(ValueError, match="split worker count"):
         c50.train(NAMES, TRAINING, split_workers=workers)
+
+
+def test_dense_array_shapes_are_validated() -> None:
+    with pytest.raises(ValueError, match="two-dimensional"):
+        c50.train_dense(NAMES, DENSE_TRAINING.ravel(), DENSE_CLASSES)
+    with pytest.raises(ValueError, match="inconsistent row counts"):
+        c50.train_dense(NAMES, DENSE_TRAINING, DENSE_CLASSES[:-1])
 
 
 def test_pickle_round_trip() -> None:
@@ -158,3 +212,92 @@ def test_empty_prediction_batch() -> None:
     assert model.predict("") == []
     assert model.predict_scores("") == []
     assert len(model.predict_details("")) == 0
+
+
+@pytest.mark.parametrize("factory", [c50.train_dense, c50.Model.train_dense])
+@pytest.mark.parametrize(
+    "labels",
+    [
+        np.asarray([0, 0, 0, 0, 1, 1, 1, 1.5]),
+        np.asarray([-0.2, 0, 0, 0, 1, 1, 1, 1]),
+        np.asarray([-1, 0, 0, 0, 1, 1, 1, 1], dtype=np.int64),
+        np.asarray([2**63, 0, 0, 0, 1, 1, 1, 1], dtype=np.uint64),
+        np.asarray([np.nan, 0, 0, 0, 1, 1, 1, 1]),
+    ],
+)
+def test_dense_class_indices_reject_lossy_conversion(
+    factory: Callable[..., c50.Model], labels: np.ndarray
+) -> None:
+    with pytest.raises(ValueError, match="class_indices"):
+        factory(NAMES, DENSE_TRAINING, labels)
+
+
+class _FailingValues:
+    """Values whose conversion to an array raises an exception.
+
+    Args:
+        error: Exception the test double will raise.
+    """
+
+    def __init__(self, error: BaseException) -> None:
+        self._error = error
+
+    def __array__(
+        self, dtype: object = None, copy: object = None
+    ) -> np.ndarray:
+        raise self._error
+
+
+@pytest.mark.parametrize("factory", [c50.train_dense, c50.Model.train_dense])
+@pytest.mark.parametrize("error", [RuntimeError, TypeError, OSError])
+def test_dense_values_conversion_chains_its_failure(
+    factory: Callable[..., c50.Model], error: type[Exception]
+) -> None:
+    with pytest.raises(ValueError, match="values cannot be converted") as info:
+        factory(
+            NAMES,
+            _FailingValues(error("the library cannot convert")),
+            DENSE_CLASSES,
+        )
+    assert isinstance(info.value.__cause__, error)
+
+
+@pytest.mark.parametrize("factory", [c50.train_dense, c50.Model.train_dense])
+def test_dense_values_that_numpy_rejects_keep_the_cause(
+    factory: Callable[..., c50.Model],
+) -> None:
+    with pytest.raises(ValueError, match="values cannot be converted") as info:
+        factory(NAMES, np.full((8, 2), "word"), DENSE_CLASSES)
+    assert isinstance(info.value.__cause__, ValueError)
+
+
+def test_dense_values_conversion_reports_a_warning_as_an_error() -> None:
+    complex_values = DENSE_TRAINING.astype(complex) + 1j
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match="values cannot be converted"):
+            c50.train_dense(NAMES, complex_values, DENSE_CLASSES)
+
+
+def test_dense_values_keep_the_casts_that_the_documentation_names() -> None:
+    expected = c50.train_dense(NAMES, DENSE_TRAINING, DENSE_CLASSES)
+    numeric_text = DENSE_TRAINING.astype(str)
+    for values in (
+        numeric_text,
+        DENSE_TRAINING.astype(np.float32),
+        DENSE_TRAINING.tolist(),
+        np.asfortranarray(DENSE_TRAINING),
+    ):
+        model = c50.train_dense(NAMES, values, DENSE_CLASSES)
+        assert without_date(model.serialized_data) == without_date(
+            expected.serialized_data
+        )
+
+
+@pytest.mark.parametrize("dtype", [np.int8, np.int32, np.uint32, np.uint64])
+def test_dense_class_indices_accept_integer_dtypes(
+    dtype: type[np.generic],
+) -> None:
+    labels = DENSE_CLASSES.astype(dtype)
+    model = c50.train_dense(NAMES, DENSE_TRAINING, labels)
+    assert model.predict_details_dense(DENSE_CASES).class_indices == [0, 1]
