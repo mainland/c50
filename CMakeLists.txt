@@ -13,7 +13,20 @@ elseif(CMAKE_VERSION VERSION_GREATER_EQUAL 3.22
     set(c50_build_type_given ON)
 endif()
 
-project(C50 VERSION 2.07 LANGUAGES C CXX)
+# The library and Python package share a version, which differs from the
+# imported C5.0 release number. CMake versions have no prerelease labels, so
+# prereleases such as 1.0.0rc1 use the version they precede.
+project(C50 VERSION 1.0.0 LANGUAGES C CXX)
+
+# A Python build from a release tag must match the library version. Builds
+# between tags have development versions and are not checked.
+if(DEFINED SKBUILD_PROJECT_VERSION_FULL
+   AND NOT SKBUILD_PROJECT_VERSION_FULL MATCHES "dev|\\+"
+   AND NOT SKBUILD_PROJECT_VERSION VERSION_EQUAL PROJECT_VERSION)
+    message(FATAL_ERROR
+            "Python package version ${SKBUILD_PROJECT_VERSION_FULL} does not "
+            "match the library version ${PROJECT_VERSION} in CMakeLists.txt")
+endif()
 
 # Single-configuration generators compile without optimization when no build
 # type is set, which makes the installed library and `c5.0` much slower. Choose
@@ -133,6 +146,11 @@ if(C50_BUILD_PYTHON)
         python/c50/py.typed
         ${CMAKE_CURRENT_BINARY_DIR}/python/c50/py.typed
         COPYONLY
+    )
+    install(
+        TARGETS c50_python
+        LIBRARY DESTINATION c50 COMPONENT python
+        RUNTIME DESTINATION c50 COMPONENT python
     )
 endif()
 
@@ -411,6 +429,31 @@ if(BUILD_TESTING)
                 ENVIRONMENT
                     "PYTHONPATH=${CMAKE_CURRENT_BINARY_DIR}/python"
         )
+        if(NOT C50_ENABLE_SANITIZERS AND NOT C50_ENABLE_THREAD_SANITIZER)
+            add_test(
+                NAME python-typecheck
+                COMMAND ${Python_EXECUTABLE} -m mypy
+            )
+            set_tests_properties(
+                python-typecheck
+                PROPERTIES
+                    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            )
+            add_test(
+                NAME python-stubtest
+                COMMAND
+                    ${Python_EXECUTABLE} -m mypy.stubtest
+                    --allowlist
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/typing/stubtest-allowlist.txt"
+                    c50._c50
+            )
+            set_tests_properties(
+                python-stubtest
+                PROPERTIES
+                    ENVIRONMENT
+                        "PYTHONPATH=${CMAKE_CURRENT_BINARY_DIR}/python"
+            )
+        endif()
     endif()
     if(NOT C50_ENABLE_SANITIZERS AND NOT C50_ENABLE_THREAD_SANITIZER)
         add_test(
