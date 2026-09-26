@@ -1,0 +1,55 @@
+
+C5.0 [Release 2.07 GPL Edition] <timestamp>
+-------------------------------
+
+    Options:
+	Application `soft-threshold-ties'
+	Probability thresholds
+
+Read 120 cases (4 attributes) from soft-threshold-ties.data
+Using relative case weighting
+
+Decision tree:
+
+c0 <= 1 (2.5):
+:...c1 <= 2 (2.5): k0 (37.5/10.6)
+:   c1 >= 3 (2.5): k1 (29.1/8.5)
+c0 >= 3 (2.5):
+:...c1 <= 0 (0.5): k1 (14.5/6)
+    c1 >= 1 (0.5):
+    :...c2 >= 4 (2.5):
+        :...c1 <= 2 (2.5): k0 (8.8/2.5)
+        :   c1 >= 3 (2.5): k2 (7.5/2.8)
+        c2 <= 0 (2.5):
+        :...c0 <= 3 (3.5): k2 (9.4/2.7)
+            c0 >= 4 (3.5):
+            :...c2 <= 0 (0.5): k1 (3)
+                c2 >= 1 (0.5):
+                :...c2 <= 1 (1.5): k0 (7.1/2.8)
+                    c2 >= 2 (1.5): k1 (3.1/1.2)
+
+
+Evaluation on training data (120 cases):
+
+	    Decision Tree
+	  ----------------
+	  Size      Errors
+
+	     9   40(33.3%)   <<
+
+
+	   (a)   (b)   (c)    <-classified as
+	  ----  ----  ----
+	    36     4     3    (a): class k0
+	     9    33     3    (b): class k1
+	    11    10    11    (c): class k2
+
+
+	Attribute usage:
+
+	    100%  c0
+	    100%  c1
+	     41%  c2
+
+
+Time: <elapsed> secs

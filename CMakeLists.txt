@@ -194,6 +194,16 @@ if(BUILD_TESTING)
     add_executable(c50_cpp_api tests/cpp_api.cpp)
     target_compile_features(c50_cpp_api PRIVATE cxx_std_17)
     target_link_libraries(c50_cpp_api PRIVATE C50::cpp)
+    add_executable(c50_sort_properties tests/sort_properties.cpp)
+    target_compile_features(c50_sort_properties PRIVATE cxx_std_17)
+    target_include_directories(
+        c50_sort_properties
+        PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
+    target_link_libraries(c50_sort_properties PRIVATE C50::core)
+    add_executable(c50_parallel_workload tests/parallel_workload.cpp)
+    target_compile_features(c50_parallel_workload PRIVATE cxx_std_17)
+    target_link_libraries(c50_parallel_workload PRIVATE C50::core)
     list(
         APPEND C50_COMPILE_TARGETS
         c50_input_test
@@ -201,6 +211,8 @@ if(BUILD_TESTING)
         c50_data_input_test
         c50_reference_compatibility
         c50_cpp_api
+        c50_sort_properties
+        c50_parallel_workload
     )
     list(
         APPEND C50_EXECUTABLE_TARGETS
@@ -209,6 +221,8 @@ if(BUILD_TESTING)
         c50_data_input_test
         c50_reference_compatibility
         c50_cpp_api
+        c50_sort_properties
+        c50_parallel_workload
     )
 endif()
 
@@ -312,6 +326,7 @@ if(BUILD_TESTING)
     add_test(NAME cpp-api COMMAND c50_cpp_api)
     add_test(NAME operation-state COMMAND c50_operation_state)
     add_test(NAME cpp-contracts COMMAND c50_cpp_contracts)
+    add_test(NAME sort-properties COMMAND c50_sort_properties)
     if(NOT C50_ENABLE_SANITIZERS AND NOT C50_ENABLE_THREAD_SANITIZER)
         add_test(
             NAME install-consumer
