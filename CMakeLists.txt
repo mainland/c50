@@ -28,6 +28,7 @@ endif()
 option(C50_ENABLE_SANITIZERS
        "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 option(C50_ENABLE_THREAD_SANITIZER "Enable ThreadSanitizer" OFF)
+option(C50_BUILD_PYTHON "Build the Python extension module" OFF)
 
 if(C50_ENABLE_SANITIZERS AND C50_ENABLE_THREAD_SANITIZER)
     message(FATAL_ERROR "AddressSanitizer and ThreadSanitizer cannot be combined")
@@ -96,6 +97,44 @@ set_target_properties(c50_cpp PROPERTIES EXPORT_NAME cpp)
 target_compile_features(c50_cpp INTERFACE cxx_std_17)
 target_link_libraries(c50_cpp INTERFACE C50::core)
 
+if(C50_BUILD_PYTHON)
+    find_package(Python 3.11 REQUIRED COMPONENTS Interpreter Development.Module)
+    find_package(pybind11 3.0 CONFIG REQUIRED)
+    pybind11_add_module(c50_python MODULE python/c50/_c50module.cpp)
+    target_compile_features(c50_python PRIVATE cxx_std_17)
+    target_include_directories(c50_python PRIVATE
+                               ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(c50_python PRIVATE C50::cpp)
+    # Multi-configuration generators append a configuration directory to an
+    # output directory unless it contains a generator expression. The
+    # expression below keeps the extension next to the package files that the
+    # build tree copies, for every generator. CMake treats a MODULE library as
+    # a library artifact on every platform, so only the library property
+    # places it.
+    set(c50_python_package_dir "$<1:${CMAKE_CURRENT_BINARY_DIR}/python/c50>")
+    set_target_properties(
+        c50_python
+        PROPERTIES
+            OUTPUT_NAME _c50
+            LIBRARY_OUTPUT_DIRECTORY "${c50_python_package_dir}"
+    )
+    file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/python/c50)
+    configure_file(
+        python/c50/__init__.py
+        ${CMAKE_CURRENT_BINARY_DIR}/python/c50/__init__.py
+        COPYONLY
+    )
+    configure_file(
+        python/c50/_c50.pyi
+        ${CMAKE_CURRENT_BINARY_DIR}/python/c50/_c50.pyi
+        COPYONLY
+    )
+    configure_file(
+        python/c50/py.typed
+        ${CMAKE_CURRENT_BINARY_DIR}/python/c50/py.typed
+        COPYONLY
+    )
+endif()
 
 add_executable(c50_cli src/c50.cpp)
 target_link_libraries(c50_cli PRIVATE C50::core)
@@ -106,6 +145,10 @@ set_target_properties(c50_report PROPERTIES OUTPUT_NAME report)
 
 set(C50_COMPILE_TARGETS c50_core c50_cli c50_report)
 set(C50_EXECUTABLE_TARGETS c50_cli c50_report)
+if(C50_BUILD_PYTHON)
+    list(APPEND C50_COMPILE_TARGETS c50_python)
+    list(APPEND C50_EXECUTABLE_TARGETS c50_python)
+endif()
 
 if(BUILD_TESTING)
     add_executable(
@@ -181,14 +224,14 @@ if(BUILD_TESTING)
         add_test(NAME parallel-failure COMMAND c50_parallel_failure)
         set_tests_properties(parallel-failure PROPERTIES TIMEOUT 120)
     endif()
-    add_executable(c50_parser_validation tests/parser_validation.cpp)
-    target_link_libraries(c50_parser_validation PRIVATE C50::cpp)
-    list(APPEND C50_COMPILE_TARGETS c50_parser_validation)
-    list(APPEND C50_EXECUTABLE_TARGETS c50_parser_validation)
     add_executable(c50_cost_validation tests/cost_validation.cpp)
     target_link_libraries(c50_cost_validation PRIVATE C50::cpp)
     list(APPEND C50_COMPILE_TARGETS c50_cost_validation)
     list(APPEND C50_EXECUTABLE_TARGETS c50_cost_validation)
+    add_executable(c50_parser_validation tests/parser_validation.cpp)
+    target_link_libraries(c50_parser_validation PRIVATE C50::cpp)
+    list(APPEND C50_COMPILE_TARGETS c50_parser_validation)
+    list(APPEND C50_EXECUTABLE_TARGETS c50_parser_validation)
     add_executable(c50_implicit_legacy tests/implicit_legacy.cpp)
     target_link_libraries(c50_implicit_legacy PRIVATE C50::cpp)
     list(APPEND C50_COMPILE_TARGETS c50_implicit_legacy)
@@ -342,8 +385,8 @@ if(BUILD_TESTING)
     add_test(NAME output-stream COMMAND c50_output_test)
     add_test(NAME data-input-stream COMMAND c50_data_input_test)
     add_test(NAME reference-compatibility COMMAND c50_reference_compatibility)
-    add_test(NAME parser-validation COMMAND c50_parser_validation)
     add_test(NAME cost-validation COMMAND c50_cost_validation)
+    add_test(NAME parser-validation COMMAND c50_parser_validation)
     add_test(NAME cpp-validation COMMAND c50_cpp_validation)
     add_test(NAME operation-failure COMMAND c50_operation_failure)
     add_test(NAME cpp-api COMMAND c50_cpp_api)
@@ -356,6 +399,19 @@ if(BUILD_TESTING)
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_parallel_workload.sh"
                 "$<TARGET_FILE:c50_parallel_workload>"
     )
+    if(C50_BUILD_PYTHON)
+        add_test(
+            NAME python-api
+            COMMAND ${Python_EXECUTABLE} -m pytest
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/python"
+        )
+        set_tests_properties(
+            python-api
+            PROPERTIES
+                ENVIRONMENT
+                    "PYTHONPATH=${CMAKE_CURRENT_BINARY_DIR}/python"
+        )
+    endif()
     if(NOT C50_ENABLE_SANITIZERS AND NOT C50_ENABLE_THREAD_SANITIZER)
         add_test(
             NAME install-consumer
