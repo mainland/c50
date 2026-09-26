@@ -1,4 +1,31 @@
-"""Python interface to the C5.0 GPL core."""
+"""Python interface to the C5.0 GPL core.
+
+Exceptions: the functions and methods raise ``ValueError`` for invalid
+arguments, options, schemas, data, costs, and model text, including shape and
+range errors in dense arrays. They raise ``OSError`` for stream failures,
+``MemoryError`` when memory is exhausted, and ``C50Error`` for a schema feature
+or operation that the library does not support and for internal failures.
+Arguments of the wrong type raise ``TypeError``, as pybind11 reports it. A
+count argument (``split_workers``, ``Options.trials``, and
+``Options.random_seed``) accepts an ``int`` or any other object with
+``__index__``, such as a NumPy integer, and raises ``TypeError`` for a
+``bool``, a NumPy boolean, or a number without ``__index__``, such as a
+``float``, ``Fraction``, or ``Decimal``. An exception that the type check or
+``__index__`` raises propagates. A number that its native type cannot hold,
+such as a negative ``split_workers`` or an ``Options`` field above the unsigned
+range, raises ``ValueError``. The text of a message is not part of the stable
+interface.
+
+The enumeration ``ModelKind`` is an ``enum.IntEnum`` type. Each member is a
+single object that compares equal to its integer and hashes as it does, and
+iteration, ``Enumeration["NAME"]``, and ``Enumeration(value)`` work. A function
+or attribute that expects an enumeration accepts only a member of that
+enumeration. It raises ``TypeError`` for a plain ``int``, a name, or a member
+of another enumeration, even one with the same integer. ``str()`` and
+``format()`` of a member return ``"Type.NAME"`` on every Python version, not
+the integer that ``enum.IntEnum`` returns on Python 3.11 and later, and
+``repr()`` returns ``"<Type.NAME: value>"``.
+"""
 
 from ._c50 import (
     C50Error,
