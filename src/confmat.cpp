@@ -35,6 +35,7 @@
 
 #include "defns.i"
 #include "extern.i"
+#include "c50_api_internal.h"
 
 
 void PrintConfusionMatrix(c50_context *Context, CaseNo *ConfusionMat)

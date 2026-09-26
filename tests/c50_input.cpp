@@ -6,6 +6,7 @@
 #include "defns.i"
 #include "extern.i"
 #include "c50_input.h"
+#include "c50_api_internal.h"
 
 int main(int argc, char *argv[])
 {

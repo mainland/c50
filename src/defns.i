@@ -237,9 +237,9 @@ typedef	 char		*String;
 typedef  int	CaseNo;		/* data case number */
 typedef  float	CaseCount;	/* count of (partial) cases */
 
-typedef  int	ClassNo,	/* class number, 1..MaxClass */
+typedef  int	ClassNo,	/* class number, 1..Context->schema.max_class */
 		DiscrValue,	/* discrete attribute value */
-		Attribute;	/* attribute number, 1..MaxAtt */
+		Attribute;	/* attribute number, 1..Context->schema.max_attribute */
 
 #ifdef USEDOUBLE
 typedef	 double	ContValue;	/* continuous attribute value */
@@ -331,14 +331,14 @@ typedef	 struct _sort_rec
 #define	 Unknown(Case,Att)	(DVal(Case,Att)==UNKNOWN)
 #define	 UnknownVal(AV)		(AV._discr_val==UNKNOWN)
 #define	 NotApplic(Context,Case,Att) \
-	(Att != (Context)->class_attribute && DVal(Case,Att)==NA)
+	(Att != (Context)->schema.class_attribute && DVal(Case,Att)==NA)
 #define	 NotApplicVal(AV)	(AV._discr_val==NA)
 
 #define	 RelCWt(Context,Case) \
-	( Unknown(Case,(Context)->case_weight_attribute) || \
-	  NotApplic(Context,Case,(Context)->case_weight_attribute) || \
-	  CVal(Case,(Context)->case_weight_attribute) <= 0 ? 1 : \
-	  CVal(Case,(Context)->case_weight_attribute) / \
+	( Unknown(Case,(Context)->schema.case_weight_attribute) || \
+	  NotApplic(Context,Case,(Context)->schema.case_weight_attribute) || \
+	  CVal(Case,(Context)->schema.case_weight_attribute) <= 0 ? 1 : \
+	  CVal(Case,(Context)->schema.case_weight_attribute) / \
 	      (Context)->average_case_weight )
 
 typedef  struct _treerec	*Tree;
@@ -559,10 +559,13 @@ void	    Divide(c50_context *Context, Tree Node, CaseNo Fp, CaseNo Lp,
 
 	/* discr.c */
 
-void	    EvalDiscreteAtt(c50_context *Context, Attribute Att, CaseCount Cases);
-void	    EvalOrderedAtt(c50_context *Context, Attribute Att, CaseCount Cases);
+void	    EvalDiscreteAtt(c50_context *Context, Attribute Att,
+			    CaseCount Cases);
+void	    EvalOrderedAtt(c50_context *Context, Attribute Att,
+			   CaseCount Cases);
 void	    SetDiscrFreq(c50_context *Context, Attribute Att);
-double	    DiscrKnownBaseInfo(c50_context *Context, CaseCount KnownCases, DiscrValue MaxVal);
+double	    DiscrKnownBaseInfo(c50_context *Context, CaseCount KnownCases,
+			       DiscrValue MaxVal);
 void	    DiscreteTest(c50_context *Context, Tree Node, Attribute Att);
 
 	/* contin.c */
@@ -582,23 +585,25 @@ ContValue   GreatestValueBelow(ContValue Th, CaseNo *Ep);
 
 	/* info.c */
 
-double	    ComputeGain(c50_context *Context, double BaseInfo, float UnknFrac, DiscrValue MaxVal,
-			CaseCount TotalCases);
+double	    ComputeGain(c50_context *Context, double BaseInfo, float UnknFrac,
+			DiscrValue MaxVal, CaseCount TotalCases);
 double	    TotalInfo(double V[], DiscrValue MinVal, DiscrValue MaxVal);
-void	    PrintDistribution(c50_context *Context, Attribute Att, DiscrValue MinVal,
-			DiscrValue MaxVal, double **Freq, double *ValFreq,
-			Boolean ShowNames);
+void	    PrintDistribution(c50_context *Context, Attribute Att,
+			DiscrValue MinVal, DiscrValue MaxVal, double **Freq,
+			double *ValFreq, Boolean ShowNames);
 
 	/* subset.c */
 
 void	    InitialiseBellNumbers(c50_context *Context);
 void	    EvalSubset(c50_context *Context, Attribute Att, CaseCount Cases);
-void	    Merge(c50_context *Context, DiscrValue x, DiscrValue y, CaseCount Cases);
-void	    EvaluatePair(c50_context *Context, DiscrValue x, DiscrValue y, CaseCount Cases);
+void	    Merge(c50_context *Context, DiscrValue x, DiscrValue y,
+		  CaseCount Cases);
+void	    EvaluatePair(c50_context *Context, DiscrValue x, DiscrValue y,
+			 CaseCount Cases);
 void	    PrintSubset(c50_context *Context, Attribute Att, Set Ss);
 void	    SubsetTest(c50_context *Context, Tree Node, Attribute Att);
-Boolean	    SameDistribution(c50_context *Context, DiscrValue V1, DiscrValue V2);
-void	    AddBlock(c50_context *Context, DiscrValue V1, DiscrValue V2);
+Boolean	    SameDistribution(c50_context *Context, DiscrValue V1,
+			     DiscrValue V2);
 void	    AddBlock(c50_context *Context, DiscrValue V1, DiscrValue V2);
 void	    MoveBlock(c50_context *Context, DiscrValue V1, DiscrValue V2);
 
@@ -662,13 +667,15 @@ void	    Cachesort(CaseNo Fp, CaseNo Lp, SortRec *SRec);
 void	    FindDepth(Tree T);
 void	    PrintTree(c50_context *Context, Tree T, const char *Title);
 void	    Show(c50_context *Context, Tree T, int Sh);
-void	    ShowBranch(c50_context *Context, int Sh, Tree T, DiscrValue v, DiscrValue BrNo);
-DiscrValue  Elements(c50_context *Context, Attribute Att, Set S, DiscrValue *Last);
+void	    ShowBranch(c50_context *Context, int Sh, Tree T, DiscrValue v,
+		       DiscrValue BrNo);
+DiscrValue  Elements(c50_context *Context, Attribute Att, Set S,
+		     DiscrValue *Last);
 int	    MaxLine(c50_context *Context, Tree SubTree);
 void	    Indent(int Sh, int BrNo);
 void	    FreeTree(Tree T);
-Tree	    Leaf(c50_context *Context, double *Freq, ClassNo NodeClass, CaseCount Cases,
-		 CaseCount Errors);
+Tree	    Leaf(c50_context *Context, double *Freq, ClassNo NodeClass,
+		 CaseCount Cases, CaseCount Errors);
 void	    Sprout(Tree T, DiscrValue Branches);
 void	    UnSprout(Tree T);
 int	    TreeSize(Tree T);
@@ -703,7 +710,8 @@ void	    SecsToTime(int Secs, String Time);
 void	    SetTSBase(int y);
 int	    TStampToMins(String TS);
 void	    Check(float Val, float Low, float High);
-void	    CValToStr(c50_context *Context, ContValue CV, Attribute Att, String DS);
+void	    CValToStr(c50_context *Context, ContValue CV, Attribute Att,
+		      String DS);
 double	    rint(double v);
 void	    Cleanup(c50_context *Context);
 #ifdef UTF8
@@ -725,7 +733,8 @@ void	    Scan(c50_context *Context, Tree T);
 void	    SetupNCost(c50_context *Context);
 void	    PushCondition(c50_context *Context);
 void	    PopCondition(void);
-void	    PruneRule(c50_context *Context, Condition Cond[], ClassNo TargetClass);
+void	    PruneRule(c50_context *Context, Condition Cond[],
+		      ClassNo TargetClass);
 void	    ProcessLists(void);
 void	    AddToList(CaseNo *List, CaseNo N);
 void	    DeleteFromList(CaseNo *Before, CaseNo N);
@@ -735,14 +744,15 @@ void	    FreeFormRuleData(void);
 
 	/* rules.c */
 
-Boolean	    NewRule(c50_context *Context, Condition Cond[], int NConds, ClassNo TargetClass,
+Boolean	    NewRule(c50_context *Context, Condition Cond[], int NConds,
+		    ClassNo TargetClass,
 		    Boolean *Deleted, CRule Existing,
 		    CaseCount Cover, CaseCount Correct, float Prior);
 void	    ListSort(int *L, int Fp, int Lp);
 Byte	    *Compress(int *L);
 void	    Uncompress(Byte *CL, int *UCL);
-Boolean	    SameRule(c50_context *Context, RuleNo r, Condition Cond[], int NConds,
-		     ClassNo TargetClass);
+Boolean	    SameRule(c50_context *Context, RuleNo r, Condition Cond[],
+		     int NConds, ClassNo TargetClass);
 void	    FreeRule(CRule R);
 void	    FreeRules(CRuleSet RS);
 void	    PrintRules(c50_context *Context, CRuleSet, const char *);
@@ -757,7 +767,8 @@ void	    FindTestCodes(c50_context *Context);
 float	    CondBits(c50_context *Context, Condition C);
 void	    SetInitialTheory(c50_context *Context);
 void	    CoverClass(ClassNo Target);
-double	    MessageLength(c50_context *Context, RuleNo NR, double RuleBits, float Errs);
+double	    MessageLength(c50_context *Context, RuleNo NR, double RuleBits,
+			  float Errs);
 void	    HillClimb(c50_context *Context);
 void	    InitialiseVotes(c50_context *Context);
 void	    CountVotes(c50_context *Context, CaseNo i);

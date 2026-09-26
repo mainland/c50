@@ -36,6 +36,7 @@
 
 #include "defns.i"
 #include "extern.i"
+#include "c50_api_internal.h"
 
 
 
@@ -361,7 +362,8 @@ void EvalSubset(c50_context *Context, Attribute Att, CaseCount Cases)
 /*************************************************************************/
 
 
-void Merge(c50_context *Context, DiscrValue x, DiscrValue y, CaseCount Cases)
+void Merge(c50_context *Context, DiscrValue x, DiscrValue y,
+	   CaseCount Cases)
 /*   -----  */
 {
     ClassNo	c;
@@ -423,7 +425,8 @@ void Merge(c50_context *Context, DiscrValue x, DiscrValue y, CaseCount Cases)
 /*************************************************************************/
 
 
-void EvaluatePair(c50_context *Context, DiscrValue x, DiscrValue y, CaseCount Cases)
+void EvaluatePair(c50_context *Context, DiscrValue x, DiscrValue y,
+		  CaseCount Cases)
 /*   ------------  */
 {
     ClassNo	c;
@@ -458,7 +461,8 @@ void EvaluatePair(c50_context *Context, DiscrValue x, DiscrValue y, CaseCount Ca
 /*************************************************************************/
 
 
-Boolean SameDistribution(c50_context *Context, DiscrValue V1, DiscrValue V2)
+Boolean SameDistribution(c50_context *Context, DiscrValue V1,
+			 DiscrValue V2)
 /*	----------------  */
 {
     ClassNo	c;

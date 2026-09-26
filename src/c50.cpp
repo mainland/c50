@@ -216,9 +216,9 @@ int main(int Argc, char *Argv[])
     GetNames(Context, &NamesInput);
     fclose(F);
 
-    if ( Context->class_attribute )
+    if ( Context->schema.class_attribute )
     {
-	fprintf(Of, T_ClassVar, Context->schema.attribute_names[Context->class_attribute]);
+	fprintf(Of, T_ClassVar, Context->schema.attribute_names[Context->schema.class_attribute]);
     }
 
     NotifyStage(READDATA);
@@ -244,7 +244,7 @@ int main(int Argc, char *Argv[])
 
     /*  Check whether case weight attribute appears  */
 
-    if ( Context->case_weight_attribute )
+    if ( Context->schema.case_weight_attribute )
     {
 	fprintf(Of, T_CWtAtt);
     }
@@ -266,8 +266,8 @@ int main(int Argc, char *Argv[])
 
 	ForEach(Att, 1, Context->schema.max_attribute)
 	{
-	    if ( Att != Context->class_attribute &&
-		 Att != Context->case_weight_attribute &&
+	    if ( Att != Context->schema.class_attribute &&
+		 Att != Context->schema.case_weight_attribute &&
 		 ( StatBit(Att, SKIP) > 0 ) == ( AttExIn == -1 ) )
 	    {
 		fprintf(Of, "    %s\n", Context->schema.attribute_names[Att]);
@@ -331,9 +331,7 @@ int main(int Argc, char *Argv[])
 
     fprintf(Of, T_Time, ExecTime() - StartTime);
 
-#ifdef VerbOpt
     Cleanup(Context);
-#endif
 
     c50_context_destroy(Context);
 

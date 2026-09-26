@@ -47,14 +47,10 @@ extern	CaseCount	MINITEMS,
 extern	float		CF,
 			SAMPLE;
 
-extern	String		*AttName;
-
-extern	int		MaxAtt,
-			LineNo,
+extern	int		LineNo,
 			ErrMsgs,
 			AttExIn,
 			TSBase;
-
 
 extern	Boolean		*SomeMiss,
 			*SomeNA;

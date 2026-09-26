@@ -107,7 +107,7 @@ void GetMCostsInput(c50_context *Context, c50_input *Cf)
 
     ClassFreq = AllocZero(Context->schema.max_class+1, double);
 
-    if ( Context->case_weight_attribute )
+    if ( Context->schema.case_weight_attribute )
     {
 	Context->average_case_weight = 1;			/* relative weights not yet set */
 	ForEach(i, 0, MaxCase)

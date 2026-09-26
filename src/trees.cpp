@@ -36,6 +36,7 @@
 
 #include "defns.i"
 #include "extern.i"
+#include "c50_api_internal.h"
 
 
 #define	TabSize		4
@@ -174,7 +175,8 @@ void Show(c50_context *Context, Tree T, int Sh)
 		}
 
 		LastBranch[Sh+1] = ( ++BrNo == MaxV );
-		ShowBranch(Context, Sh, T, Simplest, (int)( BrNo == First ));
+		ShowBranch(Context, Sh, T, Simplest,
+			   (int)( BrNo == First ));
 		T->Branch[Simplest]->Utility = 1E10;
 	    }
 	}
@@ -202,7 +204,8 @@ void Show(c50_context *Context, Tree T, int Sh)
 /*************************************************************************/
 
 
-void ShowBranch(c50_context *Context, int Sh, Tree T, DiscrValue v, DiscrValue BrNo)
+void ShowBranch(c50_context *Context, int Sh, Tree T, DiscrValue v,
+		DiscrValue BrNo)
 /*   ----------  */
 {
     DiscrValue	Pv, Last;
@@ -345,7 +348,8 @@ void ShowBranch(c50_context *Context, int Sh, Tree T, DiscrValue v, DiscrValue B
 /*************************************************************************/
 
 
-DiscrValue Elements(c50_context *Context, Attribute Att, Set S, DiscrValue *Last)
+DiscrValue Elements(c50_context *Context, Attribute Att, Set S,
+		    DiscrValue *Last)
 /*         --------  */
 {
     DiscrValue Pv, Values=0;
@@ -534,7 +538,8 @@ void FreeTree(Tree T)
 /*************************************************************************/
 
 
-Tree Leaf(c50_context *Context, double *Freq, ClassNo NodeClass, CaseCount Cases, CaseCount Errors)
+Tree Leaf(c50_context *Context, double *Freq, ClassNo NodeClass,
+	  CaseCount Cases, CaseCount Errors)
 /*   ----  */
 {
     Tree	Node;

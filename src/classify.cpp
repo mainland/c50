@@ -116,7 +116,7 @@ void FindLeaf(c50_context *Context, DataRec Case, Tree T, Tree PT,
 
 	case BrDiscr:  /* test of discrete attribute */
 
-	    Dv = DVal(Case, T->Tested);	/* > MaxAttVal if unknown */
+	    Dv = DVal(Case, T->Tested);	/* > Context->schema.max_attribute_value if unknown */
 
 	    if ( Dv <= T->Forks )	/*  Make sure not new discrete value  */
 	    {
@@ -161,7 +161,7 @@ void FindLeaf(c50_context *Context, DataRec Case, Tree T, Tree PT,
 
 	case BrSubset:  /* subset test on discrete attribute  */
 
-	    Dv = DVal(Case, T->Tested);	/* > MaxAttVal if unknown */
+	    Dv = DVal(Case, T->Tested);	/* > Context->schema.max_attribute_value if unknown */
 
 	    if ( Dv <= Context->schema.max_attribute_value[T->Tested] )
 	    {

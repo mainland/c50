@@ -139,7 +139,7 @@ void WinnowAtts(c50_context *Context)
 
     ForEach(Att, 1, Context->schema.max_attribute)
     {
-	if ( Att != Context->class_attribute && ! Skip(Att) && ! Split[Att] )
+	if ( Att != Context->schema.class_attribute && ! Skip(Att) && ! Split[Att] )
 	{
 	    Context->schema.special_status[Att] ^= SKIP;
 	    Removed++;
@@ -297,7 +297,7 @@ float TrialTreeCost(c50_context *Context, Boolean FirstTime)
 	    if ( ! Used[Att] )
 	    {
 		Verbosity(1,
-		    if ( Att != Context->class_attribute && ! Skip(Att) )
+		    if ( Att != Context->schema.class_attribute && ! Skip(Att) )
 		    {
 			fprintf(Of, "  %s not used\n", Context->schema.attribute_names[Att]);
 		    })

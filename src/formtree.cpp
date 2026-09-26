@@ -96,7 +96,7 @@ void InitialiseTreeData(c50_context *Context)
 
 	ForEach(Att, 1, Context->schema.max_attribute)
 	{
-	    if ( Discrete(Att) && Att != Context->class_attribute && ! Skip(Att) )
+	    if ( Discrete(Att) && Att != Context->schema.class_attribute && ! Skip(Att) )
 	    {
 		Subset[Att] = AllocZero(Context->schema.max_attribute_value[Att]+1, Set);
 		ForEach(v, 0, Context->schema.max_attribute_value[Att])
@@ -115,7 +115,7 @@ void InitialiseTreeData(c50_context *Context)
     DFreq = AllocZero(Context->schema.max_attribute+1, double *);
     ForEach(Att, 1, Context->schema.max_attribute)
     {
-	if ( Att == Context->class_attribute || Skip(Att) || ! Discrete(Att) ) continue;
+	if ( Att == Context->schema.class_attribute || Skip(Att) || ! Discrete(Att) ) continue;
 
 	DList[NDList++] = Att;
 
@@ -144,7 +144,7 @@ void InitialiseTreeData(c50_context *Context)
     {
 	for ( Att = 1 ; MultiVal && Att <= Context->schema.max_attribute ; Att++ )
 	{
-	    if ( ! Skip(Att) && Att != Context->class_attribute )
+	    if ( ! Skip(Att) && Att != Context->schema.class_attribute )
 	    {
 		MultiVal = Context->schema.max_attribute_value[Att] >= 0.3 * (MaxCase + 1);
 	    }
@@ -376,8 +376,8 @@ void FormTree(c50_context *Context, CaseNo Fp, CaseNo Lp, int Level,
 
     MaxLeaves = ( LEAFRATIO > 0 ? rint(LEAFRATIO * Cases) : 1E6 );
 
-    *Result = Node =
-	Leaf(Context, ClassFreq, BestLeaf, Cases, Cases - ClassFreq[BestLeaf]);
+    *Result = Node = Leaf(Context, ClassFreq, BestLeaf, Cases,
+			 Cases - ClassFreq[BestLeaf]);
 
     Verbosity(1,
     	fprintf(Of, "\n<%d> %d cases", Level, No(Fp,Lp));
@@ -534,7 +534,7 @@ void SampleEstimate(c50_context *Context, CaseNo Fp, CaseNo Lp,
     SampleFrac = NewCases / Cases;
     NWaiting   = 0;
 
-    ForEach(Att, 1, Context->schema.max_attribute) 
+    ForEach(Att, 1, Context->schema.max_attribute)
     { 
 	if ( Continuous(Att) )
 	{
@@ -638,7 +638,7 @@ Attribute ChooseSplit(c50_context *Context, CaseNo Fp, CaseNo Lp,
 	{
 	    Gain[Att] = None;
 
-	    if ( Skip(Att) || Att == Context->class_attribute )
+	    if ( Skip(Att) || Att == Context->schema.class_attribute )
 	    {
 		continue;
 	    }
@@ -788,7 +788,7 @@ void EvalDiscrSplit(c50_context *Context, Attribute Att, CaseCount Cases)
 
     Gain[Att] = None;
 
-    if ( Skip(Att) || Att == Context->class_attribute ) return;
+    if ( Skip(Att) || Att == Context->schema.class_attribute ) return;
 
     if ( Ordered(Att) )
     {

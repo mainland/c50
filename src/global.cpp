@@ -67,14 +67,10 @@ float		CF=0.25,	/* confidence limit for tree pruning */
 /*									 */
 /*************************************************************************/
 
-String		*AttName=0;	/* att names */
-
-int		MaxAtt,		/* max att number */
-		LineNo=0,	/* input line number */
+int		LineNo=0,	/* input line number */
 		ErrMsgs=0,	/* errors found */
 		AttExIn=0,	/* attribute exclusions/inclusions */
 		TSBase=0;	/* base day for time stamps */
-
 
 Boolean		*SomeMiss=Nil,	/* att has missing values */
 		*SomeNA=Nil;	/* att has N/A values */

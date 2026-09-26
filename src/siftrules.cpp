@@ -304,7 +304,7 @@ void FindTestCodes(c50_context *Context)
 
     ForEach(Att, 1, Context->schema.max_attribute)
     {
-	if ( Skip(Att) || Att == Context->class_attribute ) continue;
+	if ( Skip(Att) || Att == Context->schema.class_attribute ) continue;
 
 	PossibleAtts++;
 
@@ -530,7 +530,8 @@ void CoverClass(ClassNo Target)
 /*************************************************************************/
 
 
-double MessageLength(c50_context *Context, RuleNo NR, double RuleBits, float Errs)
+double MessageLength(c50_context *Context, RuleNo NR, double RuleBits,
+		     float Errs)
 /*  -------------  */
 {
     return
@@ -584,7 +585,8 @@ void HillClimb(c50_context *Context)
 
     while ( true )
     {
-	CurrentCost = NewCost = MessageLength(Context, RuleCount, RuleBits, Errs);
+	CurrentCost = NewCost =
+	    MessageLength(Context, RuleCount, RuleBits, Errs);
 
 	Verbosity(1,
 	    fprintf(Of, "\t%d rules, %.1f errs, cost=%.1f bits\n",

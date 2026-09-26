@@ -94,7 +94,7 @@ void ConstructClassifiers(c50_context *Context)
 
     /*  If using case weighting, find average  */
 
-    if ( Context->case_weight_attribute )
+    if ( Context->schema.case_weight_attribute )
     {
 	SetAvCWt(Context);
     }
@@ -138,7 +138,8 @@ void ConstructClassifiers(c50_context *Context)
 
 	/*  Prune the raw tree to minimise expected misclassification cost  */
 
-	Verbosity(1, if ( ! RULES ) PrintTree(Context, Raw[Trial], "Before pruning:"))
+	Verbosity(1, if ( ! RULES )
+	    PrintTree(Context, Raw[Trial], "Before pruning:"))
 
 	NotifyStage(SIMPLIFYTREE);
 	Progress(-(MaxCase+1));
@@ -171,7 +172,8 @@ void ConstructClassifiers(c50_context *Context)
 	if ( ! Trial )
 	{
 	    BaseLeaves = ( RULES || SUBSET ? TreeSize(Pruned[0]) :
-					     ExpandedLeafCount(Context, Pruned[0]) );
+					     ExpandedLeafCount(Context,
+						       Pruned[0]) );
 	}
 	NoStructure = ! Pruned[Trial]->NodeType;
 
@@ -414,7 +416,7 @@ void InitialiseWeights(c50_context *Context)
 
     /*  Adjust when using case weights  */
 
-    if ( Context->case_weight_attribute )
+    if ( Context->schema.case_weight_attribute )
     {
 	ForEach(i, 0, MaxCase)
 	{
@@ -429,7 +431,7 @@ void InitialiseWeights(c50_context *Context)
 /*************************************************************************/
 /*								 	 */
 /*	Determine average case weight, ignoring cases with unknown,	 */
-/*	non-applicable, or negative values of Context->case_weight_attribute.			 */
+/*	non-applicable, or negative values of Context->schema.case_weight_attribute.			 */
 /*								 	 */
 /*************************************************************************/
 
@@ -443,8 +445,8 @@ void SetAvCWt(c50_context *Context)
     Context->average_case_weight = 0;
     ForEach(i, 0, MaxCase)
     {
-	if ( ! NotApplic(Context, Case[i], Context->case_weight_attribute) && ! Unknown(Case[i], Context->case_weight_attribute) &&
-	     (CWt = CVal(Case[i], Context->case_weight_attribute)) > 0 )
+	if ( ! NotApplic(Context, Case[i], Context->schema.case_weight_attribute) && ! Unknown(Case[i], Context->schema.case_weight_attribute) &&
+	     (CWt = CVal(Case[i], Context->schema.case_weight_attribute)) > 0 )
 	{
 	    NCWt++;
 	    Context->average_case_weight += CWt;

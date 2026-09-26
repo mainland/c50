@@ -533,9 +533,9 @@ String CaseLabel(c50_context *Context, CaseNo N)
 {
     String      p;
 
-    if ( Context->label_attribute &&
+    if ( Context->schema.label_attribute &&
 	 (p = Context->ignored_values +
-	      SVal(Case[N], Context->label_attribute)) )
+	      SVal(Case[N], Context->schema.label_attribute)) )
 	;
     else
     {

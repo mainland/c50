@@ -36,6 +36,7 @@
 
 #include "defns.i"
 #include "extern.i"
+#include "c50_api_internal.h"
 
 
 /*************************************************************************/
@@ -46,7 +47,8 @@
 /*************************************************************************/
 
 
-Boolean NewRule(c50_context *Context, Condition Cond[], int NCond, ClassNo TargetClass,
+Boolean NewRule(c50_context *Context, Condition Cond[], int NCond,
+		ClassNo TargetClass,
 		Boolean *Deleted, CRule Existing,
 		CaseCount Cover, CaseCount Correct, float Prior)
 /*      -------  */
@@ -330,7 +332,8 @@ void ListSort(int *L, int Fp, int Lp)
 /*************************************************************************/
 
 
-Boolean SameRule(c50_context *Context, RuleNo r, Condition Cond[], int NConds, ClassNo TargetClass)
+Boolean SameRule(c50_context *Context, RuleNo r, Condition Cond[],
+		 int NConds, ClassNo TargetClass)
 /*      --------  */
 {
     int	d, i, Bytes;

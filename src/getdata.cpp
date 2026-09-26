@@ -251,7 +251,7 @@ DataRec GetDataRecInput(c50_context *Context, c50_input *Input, Boolean Train)
 
 	    if ( Exclude(Att) )
 	    {
-		if ( Att == Context->label_attribute )
+		if ( Att == Context->schema.label_attribute )
 		{
 		    /*  Record the value as a string  */
 
@@ -267,7 +267,7 @@ DataRec GetDataRecInput(c50_context *Context, c50_input *Input, Boolean Train)
 		if ( SomeMiss ) SomeMiss[Att] = true;
 	    }
 	    else
-	    if ( Att != Context->class_attribute && ! strcmp(Name, "N/A") )
+	    if ( Att != Context->schema.class_attribute && ! strcmp(Name, "N/A") )
 	    {
 		/*  Set marker to indicate not applicable  */
 
@@ -368,14 +368,14 @@ DataRec GetDataRecInput(c50_context *Context, c50_input *Input, Boolean Train)
 	    }
 	}
 
-	if ( Context->class_attribute )
+	if ( Context->schema.class_attribute )
 	{
-	    if ( Discrete(Context->class_attribute) )
+	    if ( Discrete(Context->schema.class_attribute) )
 	    {
-		Class(DVec) = XDVal(DVec, Context->class_attribute);
+		Class(DVec) = XDVal(DVec, Context->schema.class_attribute);
 	    }
 	    else
-	    if ( Unknown(DVec, Context->class_attribute) || NotApplic(Context, DVec, Context->class_attribute) )
+	    if ( Unknown(DVec, Context->schema.class_attribute) || NotApplic(Context, DVec, Context->schema.class_attribute) )
 	    {
 		Class(DVec) = 0;
 	    }
@@ -383,7 +383,7 @@ DataRec GetDataRecInput(c50_context *Context, c50_input *Input, Boolean Train)
 	    {
 		/*  Find appropriate segment using class thresholds  */
 
-		Cv = CVal(DVec, Context->class_attribute);
+		Cv = CVal(DVec, Context->schema.class_attribute);
 
 		for ( Dv = 1 ; Dv < Context->schema.max_class && Cv > Context->schema.class_thresholds[Dv] ; Dv++ )
 		    ;
@@ -406,9 +406,9 @@ DataRec GetDataRecInput(c50_context *Context, c50_input *Input, Boolean Train)
 	    }
 	}
 
-    if ( Context->label_attribute &&
+    if ( Context->schema.label_attribute &&
 	     (Chars = strlen(Context->ignored_values +
-			     SVal(DVec, Context->label_attribute))) >
+			     SVal(DVec, Context->schema.label_attribute))) >
 		 Context->max_label )
     {
 	Context->max_label = Chars;

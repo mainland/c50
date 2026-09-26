@@ -171,16 +171,16 @@ Boolean ReadName(c50_context *Context, FILE *f, String s, int n,
 /*									 */
 /*	Read names of classes, attributes and legal attribute values.	 */
 /*	On completion, names are stored in:				 */
-/*	  ClassName	-	class names				 */
-/*	  AttName	-	attribute names				 */
-/*	  AttValName	-	attribute value names			 */
+/*	  Context->schema.class_names	-	class names				 */
+/*	  Context->schema.attribute_names	-	attribute names				 */
+/*	  Context->schema.attribute_value_names	-	attribute value names			 */
 /*	with:								 */
-/*	  MaxAttVal	-	number of values for each attribute	 */
+/*	  Context->schema.max_attribute_value	-	number of values for each attribute	 */
 /*									 */
-/*	Other global variables set are:					 */
-/*	  MaxAtt	-	maximum attribute number		 */
-/*	  MaxClass	-	maximum class number			 */
-/*	  MaxDiscrVal	-	maximum discrete values for an attribute */
+/*	Other context fields set are:					 */
+/*	  Context->schema.max_attribute	-	maximum attribute number		 */
+/*	  Context->schema.max_class	-	maximum class number			 */
+/*	  Context->schema.max_discrete_value	-	maximum discrete values for an attribute */
 /*									 */
 /*	The caller retains ownership of Nf.				 */
 /*									 */
@@ -200,7 +200,7 @@ void GetNames(c50_context *Context, c50_input *Nf)
     Context->line_buffer_position     = Context->line_buffer;
     *Context->line_buffer_position    = 0;
 
-    Context->schema.max_class = Context->class_attribute = Context->label_attribute = Context->case_weight_attribute = 0;
+    Context->schema.max_class = Context->schema.class_attribute = Context->schema.label_attribute = Context->schema.case_weight_attribute = 0;
 
     /*  Get class names from names file.  This entry can be:
 	- a list of discrete values separated by commas
@@ -348,9 +348,9 @@ void GetNames(c50_context *Context, c50_input *Nf)
 
 	if (  ! strcmp(Context->schema.attribute_names[Context->schema.max_attribute], "case weight") )
 	{
-	    Context->case_weight_attribute = Context->schema.max_attribute;
+	    Context->schema.case_weight_attribute = Context->schema.max_attribute;
 
-	    if ( ! Continuous(Context->case_weight_attribute) )
+	    if ( ! Continuous(Context->schema.case_weight_attribute) )
 	    {
 		Error(CWTATTERR, "", "");
 	    }
@@ -364,22 +364,22 @@ void GetNames(c50_context *Context, c50_input *Nf)
 	/*  Class attribute must be present and must be either
 	    a discrete attribute or a thresholded continuous attribute  */
 
-	Context->class_attribute = Which(Context->schema.class_names[1], Context->schema.attribute_names, 1, Context->schema.max_attribute);
+	Context->schema.class_attribute = Which(Context->schema.class_names[1], Context->schema.attribute_names, 1, Context->schema.max_attribute);
 
-	if ( Context->class_attribute <= 0 || Exclude(Context->class_attribute) )
+	if ( Context->schema.class_attribute <= 0 || Exclude(Context->schema.class_attribute) )
 	{
 	    Error(NOTARGET, Context->schema.class_names[1], "");
 	}
 	else
 	if ( Context->schema.class_thresholds &&
-	     ( ! Continuous(Context->class_attribute) ||
-	       StatBit(Context->class_attribute, DATEVAL|STIMEVAL|TSTMPVAL) ) )
+	     ( ! Continuous(Context->schema.class_attribute) ||
+	       StatBit(Context->schema.class_attribute, DATEVAL|STIMEVAL|TSTMPVAL) ) )
 	{
 	    Error(BADCTARGET, Context->schema.class_names[1], "");
 	}
 	else
 	if ( ! Context->schema.class_thresholds &&
-	     ( Continuous(Context->class_attribute) || StatBit(Context->class_attribute, DISCRETE) ) )
+	     ( Continuous(Context->schema.class_attribute) || StatBit(Context->schema.class_attribute, DISCRETE) ) )
 	{
 	    Error(BADDTARGET, Context->schema.class_names[1], "");
 	}
@@ -389,8 +389,8 @@ void GetNames(c50_context *Context, c50_input *Nf)
 	if ( ! Context->schema.class_thresholds )
 	{
 	    Free(Context->schema.class_names);
-	    Context->schema.max_class  = Context->schema.max_attribute_value[Context->class_attribute];
-	    Context->schema.class_names = Context->schema.attribute_value_names[Context->class_attribute];
+	    Context->schema.max_class  = Context->schema.max_attribute_value[Context->schema.class_attribute];
+	    Context->schema.class_names = Context->schema.attribute_value_names[Context->schema.class_attribute];
 	}
 	else
 	{
@@ -399,18 +399,18 @@ void GetNames(c50_context *Context, c50_input *Nf)
 	    Context->schema.max_class++;
 	    Realloc(Context->schema.class_names, Context->schema.max_class+1, String);
 
-	    sprintf(Buffer, "%s <= %g", Context->schema.attribute_names[Context->class_attribute], Context->schema.class_thresholds[1]);
+	    sprintf(Buffer, "%s <= %g", Context->schema.attribute_names[Context->schema.class_attribute], Context->schema.class_thresholds[1]);
 	    Context->schema.class_names[1] = strdup(Buffer);
 
 	    ForEach(c, 2, Context->schema.max_class-1)
 	    {
 		sprintf(Buffer, "%g < %s <= %g",
-			Context->schema.class_thresholds[c-1], Context->schema.attribute_names[Context->class_attribute], Context->schema.class_thresholds[c]);
+			Context->schema.class_thresholds[c-1], Context->schema.attribute_names[Context->schema.class_attribute], Context->schema.class_thresholds[c]);
 		Context->schema.class_names[c] = strdup(Buffer);
 	    }
 
 	    sprintf(Buffer, "%s > %g",
-		    Context->schema.attribute_names[Context->class_attribute], Context->schema.class_thresholds[Context->schema.max_class-1]);
+		    Context->schema.attribute_names[Context->schema.class_attribute], Context->schema.class_thresholds[Context->schema.max_class-1]);
 	    Context->schema.class_names[Context->schema.max_class] = strdup(Buffer);
 	}
     }
@@ -418,15 +418,15 @@ void GetNames(c50_context *Context, c50_input *Nf)
     /*  Ignore case weight attribute if it is excluded; otherwise,
 	it cannot be used in models  */
 
-    if ( Context->case_weight_attribute )
+    if ( Context->schema.case_weight_attribute )
     {
-	if ( Skip(Context->case_weight_attribute) )
+	if ( Skip(Context->schema.case_weight_attribute) )
 	{
-	    Context->case_weight_attribute = 0;
+	    Context->schema.case_weight_attribute = 0;
 	}
 	else
 	{
-	    Context->schema.special_status[Context->case_weight_attribute] |= SKIP;
+	    Context->schema.special_status[Context->schema.case_weight_attribute] |= SKIP;
 	}
     }
 
@@ -517,7 +517,7 @@ void ExplicitAtt(c50_context *Context, c50_input *Nf)
 	else
 	if ( ! strcmp(Buffer, "label") )
 	{
-	    Context->label_attribute = Context->schema.max_attribute;
+	    Context->schema.label_attribute = Context->schema.max_attribute;
 	    Context->schema.special_status[Context->schema.max_attribute] = EXCLUDE;
 	}
 	else
@@ -613,8 +613,8 @@ int Which(String Val, String *List, int First, int Last)
 /*************************************************************************/
 /*									 */
 /*	Build list of attributes used in current attribute definition	 */
-/*	    AttDefUses[Att][0] = number of atts used			 */
-/*	    AttDefUses[Att][1..] are the atts				 */
+/*	    Context->schema.attribute_definition_uses[Att][0] = number of atts used			 */
+/*	    Context->schema.attribute_definition_uses[Att][1..] are the atts				 */
 /*									 */
 /*************************************************************************/
 

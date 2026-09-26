@@ -21,6 +21,8 @@
 /*      <http://www.gnu.org/licenses/>.					 */
 /*									 */
 /*************************************************************************/
+/* Modifications Copyright 2026 Geoffrey Mainland. */
+/* Modified 2026 by Geoffrey Mainland. */
 
 
 
@@ -33,6 +35,7 @@
 
 #include "defns.i"
 #include "extern.i"
+#include "c50_api_internal.h"
 
 
 /*************************************************************************/
@@ -75,7 +78,7 @@ void EvalDiscreteAtt(c50_context *Context, Attribute Att, CaseCount Cases)
 
     Verbosity(2,
     {
-    	fprintf(Of, "\tAtt %s", Context->schema.attribute_names[Att]);
+	fprintf(Of, "\tAtt %s", Context->schema.attribute_names[Att]);
     	Verbosity(3,
 	    PrintDistribution(Context, Att, 0, Context->schema.max_attribute_value[Att], GEnv.Freq, GEnv.ValFreq,
 			      true))
@@ -236,7 +239,8 @@ void SetDiscrFreq(c50_context *Context, Attribute Att)
 /*************************************************************************/
 
 
-double DiscrKnownBaseInfo(c50_context *Context, CaseCount KnownCases, DiscrValue MaxVal)
+double DiscrKnownBaseInfo(c50_context *Context, CaseCount KnownCases,
+			  DiscrValue MaxVal)
 /*     ------------------  */
 {
     ClassNo	c;

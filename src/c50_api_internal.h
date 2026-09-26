@@ -62,9 +62,6 @@ struct c50_context
     int suppress_error_messages;
     int delimiter;
     int max_label;
-    int class_attribute;
-    int label_attribute;
-    int case_weight_attribute;
     c50_schema_state schema;
     double average_case_weight;
     char *ignored_values;

@@ -228,7 +228,7 @@ void EstimateMaxGR(c50_context *Context, Attribute Att, CaseNo Fp, CaseNo Lp)
 
     EstMaxGR[Att] = 0;
 
-    if ( Skip(Att) || Att == Context->class_attribute ) return;
+    if ( Skip(Att) || Att == Context->schema.class_attribute ) return;
 
     PrepareForContin(Context, Att, Fp, Lp);
 

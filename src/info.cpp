@@ -36,6 +36,7 @@
 
 #include "defns.i"
 #include "extern.i"
+#include "c50_api_internal.h"
 
 
 /*************************************************************************/
@@ -45,8 +46,8 @@
 /*************************************************************************/
 
 
-double ComputeGain(c50_context *Context, double BaseInfo, float UnknFrac, DiscrValue MaxVal,
-		   CaseCount TotalCases)
+double ComputeGain(c50_context *Context, double BaseInfo, float UnknFrac,
+		   DiscrValue MaxVal, CaseCount TotalCases)
 /*     -----------  */
 {
     DiscrValue	v;
@@ -108,8 +109,9 @@ double TotalInfo(double V[], DiscrValue MinVal, DiscrValue MaxVal)
 /*************************************************************************/
 
 
-void PrintDistribution(c50_context *Context, Attribute Att, DiscrValue MinVal, DiscrValue MaxVal,
-		       double **Freq, double *ValFreq, Boolean ShowNames)
+void PrintDistribution(c50_context *Context, Attribute Att,
+		       DiscrValue MinVal, DiscrValue MaxVal, double **Freq,
+		       double *ValFreq, Boolean ShowNames)
 /*   -----------------  */
 {
     DiscrValue v;
