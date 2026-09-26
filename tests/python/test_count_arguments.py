@@ -5,8 +5,8 @@
 """Every count argument of the ``c50`` functions, run through the same values.
 
 The low-level layer follows the rule in the ``c50`` package docstring, and the
-estimator follows its own rule. One table drives both, so that a layer that
-converts an argument differently fails here.
+estimator follows the rule in ``docs/estimator.md``. One table drives both, so
+that a layer that converts an argument differently fails here.
 """
 
 from __future__ import annotations

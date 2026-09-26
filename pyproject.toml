@@ -49,6 +49,15 @@ test = [
     "setuptools-scm>=9",
     "scikit-learn>=1.6",
 ]
+docs = [
+    "breathe",
+    "furo",
+    "joblib>=1.3",
+    "myst-parser",
+    "numpy>=1.26",
+    "scikit-learn>=1.6",
+    "sphinx>=7",
+]
 
 [dependency-groups]
 # Contributor tools. The lint environment installs them with
@@ -126,6 +135,7 @@ testpaths = ["tests/python"]
 files = [
     "python/c50",
     "tests/typing",
+    "docs/conf.py",
     "tests/reference",
 ]
 mypy_path = "python"

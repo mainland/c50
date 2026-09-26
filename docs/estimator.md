@@ -1,0 +1,286 @@
+# Scikit-learn estimator
+
+The optional `C50Classifier` adapts dense array-like data to the native dense
+C5.0 interface. Install it with NumPy and scikit-learn support:
+
+```sh
+python -m pip install 'c50[sklearn]'
+```
+
+Importing `c50` does not import NumPy or scikit-learn. Applications that use
+the estimator import it from the optional module:
+
+```python
+import numpy as np
+
+from c50.sklearn import C50Classifier
+
+X = np.asarray([[0.0], [0.5], [2.5], [3.0]])
+y = np.asarray(["low", "low", "high", "high"])
+
+classifier = C50Classifier(minimum_cases=1).fit(X, y)
+labels = classifier.predict([[0.25], [2.75]])
+probabilities = classifier.predict_proba([[0.25], [2.75]])
+```
+
+`C50Classifier` follows the scikit-learn estimator protocol. Constructor
+arguments remain unchanged until `fit`, learned public attributes use trailing
+underscores, and fitted instances work with cloning, pipelines, grid search,
+and pickling.
+
+## Input contract
+
+`X` must be a dense, two-dimensional array-like object. Sparse matrices are not
+supported. `y` must be a one-dimensional classification target containing at
+least two classes. `classes_` records the original labels in the same order as
+the columns returned by `predict_proba`.
+
+With `categorical_features=None`, numeric columns are continuous, and Boolean
+or non-numeric columns are categorical. Set `categorical_features` to a
+sequence of zero-based indices to override inference. String column names may
+also be used when the input exposes string feature names. A name must label
+exactly one column: a name that labels several raises `ValueError` and lists
+their positions, so select such a column by index. When an explicit sequence is
+present, every unlisted column is continuous.
+
+`None` and numeric NaN values represent missing feature values. A `Decimal`
+NaN, quiet or signaling, is missing like any other numeric NaN. Infinite
+continuous values, and finite values beyond the single-precision range of about
+3.4e38, are rejected with a `ValueError` that names the feature and, for
+numeric columns, the first row. C5.0 stores continuous values as
+single-precision floats. An unseen prediction-time category raises `ValueError`
+by default. Set `unknown_categories="missing"` to pass unseen categories to
+C5.0 as missing values.
+
+Real numbers match by value, and other values match only equal values of
+their own type. An integer category matches an equal float, so a model fitted
+on an integer column accepts the float column that results when a missing
+value promotes the column to `float64`, and the reverse. An object column that
+holds `1` and `1.0` declares one category, and `categories_` keeps the `int`
+form. `Fraction(1)` joins them, because `Fraction` is a real number. `True`
+and `1` stay distinct, as do strings and numbers. `Decimal` and `complex` are
+not real numbers in this sense, so `Decimal(1)` is a separate category from
+`1`, and a model fitted on the integers 1 and 2 rejects `Decimal(1)` as unseen
+under `unknown_categories="error"`. Equal `Decimal` values, and equal `complex`
+values, form one category whose `categories_` entry has a canonical form, such
+as `Decimal("1")` for `Decimal("1.0")`. A `float32` value converts to the
+double with the same value, so it matches a fitted `float64` category only
+when the two are equal as doubles. `0.5` matches, while `float32(0.1)` does not
+match `0.1`. A model fitted on `float32` data matches `float32` values and the
+equal doubles.
+
+A `numpy.longdouble` also matches by its exact value, without rounding to a
+double. Where it is wider than `float64`, `numpy.longdouble(2**53 + 1)` matches
+the integer `2**53 + 1` and not `2**53`. A finite value outside the `float64`
+range matches an equal integer, `Fraction`, or long double, and never an
+infinity.
+
+Values of any other type keep the form of their first occurrence in
+`categories_`. Equal aware `datetime` values in different time zones, such as
+12:00 UTC and 14:00 at UTC+2, are one category, and `categories_` shows the
+form that occurs first in the training rows. The same holds for the tuples
+`(1,)` and `(1.0,)`. The classifier and its predictions do not depend on the
+form.
+
+Dates and durations are categorical when NumPy converts them to
+`datetime.date`, `datetime.datetime`, or `datetime.timedelta`, or when their
+unit is in the scalar group described below. NumPy converts most units to
+Python objects when it converts an array to `object`, and the categories are
+those objects: `datetime.date` for `datetime64` in `Y`, `M`, `W`, and `D`,
+`datetime.datetime` for `datetime64` in `h`, `m`, `s`, `ms`, and `us`, and
+`datetime.timedelta` for `timedelta64` in `W`, `D`, `h`, `m`, `s`, `ms`, and
+`us`. NumPy converts `datetime64` in `ns`, `ps`, `fs`, and `as`, and
+`timedelta64` in `Y`, `M`, `ns`, `ps`, `fs`, and `as`, to `int`. The estimator
+keeps those values, which form the scalar group, as `numpy.datetime64` and
+`numpy.timedelta64` scalars, so they stay categories. The two forms are
+different types, so they never match. A model fitted on `datetime64[ns]` data
+rejects the same instants in `datetime64[us]` as unseen under
+`unknown_categories="error"`, and the reverse.
+
+Within the scalar group, a value's unit and step are part of its category, so
+equal values in two units, such as `ns` and `ps`, or `Y` and `M`, are different
+categories on every NumPy release. A model fitted on one rejects the other as
+unseen, and a column that mixes them has one category for each unit. Cast the
+data to the unit of the training data first.
+
+NumPy also converts some values to `int` in the other units, for reasons that
+depend on the value: dates outside the years 1 to 9999, durations outside the
+range of `datetime.timedelta`, and generic `timedelta64` values, which carry no
+unit. Those values stay integers. A column in which every value converts to
+`int` trains as continuous, and a column that mixes such values with dates or
+durations is categorical, with the integers as categories of their own. Cast
+the data to a unit and a range that avoid them to keep the feature categorical.
+NumPy releases before 2.2 convert some durations in `W`, `D`, `h`, `m`, `s`,
+and `ms` longer than about 9 million years, positive or negative, to a wrong
+`datetime.timedelta` instead of an `int`. Such a value can equal another value
+of the column and share its category, as the `int64` maximum in days becomes
+`timedelta(days=-1)`. Polars and pyarrow
+columns in those units are affected. Keep durations within the range of
+`datetime.timedelta`.
+
+Arrays, lists or object arrays of scalars, and polars and pyarrow tables whose
+columns are all nanosecond dates or durations give the same classifier and the
+same `categories_`. polars and pyarrow hold no other unit of the scalar group.
+A polars or pyarrow table that mixes a nanosecond column with columns of
+another type reaches C5.0 as the library's own conversion of the whole table
+makes it, and polars converts a nanosecond date in a table with float columns
+to floats, so cast those columns to `us` first. `NaT` is missing in every unit.
+
+The estimator first converts a data frame, other than a pandas one, once
+with `numpy.asarray` to find out whether it holds dates or durations. An
+`Exception` from that conversion raises `ValueError`, and a `MemoryError`
+propagates, even when a second conversion would succeed.
+
+When a pandas DataFrame mixes sparse and other columns, fit and prediction
+emit scikit-learn's warning about sparse columns. Scikit-learn converts the
+whole frame to a dense array before C5.0 encodes the features.
+
+The adapter maps class labels and categorical values to internal tokens before
+constructing the C5.0 names buffer and dense feature matrix. Delimiters and
+punctuation in Python values therefore cannot change the generated input
+grammar. The original labels and categories remain available through
+`classes_` and `categories_`.
+
+Prediction is processed in batches of 65,536 rows by default so native case
+storage and conversion scratch space do not grow with the complete prediction
+input. Set `prediction_batch_size` to a different positive integer, or to
+`None` for one batch. Training remains in-memory and retains both the encoded
+float64 matrix and native case data while the classifier is built. See
+{doc}`large-datasets` for the scale target, limitations, and benchmark.
+
+The order in which categories are declared to C5.0 can change the classifier.
+The estimator therefore derives the order from the training values, not from
+the order of the rows. Categorical values are grouped by type, with types
+ordered by module and name, and sorted within each type. All real numbers other
+than `bool` form one group, so `int` and `float` values sort together.
+`categories_` lists each feature's categories in this order. NumPy dates and
+durations in the scalar group sort by unit, from `Y` to `as`, then by step,
+then by count. Values of any other type that cannot be sorted keep their order
+of first occurrence. On the OpenML adult data, four random permutations of the
+training rows each trained the same classifier as the original order.
+
+## Native options and costs
+
+The estimator exposes the low-level training options as cloneable constructor
+parameters. `model_kind="tree"` builds a tree, and `model_kind="rules"` builds
+a rule set. The remaining parameters control boosting, subset splits,
+winnowing, pruning, probabilistic thresholds, sampling, and their corresponding
+native numeric settings.
+
+`n_jobs` sets the maximum number of native split-evaluation workers. `None`
+means one worker unless a `joblib.parallel_config` context sets another value,
+and negative values count back from the number of processors, so `-1` uses all
+of them. At most 8 workers are used, and only eligible large nodes use more
+than one. The worker count does not change the classifier.
+
+`trials`, `n_jobs`, and `prediction_batch_size` accept instances of
+`numbers.Integral`, which include Python and NumPy integers, except `bool`,
+`np.bool_`, and `np.timedelta64`. `n_jobs` and `prediction_batch_size` also
+accept `None`. `fit` raises `ValueError` for every other value, whatever its
+type: `True`, `np.True_`, `np.timedelta64`, a float, a 0-d integer array, and
+an object that defines only `__index__`, as well as an out-of-range integer.
+This follows scikit-learn's parameter validation, where an invalid parameter
+raises at `fit` and not at construction. A parameter that `set_params` changes
+after `fit` is validated again where the estimator uses it, so an invalid
+`prediction_batch_size` also raises `ValueError` at `predict`, `predict_proba`,
+and the other prediction methods. The estimator converts each accepted value to
+a Python `int` where it uses it, and leaves the parameter unchanged. The
+estimator's annotations for these parameters remain `int`. The low-level count
+arguments follow a different rule, which the
+{doc}`Python API reference <api/python>` states.
+
+`random_state` controls training-row sampling, which is the only native use
+of randomness. When `sample_fraction` is positive, the estimator draws the
+native seed, an integer from 0 through 4095, from
+`check_random_state(random_state)`. An integer therefore gives reproducible
+sampling, and `None` draws from NumPy's global random state. Without sampling,
+no seed is drawn, and a supplied `RandomState` is not advanced.
+
+`cost_matrix` accepts an optional square array in predicted-by-actual order.
+Entry `[predicted, actual]` is the cost of predicting the row class when the
+column class is correct. The array must hold real numbers. An array of complex,
+datetime, or timedelta values, and any object that does not convert to `float`,
+such as a `dict`, a generator, `pandas.NA`, or a complex number in an object
+array, raises `ValueError`. Entries must be finite and nonnegative, and
+diagonal entries must be zero. Each entry has the value of its `float64`
+conversion, so an entry below the `float64` range, such as `Decimal("1e-400")`,
+is a zero cost. A negative zero, `-0.0`, is a valid zero cost. `cost_matrix_`
+holds the same converted `float64` values that train the model, in a new array.
+Costs must fit the native single-precision representation. Each actual-class
+column must have a positive, representable sum of error costs. Consequently,
+binary off-diagonal costs must be positive. Individual zero costs are supported
+in multiclass matrices whose columns satisfy this requirement.
+
+`ignore_costs=True` ignores costs during both training and prediction. The
+model retains no costs data in this mode.
+
+## Class probabilities
+
+`predict_proba` returns rows that sum to one. C5.0's native class scores need
+not: a ruleset averages the Laplace accuracies of the rules that match a case,
+so its scores sum to less than one, and soft thresholds drop branches that
+receive less than 1% of a case. The estimator divides each row by its sum,
+which keeps the order of the classes. `predict` returns a class with the
+highest probability unless a cost matrix is in use. Under an exact tie
+between the highest scores, C5.0 keeps its default class when that class is
+among the tied ones. Otherwise it chooses the tied class that comes first in
+`classes_`. A single tree starts from the first class, so it always chooses
+the first tied class. A ruleset starts from its default class, and a boosted
+model starts from the default class of its first trial, which is that
+trial's ruleset default or the leading class at the root of its first tree.
+The default can be a later class, so the class that `predict` returns may
+differ from the one that `classes_[predict_proba(X).argmax(axis=1)]` selects,
+because `argmax` always returns the first tied class. A case with no score at
+all receives probability one for its predicted class. The low-level
+`Model.predict_details` and `predict_details_dense` methods return the native
+scores.
+
+## Split selection and evaluation scoring
+
+`C50Classifier` uses the native C5.0 split-selection policy: gain ratio with
+minimum-gain filtering, the native MDL adjustment, and C5.0 tie handling. It
+has no `criterion` parameter. The C++ and Python interfaces use the same
+learner and preserve the reference classifier behavior.
+
+Scikit-learn compatibility does not require the parameters accepted by
+`DecisionTreeClassifier`. Alternative split criteria would define different
+training modes. A future alternative must be implemented and validated in the
+C++ core before it is exposed through Python. Reference C5.0 behavior must
+remain the default. No alternative criterion is implemented.
+
+Choose an evaluation metric through scikit-learn's `scoring` interface. For
+example, reuse `X` and `y` from the example above to select native training
+parameters by balanced accuracy while also recording macro-averaged F1:
+
+```python
+from sklearn.model_selection import GridSearchCV
+
+search = GridSearchCV(
+    C50Classifier(),
+    {"minimum_cases": [1, 2], "confidence_factor": [0.1, 0.25]},
+    scoring={"balanced_accuracy": "balanced_accuracy", "f1_macro": "f1_macro"},
+    refit="balanced_accuracy",
+    cv=2,
+)
+search.fit(X, y)
+classifier = search.best_estimator_
+```
+
+The scores evaluate predictions on held-out folds. `refit` chooses the metric
+used to select the parameters and refit the estimator on all supplied data.
+These settings do not change split selection within a fit. Without an explicit
+scorer, the estimator's `score` method reports classification accuracy. See
+[scikit-learn's scoring documentation](https://scikit-learn.org/stable/modules/model_evaluation.html#scoring-parameter)
+for named metrics and custom scorers.
+
+## Ownership and concurrency
+
+`fit` stores the low-level immutable model in `model_`. Prediction delegates to
+that model and creates independent native operation state. Independent fitted
+estimators and concurrent prediction operations may run in different threads.
+A failed `fit` clears all learned attributes and leaves the estimator unfitted,
+including when it previously held a fitted model. A later successful `fit` may
+reuse the estimator.
+
+Do not call `fit` on an estimator while another thread is using the same
+estimator.

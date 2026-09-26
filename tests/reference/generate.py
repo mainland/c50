@@ -467,7 +467,7 @@ def datasets() -> list[Dataset]:
     result = []
     # `mixed` has a case-weight attribute. `plain` holds the same kind of data
     # without one, because Release 2.07 winnows with case weights differently
-    # from this project.
+    # from this project, as `docs/compatibility.md` documents.
     for stem, seed, names, weighted in [
         ("mixed", 20260101, _NAMES_MIXED, True),
         ("plain", 20260104, _NAMES_PLAIN, False),
