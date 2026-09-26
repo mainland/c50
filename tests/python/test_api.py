@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pickle
 from collections.abc import Callable
 
 import c50
@@ -110,6 +111,25 @@ def test_tree_and_rules_round_trips() -> None:
 def test_training_rejects_invalid_worker_count(workers: int) -> None:
     with pytest.raises(ValueError, match="split worker count"):
         c50.train(NAMES, TRAINING, split_workers=workers)
+
+
+def test_pickle_round_trip() -> None:
+    model = c50.train(NAMES, TRAINING)
+    restored = pickle.loads(pickle.dumps(model))
+
+    assert restored.kind == model.kind
+    assert restored.serialized_data == model.serialized_data
+    assert restored.predict(CASES) == ["low", "high"]
+
+
+def test_unused_costs_are_not_retained() -> None:
+    model = c50.train(NAMES, TRAINING)
+    loaded = c50.load(NAMES, model.serialized_data, costs="low, high: 5\n")
+
+    assert loaded.costs_data == ""
+    restored = pickle.loads(pickle.dumps(loaded))
+    assert restored.costs_data == ""
+    assert restored.predict(CASES) == ["low", "high"]
 
 
 def test_missing_required_costs_is_a_value_error() -> None:

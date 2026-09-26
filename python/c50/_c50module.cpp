@@ -323,6 +323,93 @@ void def_bool_option(py::class_<c50::options> &type, const char *name,
         doc);
 }
 
+// pybind11 objects have no pickle support unless a class defines it. Without a
+// __reduce__, protocols 0 and 1 reach copyreg._reduce_ex, which allocates the
+// bare pybind11 base type, and the uncaught C++ exception aborts the process.
+// Give every class that the module defines and that does not define its own
+// __reduce__ one that fails with TypeError, and give every enumeration one
+// that pickles the member by type and member name through the public package
+// at every protocol, like a Model, so that the pickle does not name this
+// module or depend on the integer values. An enumeration is an enum.IntEnum,
+// whose own __reduce_ex__ takes precedence over __reduce__ when pickle and
+// copy look for either, so the enumerations get both.
+//
+// An enum.IntEnum prints as its integer from Python 3.11 on and as its
+// qualified name before. Give every enumeration the qualified name at every
+// version, which is also what the earlier pybind11 enumerations printed. The
+// formatted text must not depend on the version either. The format function of
+// enum.IntEnum formats the integer from Python 3.11 on, so give every
+// enumeration a format function that formats the string form.
+void bind_pickle_support(py::module_ &module)
+{
+    const py::object reject_pickle = py::cpp_function(
+        [](const py::object &self) -> py::tuple {
+            const std::string name =
+                py::cast<std::string>(py::type::of(self).attr("__name__"));
+            throw py::type_error("cannot pickle '" + name + "' objects");
+        },
+        py::name("__reduce__"), py::is_method(py::none()),
+        py::doc("Raise TypeError: this type does not support pickling."));
+    const py::object reduce_enum = py::cpp_function(
+        [](const py::object &self) {
+            const py::module_ package = py::module_::import("c50");
+            return py::make_tuple(
+                package.attr("_restore_enum"),
+                py::make_tuple(py::type::of(self).attr("__name__"),
+                               self.attr("name")));
+        },
+        py::name("__reduce__"), py::is_method(py::none()),
+        py::doc("Return the pickle state: the type name and the member "
+                "name."));
+    const py::object reduce_enum_ex = py::cpp_function(
+        [reduce_enum](const py::object &self, const py::object &) {
+            return reduce_enum(self);
+        },
+        py::name("__reduce_ex__"), py::is_method(py::none()),
+        py::doc("Return the pickle state at any protocol."));
+    const py::object enum_format = py::cpp_function(
+        [](const py::object &self, const py::object &specification) {
+            return py::str(self).attr("__format__")(specification);
+        },
+        py::name("__format__"), py::is_method(py::none()),
+        py::doc("Format the type name and the member name."));
+    const py::object enum_to_string = py::cpp_function(
+        [](const py::object &self) {
+            return py::str(py::type::of(self).attr("__name__"))
+                + py::str(".") + py::str(self.attr("name"));
+        },
+        py::name("__str__"), py::is_method(py::none()),
+        py::doc("Return the type name and the member name."));
+
+    const std::string module_name = module.attr("__name__").cast<std::string>();
+    for ( const auto item : py::dict(module.attr("__dict__")) )
+    {
+        if ( !PyType_Check(item.second.ptr()) )
+        {
+            continue;
+        }
+        const py::object type = py::reinterpret_borrow<py::object>(item.second);
+        if ( type.attr("__module__").cast<std::string>() != module_name
+             || PyType_IsSubtype(reinterpret_cast<PyTypeObject *>(type.ptr()),
+                                 reinterpret_cast<PyTypeObject *>(
+                                     PyExc_BaseException)) )
+        {
+            continue;
+        }
+        if ( py::hasattr(type, "__members__") )
+        {
+            type.attr("__reduce__") = reduce_enum;
+            type.attr("__reduce_ex__") = reduce_enum_ex;
+            type.attr("__str__") = enum_to_string;
+            type.attr("__format__") = enum_format;
+        }
+        else if ( !py::dict(type.attr("__dict__")).contains("__reduce__") )
+        {
+            type.attr("__reduce__") = reject_pickle;
+        }
+    }
+}
+
 } // namespace
 
 PYBIND11_MODULE(_c50, module)
@@ -450,7 +537,23 @@ GIL while training, loading, or predicting.
         .def("predict", &python_model::predict,
              predict_doc, py::arg("cases"))
         .def("predict_scores", &python_model::predict_scores,
-             predict_scores_doc, py::arg("cases"));
+             predict_scores_doc, py::arg("cases"))
+        .def("__reduce__",
+             [](const python_model &model) {
+                 // Rebuild through a public Python function, so that a pickle
+                 // names neither this module nor the pybind11 enum protocol.
+                 const char *kind =
+                     model.kind() == c50::model_kind::rules ? "rules" : "tree";
+                 const py::module_ package = py::module_::import("c50");
+                 return py::make_tuple(
+                     package.attr("_restore_model"),
+                     py::make_tuple(package.attr("_MODEL_PICKLE_VERSION"), kind,
+                                    model.names_data(),
+                                    model.serialized_data(),
+                                    model.costs_data()));
+             },
+             "Return the pickle state: the serialized model text and a format "
+             "version.");
 
     module.def("train", &python_model::train,
                train_doc,
@@ -465,4 +568,5 @@ GIL while training, loading, or predicting.
                py::arg("kind") = c50::model_kind::tree,
                py::arg("costs") = "");
 
+    bind_pickle_support(module);
 }
