@@ -55,15 +55,14 @@
 /*************************************************************************/
 
 
-void GetData(c50_context *Context, FILE *Df, Boolean Train,
+void GetData(c50_context *Context, c50_file Df, Boolean Train,
 	     Boolean AllowUnknownClass)
 /*   -------  */
 {
     c50_input Input;
 
-    c50_input_init_file(&Input, Df);
+    c50_input_init_file(&Input, Df.get());
     GetDataInput(Context, &Input, Train, AllowUnknownClass);
-    fclose(Df);
 }
 
 
