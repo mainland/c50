@@ -65,6 +65,28 @@ private:
     error_code code_;
 };
 
+/** Training options. Values are checked at the start of training. */
+struct options {
+    /** Classifiers to build, 1 to 1000. */
+    unsigned trials = 1;
+    bool subset_splits = false;          /**< Allow discrete value subsets. */
+    bool winnow = false;                 /**< Remove unhelpful attributes. */
+    bool global_pruning = true;         /**< Apply global tree pruning. */
+    /** Use soft continuous thresholds. */
+    bool probabilistic_thresholds = false;
+    /** Ignore costs in training and prediction.
+     *
+     * Supplied costs text must still be free of NUL bytes. An embedded NUL
+     * throws `exception` with `error_code::invalid_argument`. */
+    bool ignore_costs = false;
+    /** Minimum branch cases, 1 to 1000000. */
+    double minimum_cases = 2;
+    double confidence_factor = 0.25;     /**< Pruning confidence in [0, 1]. */
+    /** Training fraction in [0, 0.999], zero disables sampling. */
+    double sample_fraction = 0;
+    unsigned random_seed = 0;            /**< Sampling seed, 0 to 4095. */
+};
+
 /** Move-only owner of mutable operation workspace. */
 class context {
 public:
@@ -144,6 +166,17 @@ public:
     /** Copy assignment is disabled. */
     model &operator=(const model &) = delete;
 
+    /** Train from names/data/costs file contents in memory.
+     * @param workspace Exclusive operation workspace.
+     * @param kind Classifier representation.
+     * @param names Names-file contents.
+     * @param training Data-file contents.
+     * @param settings Training options.
+     * @param costs Optional costs-file contents.
+     * @return An independently owned model. */
+    static model train(context &workspace, model_kind kind,
+                       std::string_view names, std::string_view training,
+                       const options &settings = {}, std::string_view costs = {});
     /** Validate and copy a serialized legacy classifier, schema, and costs.
      * @param workspace Exclusive operation workspace.
      * @param kind Classifier representation.

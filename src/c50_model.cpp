@@ -21,6 +21,7 @@
 using c50_model = c50::detail::model_data;
 using c50_predictions = c50::detail::prediction_data;
 using c50_model_kind = c50::model_kind;
+using c50_options = c50::options;
 using owned_model = std::unique_ptr<c50_model>;
 using owned_predictions = std::unique_ptr<c50_predictions>;
 
@@ -58,6 +59,19 @@ typedef struct c50_model_load_state
     size_t costs_size;
     owned_model model;
 } c50_model_load_state;
+
+typedef struct c50_train_state
+{
+    c50_model_kind kind;
+    c50_options options;
+    const char *names_data;
+    size_t names_size;
+    const char *training_data;
+    size_t training_size;
+    const char *costs_data;
+    size_t costs_size;
+    owned_model model;
+} c50_train_state;
 
 typedef struct c50_predict_state
 {
@@ -145,6 +159,156 @@ static void CleanupModelLoad(c50_context *Context, void *user_data)
     Context->io.output = NULL;
 }
 
+static const char *ValidateOptions(const c50_options *options)
+{
+    if ( options->trials < 1 || options->trials > 1000 )
+    {
+        return "options.trials must be between 1 and 1000";
+    }
+    if ( ! isfinite(options->minimum_cases) ||
+         options->minimum_cases < 1 || options->minimum_cases > 1000000 )
+    {
+        return "options.minimum_cases must be between 1 and 1000000";
+    }
+    if ( ! isfinite(options->confidence_factor) ||
+         options->confidence_factor < 0 || options->confidence_factor > 1 )
+    {
+        return "options.confidence_factor must be between 0 and 1";
+    }
+    if ( ! isfinite(options->sample_fraction) ||
+         options->sample_fraction < 0 || options->sample_fraction > 0.999 )
+    {
+        return "options.sample_fraction must be between 0 and 0.999";
+    }
+    if ( options->random_seed > 4095 )
+    {
+        return "options.random_seed must be between 0 and 4095";
+    }
+    return NULL;
+}
+
+/* TrainModel follows main() in c50.c of C5.0 Release 2.07 GPL Edition,
+   Copyright 2010 Rulequest Research Pty Ltd., which is distributed under the
+   GNU General Public License, version 3 or later. This version takes its
+   input from memory instead of files. Modified 2026 by Geoffrey Mainland. */
+static void TrainModel(c50_context *Context, void *user_data)
+{
+    c50_train_state *state = static_cast<c50_train_state *>(user_data);
+    c50_input names_input, training_input, costs_input;
+    unsigned char *serialized;
+    size_t serialized_size;
+
+    Context->io.output = NULL;
+    Context->progress.update_file = NULL;
+    Context->io.file_stem = "memory";
+    Context->io.attribute_exclusions = 0;
+    Context->io.random_initial_seed = (int) state->options.random_seed;
+    Context->schema.max_discrete_value = 3;
+    Context->cases.max_case = -1;
+    Context->trees.max_tree = -1;
+    /* Winnowing runs before ConstructClassifiers sets these, and must see
+       the values of a fresh C5.0 process: the first trial and no average
+       case weight. */
+    Context->trees.trial = 0;
+    Context->average_case_weight = 0;
+    Context->attributes_winnowed = false;
+    Context->costs.unit_weights = true;
+    Context->costs.weighted = false;
+    Context->options.verbosity = 0;
+    Context->options.trials = (int) state->options.trials;
+    Context->options.folds = 10;
+    Context->options.utility_bands = 0;
+    Context->options.subset_splits = state->options.subset_splits;
+    Context->options.boosting = state->options.trials > 1;
+    Context->options.probabilistic_thresholds =
+        state->options.probabilistic_thresholds;
+    Context->options.rules = state->kind == c50::model_kind::rules;
+    Context->options.cross_validation = false;
+    Context->options.ignore_costs = state->options.ignore_costs;
+    Context->options.winnow = state->options.winnow;
+    Context->options.global_pruning = state->options.global_pruning;
+    Context->options.minimum_cases = (float) state->options.minimum_cases;
+    Context->options.leaf_ratio = 0;
+    Context->options.confidence_factor =
+        (float) state->options.confidence_factor;
+    Context->options.sample_fraction =
+        (float) state->options.sample_fraction;
+    Context->splits.sample_fraction = 1;
+    Context->last_model_extension = NULL;
+
+    c50_output_init_memory(&Context->classifier_output);
+    Context->classifier_output_active = true;
+
+    c50_input_init_memory(&names_input, state->names_data, state->names_size);
+    snprintf(Context->io.file_name, sizeof(Context->io.file_name), "%s", "names");
+    GetNames(Context, &names_input);
+
+    Context->cases.some_missing =
+        AllocZero(Context->schema.max_attribute + 1, Boolean);
+    Context->cases.some_not_applicable =
+        AllocZero(Context->schema.max_attribute + 1, Boolean);
+
+
+    snprintf(Context->io.file_name, sizeof(Context->io.file_name), "%s", "training data");
+    c50_input_init_memory(&training_input, state->training_data,
+                          state->training_size);
+    GetDataInput(Context, &training_input, true, false);
+
+    if ( Context->cases.max_case < 0 )
+    {
+        c50_record_error(Context, c50::error_code::parse_error,
+                         "training data contains no cases");
+        C50Exit(Context, 1);
+    }
+
+    if ( ! Context->options.ignore_costs && state->costs_size )
+    {
+        c50_input_init_memory(&costs_input, state->costs_data,
+                              state->costs_size);
+        snprintf(Context->io.file_name, sizeof(Context->io.file_name), "%s", "costs");
+        GetMCostsInput(Context, &costs_input);
+    }
+
+    InitialiseTreeData(Context);
+    if ( Context->options.rules )
+    {
+        Context->rules.sets =
+            AllocZero(Context->options.trials + 1, CRuleSet);
+    }
+    if ( Context->options.winnow )
+    {
+        NotifyStage(Context, WINNOWATTS);
+        Progress(Context, -Context->schema.max_attribute);
+        WinnowAtts(Context);
+    }
+    ConstructClassifiers(Context);
+
+    state->model = std::make_unique<c50_model>();
+    serialized = c50_output_take_memory(&Context->classifier_output,
+                                        &serialized_size);
+    Context->classifier_output_active = false;
+    std::unique_ptr<unsigned char, decltype(&free)> buffer(serialized, &free);
+    if (!buffer) throw std::bad_alloc();
+
+    state->model->kind = state->kind;
+    state->model->names_data.assign(state->names_data, state->names_size);
+    state->model->model_data.assign(reinterpret_cast<char *>(buffer.get()),
+                                    serialized_size);
+    if (Context->costs.matrix && state->costs_size)
+        state->model->costs_data.assign(state->costs_data, state->costs_size);
+
+}
+
+static void CleanupTraining(c50_context *Context, void *user_data)
+{
+    (void) user_data;
+
+    Context->progress.update_file = NULL;
+    Cleanup(Context);
+    c50_clear_prediction_state(Context);
+    Context->io.output = NULL;
+}
+
 static void PredictModel(c50_context *Context, void *user_data)
 {
     c50_predict_state *state = static_cast<c50_predict_state *>(user_data);
@@ -228,6 +392,12 @@ void validate_model_inputs(model_kind kind, std::string_view names,
     validate_text(costs);
 }
 
+void validate_options(const options &settings)
+{
+    if (const auto error = ValidateOptions(&settings))
+        throw exception(error_code::invalid_argument, error);
+}
+
 }
 
 model::model(std::unique_ptr<detail::model_data> data) : data_(std::move(data)) {}
@@ -238,6 +408,28 @@ model_kind model::kind() const noexcept { return data_->kind; }
 const std::string &model::names_data() const noexcept { return data_->names_data; }
 const std::string &model::serialized_data() const noexcept { return data_->model_data; }
 const std::string &model::costs_data() const noexcept { return data_->costs_data; }
+
+model model::train(context &workspace, model_kind kind, std::string_view names,
+                   std::string_view training, const options &settings,
+                   std::string_view costs)
+{
+    validate_model_inputs(kind, names, costs);
+    validate_options(settings);
+    validate_text(training);
+    if (training.empty())
+        throw exception(error_code::invalid_argument, "training input is required");
+    c50_train_state state{};
+    state.kind = kind;
+    state.options = settings;
+    state.names_data = names.data();
+    state.names_size = names.size();
+    state.training_data = training.data();
+    state.training_size = training.size();
+    state.costs_data = costs.data();
+    state.costs_size = costs.size();
+    c50_run_operation(workspace.state_.get(), TrainModel, CleanupTraining, &state);
+    return model(std::move(state.model));
+}
 
 model model::load(context &workspace, model_kind kind, std::string_view names,
                   std::string_view serialized, std::string_view costs)
