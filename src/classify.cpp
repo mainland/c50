@@ -22,7 +22,7 @@
 /*									 */
 /*************************************************************************/
 /* Modifications Copyright 2026 Geoffrey Mainland. */
-/* Modified 2026 by Geoffrey Mainland. */
+/* Modified 2026 by Geoffrey Mainland: compare all finite expected costs. */
 
 
 
@@ -601,7 +601,7 @@ ClassNo SelectClass(c50_context *Context, ClassNo Default, Boolean UseCosts)
 /*      -----------  */
 {
     ClassNo	c, cc, BestClass;
-    float	ExpCost, BestCost=1E38, TotCost=0;
+    float	ExpCost, BestCost=INFINITY, TotCost=0;
 
     BestClass = Default;
 
