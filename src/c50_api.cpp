@@ -60,6 +60,10 @@ std::unique_ptr<c50_context> c50_make_context()
     return context;
 }
 
+c50::context::context() : state_(c50_make_context()) {}
+c50::context::~context() = default;
+c50::context::context(context &&) noexcept = default;
+c50::context &c50::context::operator=(context &&) noexcept = default;
 
 void c50_clear_prediction_state(c50_context *context)
 {
@@ -101,6 +105,8 @@ void c50_run_operation(c50_context *context, c50_operation_fn operation,
     context->error.reset();
     context->failure_reported = 0;
     context->error_message[0] = '\0';
+    /* The input name of an earlier operation must not reach this one. */
+    context->io.file_name[0] = '\0';
     /* Parsing, training, prediction, and serialization all read and write
      * numbers, so the operation and its cleanup run in the C locale. The scope
      * ends on every exit, and a failure to enter it leaves the context

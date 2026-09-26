@@ -513,7 +513,22 @@ static void ReadHeaderFrom(c50_context *Context, c50_input *Input,
 
 		if ( CostsInput )
 		{
+		    snprintf(Context->io.file_name, sizeof(Context->io.file_name),
+			     "%s", "costs");
 		    GetMCostsInput(Context, CostsInput);
+		    snprintf(Context->io.file_name, sizeof(Context->io.file_name),
+			     "%s", "model");
+
+		    /*  Blank costs text defines no matrix.  Reject it here, as
+			missing costs, so that a model never loads and then
+			fails every use  */
+
+		    if ( ! Context->costs.matrix )
+		    {
+			c50_record_error(Context, c50::error_code::invalid_argument,
+					 "the model requires costs, but the costs text defines none");
+			C50Exit(Context, 1);
+		    }
 		}
 		else
 		if ( AllowFileCosts && (F = GetFile(Context, ".costs", "r")) )
@@ -521,8 +536,18 @@ static void ReadHeaderFrom(c50_context *Context, c50_input *Input,
 		    GetMCosts(Context, c50_file(F));
 		}
 		else
+		if ( AllowFileCosts )
 		{
 		    Error(Context, NOFILE, Context->io.file_name, "costs input required by model");
+		}
+		else
+		{
+		    /*  Nothing is opened for in-memory models, so the failure
+			is a missing argument, not an I/O failure  */
+
+		    c50_record_error(Context, c50::error_code::invalid_argument,
+				     "the model requires costs, but none were supplied");
+		    C50Exit(Context, 1);
 		}
 		break;
 	    case SAMPLEP:
@@ -557,7 +582,8 @@ static void ReadHeaderFrom(c50_context *Context, c50_input *Input,
 		    p++;
 		    if ( *p == ',' ) p++;
 		}
-		Context->schema.attribute_value_names[Att][Context->schema.max_attribute_value[Att]+1] = Context->schema.other_attribute_value_name;
+		Context->schema.attribute_value_names[Att][Context->schema.max_attribute_value[Att]+1] =
+		    Context->schema.other_attribute_value_name;
 		Context->schema.max_discrete_value = Max(Context->schema.max_discrete_value, Context->schema.max_attribute_value[Att]+1);
 		break;
 

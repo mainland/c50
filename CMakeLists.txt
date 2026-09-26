@@ -35,6 +35,7 @@ set(C50_CORE_SOURCES
     src/c50_api.cpp
     src/c50_input.cpp
     src/c50_locale.cpp
+    src/c50_model.cpp
     src/c50_output.cpp
     src/classify.cpp
     src/confmat.cpp
@@ -128,12 +129,29 @@ if(BUILD_TESTING)
 endif()
 
 if(BUILD_TESTING)
+    add_executable(c50_parser_validation tests/parser_validation.cpp)
+    target_link_libraries(c50_parser_validation PRIVATE C50::cpp)
+    list(APPEND C50_COMPILE_TARGETS c50_parser_validation)
+    list(APPEND C50_EXECUTABLE_TARGETS c50_parser_validation)
+    add_test(NAME parser-validation COMMAND c50_parser_validation)
+endif()
+
+if(BUILD_TESTING)
     add_executable(c50_operation_failure tests/operation_failure.cpp)
     target_include_directories(c50_operation_failure PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(c50_operation_failure PRIVATE C50::cpp)
     list(APPEND C50_COMPILE_TARGETS c50_operation_failure)
     list(APPEND C50_EXECUTABLE_TARGETS c50_operation_failure)
     add_test(NAME operation-failure COMMAND c50_operation_failure)
+endif()
+
+if(BUILD_TESTING)
+    add_executable(c50_implicit_legacy tests/implicit_legacy.cpp)
+    target_include_directories(c50_implicit_legacy PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(c50_implicit_legacy PRIVATE C50::cpp)
+    list(APPEND C50_COMPILE_TARGETS c50_implicit_legacy)
+    list(APPEND C50_EXECUTABLE_TARGETS c50_implicit_legacy)
+    add_test(NAME implicit-legacy COMMAND c50_implicit_legacy "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
 endif()
 
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")

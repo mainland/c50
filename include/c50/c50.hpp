@@ -1,21 +1,52 @@
 /* Copyright 2026 Geoffrey Mainland. */
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 
+/**
+ * @file c50/c50.hpp
+ * @brief Compiled C++17 interface to the C5.0 GPL classifier core.
+ *
+ * Link against C50::cpp. There is no stable binary ABI: consumers must use a
+ * compatible C++ toolchain and rebuild when the library changes.
+ *
+ * Inputs are borrowed only for the duration of a call. Models and prediction
+ * results own their data and may outlive the context that produced them.
+ * Independent contexts may run concurrently. Callers must serialize operations
+ * on each context. Immutable models may be shared by different contexts.
+ * Every operation reads and writes numbers in the C locale on the calling
+ * thread, so results do not depend on the host locale. The caller's thread locale is restored when the call returns or
+ * throws, and the process locale is never changed.
+ * Destruction and move assignment require exclusive access to the object.
+ *
+ * Invalid arguments and input errors throw c50::exception. Allocation failures
+ * throw std::bad_alloc. Invalid result indices throw std::out_of_range.
+ * A failed operation leaves its context reusable. Moved-from objects may only
+ * be destroyed or assigned another object.
+ */
 #ifndef C50_C50_HPP
 #define C50_C50_HPP
 
+#include <cstddef>
+#include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace c50 {
 namespace detail {
 struct context_state;
+struct model_data;
+struct prediction_data;
 }
+
+/** Classifier representation, including boosted ensembles. */
+enum class model_kind { tree, /**< Decision tree or tree ensemble. */
+                        rules /**< Ruleset or ruleset ensemble. */ };
 
 /** Failure categories reported by the native library. */
 enum class error_code {
-    invalid_argument, /**< Invalid option or input descriptor. */
-    io_error,         /**< Stream failure or missing required costs. */
+    /** Invalid option or input, or missing required costs. */
+    invalid_argument,
+    io_error,         /**< Stream failure. */
     parse_error,      /**< Invalid schema, cases, costs, or model text. */
     unsupported,      /**< Unsupported schema or operation. */
     internal_error    /**< Operation-state or internal invariant failure. */
@@ -32,6 +63,124 @@ public:
     error_code code() const noexcept;
 private:
     error_code code_;
+};
+
+/** Move-only owner of mutable operation workspace. */
+class context {
+public:
+    /** Create an independent workspace. */
+    context();
+    /** Release the workspace. Returned models and results remain valid. */
+    ~context();
+    /** Transfer workspace ownership.
+     * @param other Source owner. */
+    context(context &&other) noexcept;
+    /** Replace this workspace by transferring ownership.
+     * @param other Source owner.
+     * @return This object. */
+    context &operator=(context &&other) noexcept;
+    /** Copying is disabled. */
+    context(const context &) = delete;
+    /** Copy assignment is disabled. */
+    context &operator=(const context &) = delete;
+private:
+    friend class model;
+    std::unique_ptr<detail::context_state> state_;
+};
+
+/** Move-only owner of a batch of predictions and class metadata. */
+class predictions {
+public:
+    /** Release the batch. */
+    ~predictions();
+    /** Transfer batch ownership.
+     * @param other Source owner. */
+    predictions(predictions &&other) noexcept;
+    /** Replace this batch by transferring ownership.
+     * @param other Source owner.
+     * @return This object. */
+    predictions &operator=(predictions &&other) noexcept;
+    /** Copying is disabled. */
+    predictions(const predictions &) = delete;
+    /** Copy assignment is disabled. */
+    predictions &operator=(const predictions &) = delete;
+    /** @return the number of rows. */
+    std::size_t size() const noexcept;
+    /** @return the number of classes, including for an empty batch. */
+    std::size_t class_count() const noexcept;
+    /** @param index Zero-based class index.
+     * @return A class name reference, valid for the batch lifetime. */
+    const std::string &class_name(std::size_t index) const;
+    /** @param row Zero-based row index.
+     * @return The zero-based predicted class. */
+    std::size_t class_index(std::size_t row) const;
+    /** @param row Zero-based row index.
+     * @return The core's confidence for the predicted class. */
+    double confidence(std::size_t row) const;
+    /** @param row Zero-based row index.
+     * @param index Zero-based class index.
+     * @return A core score, not necessarily a calibrated probability. */
+    double score(std::size_t row, std::size_t index) const;
+private:
+    friend class model;
+    explicit predictions(std::unique_ptr<detail::prediction_data> data);
+    std::unique_ptr<detail::prediction_data> data_;
+};
+
+/** Move-only owner of an immutable classifier and its schema and costs. */
+class model {
+public:
+    /** Release the model. Previously returned predictions remain valid. */
+    ~model();
+    /** Transfer model ownership.
+     * @param other Source owner. */
+    model(model &&other) noexcept;
+    /** Replace this model by transferring ownership.
+     * @param other Source owner.
+     * @return This object. */
+    model &operator=(model &&other) noexcept;
+    /** Copying is disabled. */
+    model(const model &) = delete;
+    /** Copy assignment is disabled. */
+    model &operator=(const model &) = delete;
+
+    /** Validate and copy a serialized legacy classifier, schema, and costs.
+     * @param workspace Exclusive operation workspace.
+     * @param kind Classifier representation.
+     * @param names Names-file contents.
+     * @param serialized Tree or rules file contents.
+     * @param costs Optional costs-file contents, required by cost-bearing
+     *        models.
+     *        A model without costs skips parsing them. An embedded NUL byte
+     *        or missing required costs throw `error_code::invalid_argument`.
+     *        Costs text that sets no cost other than the default of 1 counts
+     *        as missing. That includes empty text, text with only comments,
+     *        and text whose entries all have cost 1 or name one class twice.
+     * @return An independently owned model. */
+    static model load(context &workspace, model_kind kind,
+                      std::string_view names, std::string_view serialized,
+                      std::string_view costs = {});
+    /** Predict from data-file contents. Empty input returns class metadata.
+     * @param workspace Exclusive operation workspace.
+     * @param cases Data-file contents, possibly empty.
+     * @return An independently owned prediction batch. */
+    predictions predict(context &workspace, std::string_view cases) const;
+    /** @return the classifier representation. */
+    model_kind kind() const noexcept;
+    /** @return owned names-file contents. The reference follows model
+     *         lifetime. */
+    const std::string &names_data() const noexcept;
+    /** @return owned legacy classifier bytes. The reference follows model
+     *         lifetime. */
+    const std::string &serialized_data() const noexcept;
+    /** @return the costs that the model uses, empty when it uses none. A
+     *         loaded model keeps costs only when its classifier text declares
+     *         `costs="1"`, and ignores any others. The reference follows model
+     *         lifetime. */
+    const std::string &costs_data() const noexcept;
+private:
+    explicit model(std::unique_ptr<detail::model_data> data);
+    std::unique_ptr<detail::model_data> data_;
 };
 }
 #endif

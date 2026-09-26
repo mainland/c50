@@ -33,6 +33,7 @@ sources =\
 	$(SRC_DIR)/c50_input.cpp\
 	$(SRC_DIR)/c50_output.cpp\
 	$(SRC_DIR)/c50_locale.cpp\
+	$(SRC_DIR)/c50_model.cpp\
 	$(SRC_DIR)/c50.cpp\
 	$(SRC_DIR)/construct.cpp\
 	$(SRC_DIR)/formtree.cpp\

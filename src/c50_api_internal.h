@@ -20,6 +20,8 @@
 #define C50_ERROR_MESSAGE_CAPACITY 1024
 #define C50_LINE_BUFFER_CAPACITY 10000
 
+std::size_t c50_prediction_score_count(std::size_t rows, std::size_t columns);
+
 struct c50_implicit_state;
 struct _datablockrec;
 struct _split_workspace;
