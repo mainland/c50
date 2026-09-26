@@ -21,6 +21,8 @@
 /*      <http://www.gnu.org/licenses/>.					 */
 /*									 */
 /*************************************************************************/
+/* Modifications Copyright 2026 Geoffrey Mainland. */
+/* Modified 2026 by Geoffrey Mainland. */
 
 
 
@@ -167,4 +169,3 @@ extern	FILE		*TRf;
 extern	char		Fn[500];
 
 extern	FILE  		*Of;
-

@@ -21,6 +21,8 @@
 /*      <http://www.gnu.org/licenses/>.					 */
 /*									 */
 /*************************************************************************/
+/* Modifications Copyright 2026 Geoffrey Mainland. */
+/* Modified 2026 by Geoffrey Mainland. */
 
 
 
@@ -208,4 +210,3 @@ FILE		*TRf=0;		/* file pointer for tree and rule i/o */
 char		Fn[500];	/* file name */
 
 FILE  		*Of=0;		/* output file */
-
