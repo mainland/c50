@@ -47,7 +47,7 @@ int main(int argc, char *argv[])
 
     Of = stderr;
     c50_input_init_memory(&input, names, sizeof(names) - 1);
-    GetNames(&input);
+    GetNames(context, &input);
     if ( MaxClass != 2 || MaxAtt != 2 ) return 1;
     if ( strcmp(ClassName[1], "low") || strcmp(ClassName[2], "high") )
     {
@@ -59,14 +59,14 @@ int main(int argc, char *argv[])
     }
     c50_input_init_memory(&input, tree, sizeof(tree) - 1);
     c50_input_init_memory(&costs_input, costs, sizeof(costs) - 1);
-    ReadHeaderMemory(&input, &costs_input);
+    ReadHeaderMemory(context, &input, &costs_input);
     if ( TRIALS != 1 ) return 1;
     if ( ! MCost || MCost[1][2] != 5 ) return 1;
 
     RULES = false;
     MaxTree = 0;
     Pruned = AllocZero(2, Tree);
-    Pruned[0] = InTree(&input);
+    Pruned[0] = InTree(context, &input);
     if ( ! Pruned[0] || Pruned[0]->NodeType != 0 ||
          Pruned[0]->Leaf != 1 )
     {

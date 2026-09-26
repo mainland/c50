@@ -38,7 +38,7 @@
 #include "extern.i"
 
 
-void GetMCostsInput(c50_input *Cf)
+void GetMCostsInput(c50_context *Context, c50_input *Cf)
 /*   --------------  */
 {
     ClassNo	Pred, Real, p, r;
@@ -50,20 +50,20 @@ void GetMCostsInput(c50_input *Cf)
 
     /*  Read entries from cost file  */
 
-    while ( ReadNameInput(Cf, Name, 1000, ':') )
+    while ( ReadNameInput(Context, Cf, Name, 1000, ':') )
     {
 	if ( ! (Pred = Which(Name, ClassName, 1, MaxClass)) )
 	{
 	    Error(BADCOSTCLASS, Name, "");
 	}
 
-	if ( ! ReadNameInput(Cf, Name, 1000, ':') ||
+	if ( ! ReadNameInput(Context, Cf, Name, 1000, ':') ||
 	     ! (Real = Which(Name, ClassName, 1, MaxClass)) )
 	{
 	    Error(BADCOSTCLASS, Name, "");
 	}
 
-	if ( ! ReadNameInput(Cf, Name, 1000, ':') ||
+	if ( ! ReadNameInput(Context, Cf, Name, 1000, ':') ||
 	     sscanf(Name, "%f", &Val) != 1 || Val < 0 )
 	{
 	    Error(BADCOST, "", "");
@@ -139,12 +139,12 @@ void GetMCostsInput(c50_input *Cf)
 
 
 
-void GetMCosts(FILE *Cf)
+void GetMCosts(c50_context *Context, FILE *Cf)
 /*   ---------  */
 {
     c50_input Input;
 
     c50_input_init_file(&Input, Cf);
-    GetMCostsInput(&Input);
+    GetMCostsInput(Context, &Input);
     fclose(Cf);
 }

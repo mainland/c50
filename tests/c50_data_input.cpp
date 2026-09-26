@@ -24,7 +24,7 @@ int main(int argc, char *argv[])
     if ( c50_context_create(&context) != C50_STATUS_OK ) return 1;
 
     c50_input_init_memory(&names_input, names, sizeof(names) - 1);
-    GetNames(&names_input);
+    GetNames(context, &names_input);
 
     c50_input_init_memory(&data_input, data, sizeof(data) - 1);
     if ( CountDataInput(&data_input) != 2 ) return 1;
@@ -35,7 +35,7 @@ int main(int argc, char *argv[])
     if ( CountDataInput(&comment_input) != 1 ) return 1;
     if ( comment_input.position != 0 ) return 1;
 
-    GetDataInput(&data_input, false, false);
+    GetDataInput(context, &data_input, false, false);
     if ( MaxCase != 1 ) return 1;
     if ( CVal(Case[0], 1) != 0.25 || Class(Case[0]) != 1 ) return 1;
     if ( CVal(Case[1], 1) != 1.5 || Class(Case[1]) != 2 ) return 1;
