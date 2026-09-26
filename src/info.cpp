@@ -36,6 +36,7 @@
 
 #include "defns.i"
 #include "extern.i"
+#include "c50_api_internal.h"
 
 
 /*************************************************************************/
@@ -45,8 +46,8 @@
 /*************************************************************************/
 
 
-double ComputeGain(double BaseInfo, float UnknFrac, DiscrValue MaxVal,
-		   CaseCount TotalCases)
+double ComputeGain(c50_context *Context, SplitWorkspace &Workspace, double BaseInfo, float UnknFrac,
+		   DiscrValue MaxVal, CaseCount TotalCases)
 /*     -----------  */
 {
     DiscrValue	v;
@@ -61,7 +62,7 @@ double ComputeGain(double BaseInfo, float UnknFrac, DiscrValue MaxVal,
 
     ForEach(v, 1, MaxVal)
     {
-	ThisInfo += TotalInfo(GEnv.Freq[v], 1, MaxClass);
+	ThisInfo += TotalInfo(Workspace.Freq[v], 1, Context->schema.max_class);
     }
     ThisInfo /= TotalCases;
 
@@ -108,8 +109,9 @@ double TotalInfo(double V[], DiscrValue MinVal, DiscrValue MaxVal)
 /*************************************************************************/
 
 
-void PrintDistribution(Attribute Att, DiscrValue MinVal, DiscrValue MaxVal,
-		       double **Freq, double *ValFreq, Boolean ShowNames)
+void PrintDistribution(c50_context *Context, Attribute Att,
+		       DiscrValue MinVal, DiscrValue MaxVal, double **Freq,
+		       double *ValFreq, Boolean ShowNames)
 /*   -----------------  */
 {
     DiscrValue v;
@@ -118,33 +120,33 @@ void PrintDistribution(Attribute Att, DiscrValue MinVal, DiscrValue MaxVal,
 
     (void) ValFreq;
 
-    fprintf(Of, "\n\t\t\t ");
-    ForEach(c, 1, MaxClass)
+    c50_diagnostic_printf(Context->io.output, "\n\t\t\t ");
+    ForEach(c, 1, Context->schema.max_class)
     {
-	fprintf(Of, "%7.6s", ClassName[c]);
+	c50_diagnostic_printf(Context->io.output, "%7.6s", Context->schema.class_names[c]);
     }
-    fprintf(Of, "\n");
+    c50_diagnostic_printf(Context->io.output, "\n");
 
     ForEach(v, MinVal, MaxVal)
     {
 	if ( ShowNames )
 	{
 	    Val = ( ! v ? "unknown" :
-		    MaxAttVal[Att] ? AttValName[Att][v] :
+		    Context->schema.max_attribute_value[Att] ? Context->schema.attribute_value_names[Att][v] :
 		    v == 1 ? "N/A" :
 		    v == 2 ? "below" : "above" );
-	    fprintf(Of, "\t\t[%-7.7s:", Val);
+	    c50_diagnostic_printf(Context->io.output, "\t\t[%-7.7s:", Val);
 	}
 	else
 	{
-	    fprintf(Of, "\t\t[%-7d:", v);
+	    c50_diagnostic_printf(Context->io.output, "\t\t[%-7d:", v);
 	}
 
-	ForEach(c, 1, MaxClass)
+	ForEach(c, 1, Context->schema.max_class)
 	{
-	    fprintf(Of, " %6.1f", Freq[v][c]);
+	    c50_diagnostic_printf(Context->io.output, " %6.1f", Freq[v][c]);
 	}
 
-	fprintf(Of, "]\n");
+	c50_diagnostic_printf(Context->io.output, "]\n");
     }
 }

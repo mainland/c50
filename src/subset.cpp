@@ -36,6 +36,7 @@
 
 #include "defns.i"
 #include "extern.i"
+#include "c50_api_internal.h"
 
 
 
@@ -46,21 +47,21 @@
 /*************************************************************************/
 
 
-void InitialiseBellNumbers()
+void InitialiseBellNumbers(c50_context *Context)
 /*   ---------------------  */
 {
     DiscrValue	 n, k;
 
     /*  Table of Bell numbers (used for subset test penalties)  */
 
-    Bell = AllocZero(MaxDiscrVal+1, double *);
-    ForEach(n, 1, MaxDiscrVal)
+    Context->splits.bell_numbers = AllocZero(Context->schema.max_discrete_value+1, double *);
+    ForEach(n, 1, Context->schema.max_discrete_value)
     {
-	Bell[n] = AllocZero(n+1, double);
+	Context->splits.bell_numbers[n] = AllocZero(n+1, double);
 	ForEach(k, 1, n)
 	{
-	    Bell[n][k] = ( k == 1 || k == n ? 1 :
-			   Bell[n-1][k-1] + k * Bell[n-1][k] );
+	    Context->splits.bell_numbers[n][k] = ( k == 1 || k == n ? 1 :
+			   Context->splits.bell_numbers[n-1][k-1] + k * Context->splits.bell_numbers[n-1][k] );
 	}
     }
 }
@@ -70,13 +71,13 @@ void InitialiseBellNumbers()
 /*************************************************************************/
 /*									 */
 /*	Evaluate subsetting a discrete attribute and form the chosen	 */
-/*	subsets Subset[Att][], setting Subsets[Att] to the number of	 */
-/*	subsets, and the Info[] and Gain[] of a test on the attribute	 */
+/*	subsets Context->splits.subsets[Att][], setting Context->splits.subset_counts[Att] to the number of	 */
+/*	subsets, and the Context->splits.information[] and Context->splits.gain[] of a test on the attribute	 */
 /*									 */
 /*************************************************************************/
 
 
-void EvalSubset(Attribute Att, CaseCount Cases)
+void EvalSubset(c50_context *Context, SplitWorkspace &Workspace, Attribute Att, CaseCount Cases)
 /*   ----------  */
 {
     DiscrValue	V1, V2, V3, BestV1, BestV2, InitialBlocks, First=1, Prelim=0;
@@ -90,64 +91,64 @@ void EvalSubset(Attribute Att, CaseCount Cases)
     /*  First compute Freq[][], ValFreq[], base info, and the gain
 	and total info of a split on discrete attribute Att  */
 
-    SetDiscrFreq(Att);
+    SetDiscrFreq(Context, Workspace, Att);
 
-    GEnv.ReasonableSubsets = 0;
-    ForEach(c, 1, MaxAttVal[Att])
+    Workspace.ReasonableSubsets = 0;
+    ForEach(c, 1, Context->schema.max_attribute_value[Att])
     {
-	if ( GEnv.ValFreq[c] >= MINITEMS ) GEnv.ReasonableSubsets++;
+	if ( Workspace.ValFreq[c] >= Context->options.minimum_cases ) Workspace.ReasonableSubsets++;
     }
 
-    if ( ! GEnv.ReasonableSubsets )
+    if ( ! Workspace.ReasonableSubsets )
     {
 	Verbosity(2,
-	    fprintf(Of, "\tAtt %s: poor initial split\n", AttName[Att]))
+	    c50_diagnostic_printf(Context->io.output, "\tAtt %s: poor initial split\n", Context->schema.attribute_names[Att]))
 
 	return;
     }
 
-    KnownCases  = Cases - GEnv.ValFreq[0];
-    UnknownRate = GEnv.ValFreq[0] / Cases;
+    KnownCases  = Cases - Workspace.ValFreq[0];
+    UnknownRate = Workspace.ValFreq[0] / Cases;
 
-    BaseInfo = ( ! GEnv.ValFreq[0] ? GlobalBaseInfo :
-		     DiscrKnownBaseInfo(KnownCases, MaxAttVal[Att]) );
+    BaseInfo = ( ! Workspace.ValFreq[0] ? Context->splits.base_information :
+		     DiscrKnownBaseInfo(Context, Workspace, KnownCases, Context->schema.max_attribute_value[Att]) );
 
-    PrevGain = ComputeGain(BaseInfo, UnknownRate, MaxAttVal[Att], KnownCases);
-    PrevInfo = TotalInfo(GEnv.ValFreq, 0, MaxAttVal[Att]) / Cases;
+    PrevGain = ComputeGain(Context, Workspace, BaseInfo, UnknownRate, Context->schema.max_attribute_value[Att], KnownCases);
+    PrevInfo = TotalInfo(Workspace.ValFreq, 0, Context->schema.max_attribute_value[Att]) / Cases;
     BestVal  = PrevGain / PrevInfo;
 
-    Verbosity(2, fprintf(Of, "\tAtt %s", AttName[Att]))
-    Verbosity(3, PrintDistribution(Att, 0, MaxAttVal[Att], GEnv.Freq,
-				   GEnv.ValFreq, true))
+    Verbosity(2, c50_diagnostic_printf(Context->io.output, "\tAtt %s", Context->schema.attribute_names[Att]))
+    Verbosity(3, PrintDistribution(Context, Att, 0, Context->schema.max_attribute_value[Att], Workspace.Freq,
+				   Workspace.ValFreq, true))
     Verbosity(2,
-	fprintf(Of, "\tinitial inf %.3f, gain %.3f, val=%.3f\n",
+	c50_diagnostic_printf(Context->io.output, "\tinitial inf %.3f, gain %.3f, val=%.3f\n",
 		PrevInfo, PrevGain, BestVal))
 
     /*  Eliminate unrepresented attribute values from Freq[] and ValFreq[]
 	and form a separate subset for each represented attribute value.
 	Unrepresented N/A values are ignored  */
 
-    GEnv.Bytes = (MaxAttVal[Att]>>3) + 1;
-    ClearBits(GEnv.Bytes, Subset[Att][0]);
+    Workspace.Bytes = (Context->schema.max_attribute_value[Att]>>3) + 1;
+    ClearBits(Workspace.Bytes, Context->splits.subsets[Att][0]);
 
-    GEnv.Blocks = 0;
-    ForEach(V1, 1, MaxAttVal[Att])
+    Workspace.Blocks = 0;
+    ForEach(V1, 1, Context->schema.max_attribute_value[Att])
     {
-	if ( GEnv.ValFreq[V1] > Epsilon ||
-	     ( V1 == 1 && SomeNA[Att] ) )
+	if ( Workspace.ValFreq[V1] > Epsilon ||
+	     ( V1 == 1 && Context->cases.some_not_applicable[Att] ) )
 	{
-	    if ( ++GEnv.Blocks < V1 )
+	    if ( ++Workspace.Blocks < V1 )
 	    {
-		GEnv.ValFreq[GEnv.Blocks] = GEnv.ValFreq[V1];
-		ForEach(c, 1, MaxClass)
+		Workspace.ValFreq[Workspace.Blocks] = Workspace.ValFreq[V1];
+		ForEach(c, 1, Context->schema.max_class)
 		{
-		    GEnv.Freq[GEnv.Blocks][c] = GEnv.Freq[V1][c];
+		    Workspace.Freq[Workspace.Blocks][c] = Workspace.Freq[V1][c];
 		}
 	    }
-	    ClearBits(GEnv.Bytes, GEnv.WSubset[GEnv.Blocks]);
-	    SetBit(V1, GEnv.WSubset[GEnv.Blocks]);
-	    CopyBits(GEnv.Bytes, GEnv.WSubset[GEnv.Blocks],
-		     Subset[Att][GEnv.Blocks]);
+	    ClearBits(Workspace.Bytes, Workspace.WSubset[Workspace.Blocks]);
+	    SetBit(V1, Workspace.WSubset[Workspace.Blocks]);
+	    CopyBits(Workspace.Bytes, Workspace.WSubset[Workspace.Blocks],
+		     Context->splits.subsets[Att][Workspace.Blocks]);
 
 	    /*  Cannot merge N/A values with other blocks  */
 
@@ -156,27 +157,27 @@ void EvalSubset(Attribute Att, CaseCount Cases)
 	else
 	if ( V1 != 1 )
 	{
-	    SetBit(V1, Subset[Att][0]);
+	    SetBit(V1, Context->splits.subsets[Att][0]);
 	    MissingValues++;
 	}
     }
 
     /*  Set n-way branch as initial test  */
 
-    Gain[Att]    = PrevGain;
-    Info[Att]    = PrevInfo;
-    Subsets[Att] = InitialBlocks = GEnv.Blocks;
+    Context->splits.gain[Att]    = PrevGain;
+    Context->splits.information[Att]    = PrevInfo;
+    Context->splits.subset_counts[Att] = InitialBlocks = Workspace.Blocks;
 
     /*  As a preliminary step, merge values with identical distributions  */
 
-    ForEach(V1, First, GEnv.Blocks-1)
+    ForEach(V1, First, Workspace.Blocks-1)
     {
-	ForEach(V2, V1+1, GEnv.Blocks)
+	ForEach(V2, V1+1, Workspace.Blocks)
 	{
-	    if ( SameDistribution(V1, V2) )
+	    if ( SameDistribution(Context, Workspace, V1, V2) )
 	    {
 		Prelim = V1;
-		AddBlock(V1, V2);
+		AddBlock(Context, Workspace, V1, V2);
 	    }
 	}
 
@@ -186,74 +187,74 @@ void EvalSubset(Attribute Att, CaseCount Cases)
 	{
 	    V3 = V1;
 
-	    ForEach(V2, V1+1, GEnv.Blocks)
+	    ForEach(V2, V1+1, Workspace.Blocks)
 	    {
-		if ( GEnv.ValFreq[V2] && ++V3 != V2 )
+		if ( Workspace.ValFreq[V2] && ++V3 != V2 )
 		{
-		    MoveBlock(V3, V2);
+		    MoveBlock(Context, Workspace, V3, V2);
 		}
 	    }
 
-	    GEnv.Blocks = V3;
+	    Workspace.Blocks = V3;
 	}
     }
 
     if ( Prelim )
     {
-	PrevInfo = TotalInfo(GEnv.ValFreq, 0, GEnv.Blocks) / Cases;
+	PrevInfo = TotalInfo(Workspace.ValFreq, 0, Workspace.Blocks) / Cases;
 
-	Penalty  = ( finite(Bell[InitialBlocks][GEnv.Blocks]) ?
-			Log(Bell[InitialBlocks][GEnv.Blocks]) :
-			(InitialBlocks-GEnv.Blocks+1) * Log(GEnv.Blocks) );
+	Penalty  = ( finite(Context->splits.bell_numbers[InitialBlocks][Workspace.Blocks]) ?
+			Log(Context->splits.bell_numbers[InitialBlocks][Workspace.Blocks]) :
+			(InitialBlocks-Workspace.Blocks+1) * Log(Workspace.Blocks) );
 
 	Val = (PrevGain - Penalty / Cases) / PrevInfo;
-	Better = ( GEnv.Blocks >= 2 && GEnv.ReasonableSubsets >= 2 &&
+	Better = ( Workspace.Blocks >= 2 && Workspace.ReasonableSubsets >= 2 &&
 		   Val >= BestVal );
 
 	Verbosity(2,
 	{
-	    fprintf(Of, "\tprelim merges -> inf %.3f, gain %.3f, val %.3f%s%s",
+	    c50_diagnostic_printf(Context->io.output, "\tprelim merges -> inf %.3f, gain %.3f, val %.3f%s%s",
 			PrevInfo, PrevGain, Val,
 		        ( Better ? " **" : "" ),
-			(VERBOSITY > 2 ? "" : "\n" ));
-	    Verbosity(3, PrintDistribution(Att, 0, GEnv.Blocks, GEnv.Freq,
-					   GEnv.ValFreq, false))
+			(Context->options.verbosity > 2 ? "" : "\n" ));
+	    Verbosity(3, PrintDistribution(Context, Att, 0, Workspace.Blocks, Workspace.Freq,
+					   Workspace.ValFreq, false))
 	})
 
 	if ( Better )
 	{
-	    Subsets[Att] = GEnv.Blocks;
+	    Context->splits.subset_counts[Att] = Workspace.Blocks;
 
-	    ForEach(V1, 1, GEnv.Blocks)
+	    ForEach(V1, 1, Workspace.Blocks)
 	    {
-		CopyBits(GEnv.Bytes, GEnv.WSubset[V1], Subset[Att][V1]);
+		CopyBits(Workspace.Bytes, Workspace.WSubset[V1], Context->splits.subsets[Att][V1]);
 	    }
 
-	    Info[Att] = PrevInfo;
-	    Gain[Att] = PrevGain - Penalty / KnownCases;
+	    Context->splits.information[Att] = PrevInfo;
+	    Context->splits.gain[Att] = PrevGain - Penalty / KnownCases;
 	    BestVal   = Val;
 	}
     }
 		
     /*  Determine initial information and entropy values  */
 
-    ForEach(V1, 1, GEnv.Blocks)
+    ForEach(V1, 1, Workspace.Blocks)
     {
-	GEnv.SubsetInfo[V1] = -GEnv.ValFreq[V1] * Log(GEnv.ValFreq[V1] / Cases);
-	GEnv.SubsetEntr[V1] = TotalInfo(GEnv.Freq[V1], 1, MaxClass);
+	Workspace.SubsetInfo[V1] = -Workspace.ValFreq[V1] * Log(Workspace.ValFreq[V1] / Cases);
+	Workspace.SubsetEntr[V1] = TotalInfo(Workspace.Freq[V1], 1, Context->schema.max_class);
     }
 
-    ForEach(V1, First, GEnv.Blocks-1)
+    ForEach(V1, First, Workspace.Blocks-1)
     {
-	ForEach(V2, V1+1, GEnv.Blocks)
+	ForEach(V2, V1+1, Workspace.Blocks)
 	{
-	    EvaluatePair(V1, V2, Cases);
+	    EvaluatePair(Context, Workspace, V1, V2, Cases);
 	}
     }
 
     /*  Examine possible pair mergers and hill-climb  */
 
-    while ( GEnv.Blocks > 2 )
+    while ( Workspace.Blocks > 2 )
     {
 	BestV1 = 0;
 	BestGain = -Epsilon;
@@ -262,25 +263,25 @@ void EvalSubset(Attribute Att, CaseCount Cases)
 	    total info of a split in which they are treated as one.
 	    Keep track of the pair with the best gain.  */
 
-	ForEach(V1, First, GEnv.Blocks-1)
+	ForEach(V1, First, Workspace.Blocks-1)
 	{
-	    ForEach(V2, V1+1, GEnv.Blocks)
+	    ForEach(V2, V1+1, Workspace.Blocks)
 	    {
-		if ( GEnv.ReasonableSubsets == 2 &&
-		     GEnv.ValFreq[V1] >= MINITEMS-Epsilon &&
-		     GEnv.ValFreq[V2] >= MINITEMS-Epsilon )
+		if ( Workspace.ReasonableSubsets == 2 &&
+		     Workspace.ValFreq[V1] >= Context->options.minimum_cases-Epsilon &&
+		     Workspace.ValFreq[V2] >= Context->options.minimum_cases-Epsilon )
 		{
 		    continue;
 		}
 
 		ThisGain = PrevGain -
 			   ((1-UnknownRate) / KnownCases) *
-			     (GEnv.MergeEntr[V1][V2] -
-			       (GEnv.SubsetEntr[V1] + GEnv.SubsetEntr[V2]));
-		ThisInfo = PrevInfo + (GEnv.MergeInfo[V1][V2] -
-			   (GEnv.SubsetInfo[V1] + GEnv.SubsetInfo[V2])) / Cases;
+			     (Workspace.MergeEntr[V1][V2] -
+			       (Workspace.SubsetEntr[V1] + Workspace.SubsetEntr[V2]));
+		ThisInfo = PrevInfo + (Workspace.MergeInfo[V1][V2] -
+			   (Workspace.SubsetInfo[V1] + Workspace.SubsetInfo[V2])) / Cases;
 		Verbosity(3,
-		    fprintf(Of, "\t    combine %d %d info %.3f gain %.3f\n",
+		    c50_diagnostic_printf(Context->io.output, "\t    combine %d %d info %.3f gain %.3f\n",
 			    V1, V2, ThisInfo, ThisGain))
 
 		/*  See whether this merge has the best gain so far  */
@@ -303,36 +304,36 @@ void EvalSubset(Attribute Att, CaseCount Cases)
 	/*  Determine penalty as log of Bell number.  If number is too
 	    large, use an approximation of log  */
 
-	Penalty  = ( finite(Bell[InitialBlocks][GEnv.Blocks-1]) ?
-			Log(Bell[InitialBlocks][GEnv.Blocks-1]) :
-			(InitialBlocks-GEnv.Blocks+1) * Log(GEnv.Blocks-1) );
+	Penalty  = ( finite(Context->splits.bell_numbers[InitialBlocks][Workspace.Blocks-1]) ?
+			Log(Context->splits.bell_numbers[InitialBlocks][Workspace.Blocks-1]) :
+			(InitialBlocks-Workspace.Blocks+1) * Log(Workspace.Blocks-1) );
 
 	Val = (BestGain - Penalty / Cases) / BestInfo;
 
-	Merge(BestV1, BestV2, Cases);
+	Merge(Context, Workspace, BestV1, BestV2, Cases);
 
 	Verbosity(2,
-	    fprintf(Of, "\tform subset ");
-	    PrintSubset(Att, GEnv.WSubset[BestV1]);
-	    fprintf(Of, ": %d subsets, inf %.3f, gain %.3f, val %.3f%s\n",
-		   GEnv.Blocks, BestInfo, BestGain, Val,
+	    c50_diagnostic_printf(Context->io.output, "\tform subset ");
+	    PrintSubset(Context, Att, Workspace.WSubset[BestV1]);
+	    c50_diagnostic_printf(Context->io.output, ": %d subsets, inf %.3f, gain %.3f, val %.3f%s\n",
+		   Workspace.Blocks, BestInfo, BestGain, Val,
 		   ( Val > BestVal ? " **" : "" ));
 	    Verbosity(3,
-		PrintDistribution(Att, 0, GEnv.Blocks, GEnv.Freq, GEnv.ValFreq,
+		PrintDistribution(Context, Att, 0, Workspace.Blocks, Workspace.Freq, Workspace.ValFreq,
 				  false))
 	    )
 
 	if ( Val >= BestVal )
 	{
-	    Subsets[Att] = GEnv.Blocks;
+	    Context->splits.subset_counts[Att] = Workspace.Blocks;
 
-	    ForEach(V1, 1, GEnv.Blocks)
+	    ForEach(V1, 1, Workspace.Blocks)
 	    {
-		CopyBits(GEnv.Bytes, GEnv.WSubset[V1], Subset[Att][V1]);
+		CopyBits(Workspace.Bytes, Workspace.WSubset[V1], Context->splits.subsets[Att][V1]);
 	    }
 
-	    Info[Att] = BestInfo;
-	    Gain[Att] = BestGain - Penalty / KnownCases;
+	    Context->splits.information[Att] = BestInfo;
+	    Context->splits.gain[Att] = BestGain - Penalty / KnownCases;
 	    BestVal   = Val;
 	}
     }
@@ -341,13 +342,13 @@ void EvalSubset(Attribute Att, CaseCount Cases)
 
     if ( MissingValues )
     {
-	Subsets[Att]++;
-	CopyBits(GEnv.Bytes, Subset[Att][0], Subset[Att][Subsets[Att]]);
+	Context->splits.subset_counts[Att]++;
+	CopyBits(Workspace.Bytes, Context->splits.subsets[Att][0], Context->splits.subsets[Att][Context->splits.subset_counts[Att]]);
     }
 
     Verbosity(2,
-	fprintf(Of, "\tfinal inf %.3f, gain %.3f, val=%.3f\n",
-		Info[Att], Gain[Att], Gain[Att] / (Info[Att] + 1E-3)))
+	c50_diagnostic_printf(Context->io.output, "\tfinal inf %.3f, gain %.3f, val=%.3f\n",
+		Context->splits.information[Att], Context->splits.gain[Att], Context->splits.gain[Att] / (Context->splits.information[Att] + 1E-3)))
 }
 
 
@@ -361,7 +362,8 @@ void EvalSubset(Attribute Att, CaseCount Cases)
 /*************************************************************************/
 
 
-void Merge(DiscrValue x, DiscrValue y, CaseCount Cases)
+void Merge(c50_context *Context, SplitWorkspace &Workspace, DiscrValue x, DiscrValue y,
+	   CaseCount Cases)
 /*   -----  */
 {
     ClassNo	c;
@@ -369,48 +371,48 @@ void Merge(DiscrValue x, DiscrValue y, CaseCount Cases)
     CaseCount	KnownCases=0;
     int		R, C;
 
-    AddBlock(x, y);
+    AddBlock(Context, Workspace, x, y);
 
-    ForEach(c, 1, MaxClass)
+    ForEach(c, 1, Context->schema.max_class)
     {
-	Entr -= GEnv.Freq[x][c] * Log(GEnv.Freq[x][c]);
-	KnownCases += GEnv.Freq[x][c];
+	Entr -= Workspace.Freq[x][c] * Log(Workspace.Freq[x][c]);
+	KnownCases += Workspace.Freq[x][c];
     }
 
-    GEnv.SubsetInfo[x] = - GEnv.ValFreq[x] * Log(GEnv.ValFreq[x] / Cases);
-    GEnv.SubsetEntr[x] = Entr + KnownCases * Log(KnownCases);
+    Workspace.SubsetInfo[x] = - Workspace.ValFreq[x] * Log(Workspace.ValFreq[x] / Cases);
+    Workspace.SubsetEntr[x] = Entr + KnownCases * Log(KnownCases);
 
     /*  Eliminate y from working blocks  */
 
-    ForEach(R, y, GEnv.Blocks-1)
+    ForEach(R, y, Workspace.Blocks-1)
     {
-	MoveBlock(R, R+1);
+	MoveBlock(Context, Workspace, R, R+1);
 
-	GEnv.SubsetInfo[R] = GEnv.SubsetInfo[R+1];
-	GEnv.SubsetEntr[R] = GEnv.SubsetEntr[R+1];
+	Workspace.SubsetInfo[R] = Workspace.SubsetInfo[R+1];
+	Workspace.SubsetEntr[R] = Workspace.SubsetEntr[R+1];
 
-	ForEach(C, 1, GEnv.Blocks)
+	ForEach(C, 1, Workspace.Blocks)
 	{
-	    GEnv.MergeInfo[R][C] = GEnv.MergeInfo[R+1][C];
-	    GEnv.MergeEntr[R][C] = GEnv.MergeEntr[R+1][C];
+	    Workspace.MergeInfo[R][C] = Workspace.MergeInfo[R+1][C];
+	    Workspace.MergeEntr[R][C] = Workspace.MergeEntr[R+1][C];
 	}
     }
 
-    ForEach(C, y, GEnv.Blocks-1)
+    ForEach(C, y, Workspace.Blocks-1)
     {
-	ForEach(R, 1, GEnv.Blocks-1)
+	ForEach(R, 1, Workspace.Blocks-1)
 	{
-	    GEnv.MergeInfo[R][C] = GEnv.MergeInfo[R][C+1];
-	    GEnv.MergeEntr[R][C] = GEnv.MergeEntr[R][C+1];
+	    Workspace.MergeInfo[R][C] = Workspace.MergeInfo[R][C+1];
+	    Workspace.MergeEntr[R][C] = Workspace.MergeEntr[R][C+1];
 	}
     }
-    GEnv.Blocks--;
+    Workspace.Blocks--;
 
     /*  Update information for newly-merged block  */
 
-    ForEach(C, 1, GEnv.Blocks)
+    ForEach(C, 1, Workspace.Blocks)
     {
-	if ( C != x ) EvaluatePair(x, C, Cases);
+	if ( C != x ) EvaluatePair(Context, Workspace, x, C, Cases);
     }
 }
 
@@ -423,7 +425,8 @@ void Merge(DiscrValue x, DiscrValue y, CaseCount Cases)
 /*************************************************************************/
 
 
-void EvaluatePair(DiscrValue x, DiscrValue y, CaseCount Cases)
+void EvaluatePair(c50_context *Context, SplitWorkspace &Workspace, DiscrValue x, DiscrValue y,
+		  CaseCount Cases)
 /*   ------------  */
 {
     ClassNo	c;
@@ -437,16 +440,16 @@ void EvaluatePair(DiscrValue x, DiscrValue y, CaseCount Cases)
 	x = c;
     }
 
-    F = GEnv.ValFreq[x] + GEnv.ValFreq[y];
-    GEnv.MergeInfo[x][y] = - F * Log(F / Cases);
+    F = Workspace.ValFreq[x] + Workspace.ValFreq[y];
+    Workspace.MergeInfo[x][y] = - F * Log(F / Cases);
 
-    ForEach(c, 1, MaxClass)
+    ForEach(c, 1, Context->schema.max_class)
     {
-	F = GEnv.Freq[x][c] + GEnv.Freq[y][c];
+	F = Workspace.Freq[x][c] + Workspace.Freq[y][c];
 	Entr -= F * Log(F);
 	KnownCases += F;
     }
-    GEnv.MergeEntr[x][y] = Entr + KnownCases * Log(KnownCases);
+    Workspace.MergeEntr[x][y] = Entr + KnownCases * Log(KnownCases);
 }
 
 
@@ -458,18 +461,19 @@ void EvaluatePair(DiscrValue x, DiscrValue y, CaseCount Cases)
 /*************************************************************************/
 
 
-Boolean SameDistribution(DiscrValue V1, DiscrValue V2)
+Boolean SameDistribution(c50_context *Context, SplitWorkspace &Workspace, DiscrValue V1,
+			 DiscrValue V2)
 /*	----------------  */
 {
     ClassNo	c;
     CaseCount	D1, D2;
 
-    D1 = GEnv.ValFreq[V1];
-    D2 = GEnv.ValFreq[V2];
+    D1 = Workspace.ValFreq[V1];
+    D2 = Workspace.ValFreq[V2];
 
-    ForEach(c, 1, MaxClass)
+    ForEach(c, 1, Context->schema.max_class)
     {
-	if ( fabs(GEnv.Freq[V1][c] / D1 - GEnv.Freq[V2][c] / D2) > 0.001 )
+	if ( fabs(Workspace.Freq[V1][c] / D1 - Workspace.Freq[V2][c] / D2) > 0.001 )
 	{
 	    return false;
 	}
@@ -487,34 +491,34 @@ Boolean SameDistribution(DiscrValue V1, DiscrValue V2)
 /*************************************************************************/
 
 
-void AddBlock(DiscrValue V1, DiscrValue V2)
+void AddBlock(c50_context *Context, SplitWorkspace &Workspace, DiscrValue V1, DiscrValue V2)
 /*   --------  */
 {
     ClassNo	c;
     int		b;
 
-    if ( GEnv.ValFreq[V1] >= MINITEMS-Epsilon &&
-	 GEnv.ValFreq[V2] >= MINITEMS-Epsilon )
+    if ( Workspace.ValFreq[V1] >= Context->options.minimum_cases-Epsilon &&
+	 Workspace.ValFreq[V2] >= Context->options.minimum_cases-Epsilon )
     {
-	GEnv.ReasonableSubsets--;
+	Workspace.ReasonableSubsets--;
     }
     else
-    if ( GEnv.ValFreq[V1] < MINITEMS-Epsilon &&
-	 GEnv.ValFreq[V2] < MINITEMS-Epsilon &&
-	 GEnv.ValFreq[V1] + GEnv.ValFreq[V2] >= MINITEMS-Epsilon )
+    if ( Workspace.ValFreq[V1] < Context->options.minimum_cases-Epsilon &&
+	 Workspace.ValFreq[V2] < Context->options.minimum_cases-Epsilon &&
+	 Workspace.ValFreq[V1] + Workspace.ValFreq[V2] >= Context->options.minimum_cases-Epsilon )
     {
-	GEnv.ReasonableSubsets++;
+	Workspace.ReasonableSubsets++;
     }
 
-    ForEach(c, 1, MaxClass)
+    ForEach(c, 1, Context->schema.max_class)
     {
-	GEnv.Freq[V1][c] += GEnv.Freq[V2][c];
+	Workspace.Freq[V1][c] += Workspace.Freq[V2][c];
     }
-    GEnv.ValFreq[V1] += GEnv.ValFreq[V2];
-    GEnv.ValFreq[V2] = 0;
-    ForEach(b, 0, GEnv.Bytes-1)
+    Workspace.ValFreq[V1] += Workspace.ValFreq[V2];
+    Workspace.ValFreq[V2] = 0;
+    ForEach(b, 0, Workspace.Bytes-1)
     {
-	GEnv.WSubset[V1][b] |= GEnv.WSubset[V2][b];
+	Workspace.WSubset[V1][b] |= Workspace.WSubset[V2][b];
     }
 }
 
@@ -527,17 +531,17 @@ void AddBlock(DiscrValue V1, DiscrValue V2)
 /*************************************************************************/
 
 
-void MoveBlock(DiscrValue V1, DiscrValue V2)
+void MoveBlock(c50_context *Context, SplitWorkspace &Workspace, DiscrValue V1, DiscrValue V2)
 /*   ---------  */
 {
     ClassNo	c;
 
-    ForEach(c, 1, MaxClass)
+    ForEach(c, 1, Context->schema.max_class)
     {
-	GEnv.Freq[V1][c] = GEnv.Freq[V2][c];
+	Workspace.Freq[V1][c] = Workspace.Freq[V2][c];
     }
-    GEnv.ValFreq[V1] = GEnv.ValFreq[V2];
-    CopyBits(GEnv.Bytes, GEnv.WSubset[V2], GEnv.WSubset[V1]);
+    Workspace.ValFreq[V1] = Workspace.ValFreq[V2];
+    CopyBits(Workspace.Bytes, Workspace.WSubset[V2], Workspace.WSubset[V1]);
 }
 
 
@@ -549,13 +553,13 @@ void MoveBlock(DiscrValue V1, DiscrValue V2)
 /*************************************************************************/
 
 
-void PrintSubset(Attribute Att, Set Ss)
+void PrintSubset(c50_context *Context, Attribute Att, Set Ss)
 /*   -----------  */
 {
     DiscrValue	V1;
     Boolean	First=true;
 
-    ForEach(V1, 1, MaxAttVal[Att])
+    ForEach(V1, 1, Context->schema.max_attribute_value[Att])
     {
 	if ( In(V1, Ss) )
 	{
@@ -565,10 +569,10 @@ void PrintSubset(Attribute Att, Set Ss)
 	    }
 	    else
 	    {
-		fprintf(Of, ", ");
+		c50_diagnostic_printf(Context->io.output, ", ");
 	    }
 
-	    fprintf(Of, "%s", AttValName[Att][V1]);
+	    c50_diagnostic_printf(Context->io.output, "%s", Context->schema.attribute_value_names[Att][V1]);
 	}
     }
 }
@@ -582,21 +586,21 @@ void PrintSubset(Attribute Att, Set Ss)
 /*************************************************************************/
 
 
-void SubsetTest(Tree Node, Attribute Att)
+void SubsetTest(c50_context *Context, Tree Node, Attribute Att)
 /*   -----------  */
 {
     int	S, Bytes;
 
-    Sprout(Node, Subsets[Att]);
+    Sprout(Context, Node, Context->splits.subset_counts[Att]);
 
     Node->NodeType = BrSubset;
     Node->Tested   = Att;
 
-    Bytes = (MaxAttVal[Att]>>3) + 1;
-    Node->Subset = AllocZero(Subsets[Att]+1, Set);
+    Bytes = (Context->schema.max_attribute_value[Att]>>3) + 1;
+    Node->Subset = AllocZero(Context->splits.subset_counts[Att]+1, Set);
     ForEach(S, 1, Node->Forks)
     {
 	Node->Subset[S] = Alloc(Bytes, Byte);
-	CopyBits(Bytes, Subset[Att][S], Node->Subset[S]);
+	CopyBits(Bytes, Context->splits.subsets[Att][S], Node->Subset[S]);
     }
 }
