@@ -1,0 +1,287 @@
+"""Tests for array-to-C5.0 data encoding."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+from c50._data import encode_costs, fit_schema
+from model_text import without_date
+
+
+def test_schema_encodes_continuous_and_categorical_features() -> None:
+    X = np.asarray(
+        [
+            [0.5, "red"],
+            [1.25, "blue"],
+            [2.0, "red"],
+        ],
+        dtype=object,
+    )
+
+    schema = fit_schema(X, categorical_features=(1,))
+
+    assert schema.categorical_indices == (1,)
+    assert schema.categories == ((), ("red", "blue"))
+    assert schema.names_data(2) == (
+        "class_0, class_1.\n\nfeature_0: continuous.\n"
+        "feature_1: value_0, value_1.\n"
+    )
+    assert schema.dense_data(X, "error") == pytest.approx(
+        np.asarray([[0.5, 0], [1.25, 1], [2, 0]], dtype=float)
+    )
+
+
+def test_schema_infers_categories_and_encodes_missing_values() -> None:
+    X = np.asarray(
+        [
+            [1.0, "alpha"],
+            [np.nan, None],
+        ],
+        dtype=object,
+    )
+
+    schema = fit_schema(X, categorical_features=None)
+
+    assert schema.categorical_indices == (1,)
+    encoded = schema.dense_data(X, "error")
+    assert encoded[0] == pytest.approx([1.0, 0.0])
+    assert np.all(np.isnan(encoded[1]))
+
+
+def test_schema_accepts_named_categorical_features() -> None:
+    X = np.asarray([[1, 10], [2, 20]], dtype=float)
+
+    schema = fit_schema(
+        X,
+        categorical_features=("code",),
+        feature_names=("measurement", "code"),
+    )
+
+    assert schema.categorical_indices == (1,)
+    assert schema.categories == ((), (10.0, 20.0))
+
+
+def test_schema_rejects_invalid_categorical_selection() -> None:
+    X = np.asarray([[1, 2], [3, 4]])
+
+    with pytest.raises(ValueError, match="feature names"):
+        fit_schema(X, categorical_features=("kind",))
+    with pytest.raises(ValueError, match="outside"):
+        fit_schema(X, categorical_features=(2,))
+    with pytest.raises(ValueError, match="repeated"):
+        fit_schema(X, categorical_features=(1, 1))
+
+
+def test_categorical_feature_index_rejects_durations() -> None:
+    X = np.asarray([[1, 2], [3, 4]])
+
+    schema = fit_schema(X, categorical_features=(np.int64(0),))
+    assert schema.categorical_indices == (0,)
+    with pytest.raises(TypeError, match="integer indices or names"):
+        fit_schema(X, categorical_features=(np.timedelta64(0, "ns"),))
+
+
+def test_schema_controls_unseen_category_behavior() -> None:
+    schema = fit_schema(
+        np.asarray([["red"], ["blue"]], dtype=object),
+        categorical_features=(0,),
+    )
+    unseen = np.asarray([["green"]], dtype=object)
+
+    with pytest.raises(ValueError, match="unseen category 'green'"):
+        schema.dense_data(unseen, "error")
+    assert np.isnan(schema.dense_data(unseen, "missing")[0, 0])
+
+
+def test_schema_rejects_nonfinite_continuous_values() -> None:
+    with pytest.raises(ValueError, match="non-finite"):
+        fit_schema(
+            np.asarray([[1.0], [np.inf]]),
+            categorical_features=(),
+        )
+
+
+def test_cost_matrix_encoding_uses_predicted_by_actual_order() -> None:
+    assert encode_costs(2, [[0, 5], [2, 0]]) == (
+        "class_0, class_1: 5\nclass_1, class_0: 2\n"
+    )
+
+
+def test_cost_matrix_validation() -> None:
+    with pytest.raises(ValueError, match="shape"):
+        encode_costs(2, [[0, 1]])
+    with pytest.raises(ValueError, match="nonnegative"):
+        encode_costs(2, [[0, -1], [1, 0]])
+    with pytest.raises(ValueError, match="diagonal"):
+        encode_costs(2, [[1, 1], [1, 0]])
+
+
+@pytest.mark.parametrize("value", [1e300, -1e300, 3.5e38, -3.5e38])
+def test_values_beyond_single_precision_name_the_feature(value: float) -> None:
+    X = np.asarray([[0.0, 1.0], [1.0, 2.0], [2.0, value]])
+
+    with pytest.raises(
+        ValueError, match=r"feature 1 .*single-precision.*row 2"
+    ):
+        fit_schema(X, categorical_features=())
+
+
+@pytest.mark.parametrize("value", [1e300, -3.5e38])
+def test_prediction_values_beyond_single_precision_name_the_feature(
+    value: float,
+) -> None:
+    schema = fit_schema(
+        np.asarray([[0.0, 1.0], [1.0, 2.0]]), categorical_features=()
+    )
+    cases = np.asarray([[0.0, 1.0], [value, 2.0]])
+
+    with pytest.raises(
+        ValueError, match=r"feature 0 .*single-precision.*row 1"
+    ):
+        schema.dense_data(cases, "error")
+
+
+@pytest.mark.parametrize("method", ["predict", "predict_proba"])
+@pytest.mark.parametrize("value", [1e300, np.inf])
+def test_prediction_range_errors_name_the_row_in_x(
+    method: str, value: float
+) -> None:
+    from c50.sklearn import C50Classifier
+
+    rng = np.random.default_rng(0)
+    X = rng.random((40, 2))
+    y = np.where(X[:, 0] > 0.5, "a", "b")
+    classifier = C50Classifier(prediction_batch_size=2).fit(X, y)
+    cases = rng.random((8, 2))
+    cases[5, 1] = value
+
+    with pytest.raises(ValueError, match=r"feature 1 .* in row 5$"):
+        getattr(classifier, method)(cases)
+
+
+def test_object_values_beyond_single_precision_name_the_feature() -> None:
+    X = np.asarray([[0.0], [1e300], [10**400]], dtype=object)
+
+    with pytest.raises(ValueError, match=r"feature 0 .*single-precision"):
+        fit_schema(X, categorical_features=())
+    with pytest.raises(ValueError, match=r"feature 0 .*single-precision"):
+        fit_schema(X[[0, 2]], categorical_features=())
+
+
+def test_largest_single_precision_value_is_accepted() -> None:
+    limit = float(np.finfo(np.float32).max)
+    X = np.asarray([[-limit], [0.0], [limit], [np.nan]])
+
+    schema = fit_schema(X, categorical_features=())
+
+    assert schema.dense_data(X, "error")[0, 0] == -limit
+
+    rounded = np.asarray([[np.nextafter(limit, math.inf)]])
+    assert schema.dense_data(rounded, "error")[0, 0] == rounded[0, 0]
+
+
+def test_tuple_categories_keep_their_fitted_form() -> None:
+    from c50.sklearn import C50Classifier
+
+    first = (0.0,)
+    second = (1,)
+    values = [first, second, (0,), (1.0,)] * 10
+    X = np.empty((len(values), 1), dtype=object)
+    for row, value in enumerate(values):
+        X[row, 0] = value
+    y = [0, 1] * 20
+
+    fitted = C50Classifier().fit(X, y)
+
+    categories = fitted.categories_[0]
+    assert categories.shape == (2,)
+    assert categories.dtype == np.dtype(object)
+    assert categories.tolist() == [first, second]
+    assert all(type(category) is tuple for category in categories)
+    assert categories[0] is first
+    assert categories[1] is second
+    np.testing.assert_array_equal(fitted.predict(X), y)
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("operation", ["fit", "predict"])
+@pytest.mark.parametrize("overflow", ["warn", "raise"])
+@pytest.mark.parametrize("object_column", [False, True])
+def test_extended_continuous_overflow_reports_input_rows(
+    object_column: bool, overflow: str, operation: str
+) -> None:
+    from c50.sklearn import C50Classifier
+
+    if np.finfo(np.longdouble).maxexp <= np.finfo(np.float64).maxexp:
+        pytest.skip("longdouble has no wider exponent range than float64")
+
+    X = np.arange(8, dtype=np.longdouble).reshape(-1, 1)
+    if object_column:
+        X = X.astype(object)
+    y = np.repeat([0, 1], 4)
+    classifier = C50Classifier(prediction_batch_size=2).fit(X, y)
+    X[5, 0] = np.longdouble(np.finfo(np.float64).max) * 2
+
+    message = r"feature 0 .*single-precision range in row 5$"
+    with np.errstate(over=overflow):
+        if operation == "fit":
+            with pytest.raises(ValueError, match=message):
+                classifier.fit(X, y)
+        else:
+            with pytest.raises(ValueError, match=message):
+                classifier.predict(X)
+
+
+@pytest.mark.parametrize("operation", ["fit", "predict"])
+@pytest.mark.parametrize("kind", ["float64", "object", "longdouble"])
+def test_continuous_underflow_follows_native_rounding(
+    kind: str,
+    operation: str,
+) -> None:
+    from c50.sklearn import C50Classifier
+
+    X = np.arange(8, dtype=kind).reshape(-1, 1)
+    X[2, 0] = 1e-40
+    if kind == "longdouble":
+        if np.finfo(np.longdouble).minexp >= np.finfo(np.float64).minexp:
+            pytest.skip("longdouble has no wider exponent range than float64")
+        X[1, 0] = np.longdouble(np.finfo(np.float64).tiny) / 3
+    y = np.repeat([0, 1], 4)
+    reference = C50Classifier().fit(X, y)
+    expected = reference.predict(X)
+
+    with np.errstate(under="raise"):
+        if operation == "fit":
+            classifier = C50Classifier().fit(X, y)
+            assert without_date(
+                classifier.model_.serialized_data
+            ) == without_date(reference.model_.serialized_data)
+        else:
+            np.testing.assert_array_equal(reference.predict(X), expected)
+
+
+@pytest.mark.parametrize(
+    ("unsigned", "signaling_nan"),
+    [(np.uint32, 0x7F800001), (np.uint64, 0x7FF0000000000001)],
+)
+def test_signaling_nan_continuous_values_are_missing(
+    unsigned: type[np.unsignedinteger], signaling_nan: int
+) -> None:
+    from c50.sklearn import C50Classifier
+
+    dtype = np.float32 if unsigned is np.uint32 else np.float64
+    X = np.arange(8, dtype=dtype).reshape(-1, 1)
+    X[2, 0] = np.nan
+    y = np.repeat([0, 1], 4)
+
+    reference = C50Classifier().fit(X, y)
+    expected = reference.predict(X)
+    X.view(unsigned)[2, 0] = signaling_nan
+    with np.errstate(invalid="raise"):
+        actual = C50Classifier().fit(X, y)
+        np.testing.assert_array_equal(actual.predict(X), expected)
+    assert without_date(actual.model_.serialized_data) == without_date(
+        reference.model_.serialized_data
+    )
