@@ -62,8 +62,11 @@ int main(int Argc, char *Argv[])
     c50_input		NamesInput;
     CaseNo		SaveMaxCase;
     Attribute		Att;
+    c50_context	*Context = NULL;
 
     struct rlimit RL;
+
+    if ( c50_context_create(&Context) != C50_STATUS_OK ) return 1;
 
     /*  Make sure there is a largish runtime stack  */
 
@@ -330,6 +333,8 @@ int main(int Argc, char *Argv[])
 #ifdef VerbOpt
     Cleanup();
 #endif
+
+    c50_context_destroy(Context);
 
     return 0;
 }

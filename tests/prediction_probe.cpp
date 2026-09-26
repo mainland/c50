@@ -16,6 +16,9 @@ int main(int argc, char **argv)
     ClassNo Actual, Predicted, c;
     CaseNo i;
     const char *Extension;
+    c50_context *Context = NULL;
+
+    if ( c50_context_create(&Context) != C50_STATUS_OK ) return 1;
 
     if ( argc != 3 ||
          ( strcmp(argv[2], "tree") && strcmp(argv[2], "rules") ) )
@@ -87,5 +90,6 @@ int main(int argc, char **argv)
     }
 
     Cleanup();
+    c50_context_destroy(Context);
     return 0;
 }

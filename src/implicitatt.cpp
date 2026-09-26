@@ -39,6 +39,19 @@
 #include <ctype.h>
 #include <stdint.h>
 
+typedef struct c50_implicit_state
+{
+    char *buffer;
+    int buffer_size;
+    int buffer_position;
+    EltRec *type_stack;
+    int type_stack_size;
+    int type_stack_position;
+    int definition_size;
+    int definition_position;
+    Boolean previous_error;
+} c50_implicit_state;
+
 
 char	*Buff;			/* buffer for input characters */
 int	BuffSize, BN;		/* size and index of next character */

@@ -23,9 +23,12 @@ int main(int argc, char *argv[])
     static const unsigned char costs[] = "low, high: 5\n";
     char line[16];
     c50_input costs_input, input;
+    c50_context *context = NULL;
 
     (void) argc;
     (void) argv;
+
+    if ( c50_context_create(&context) != C50_STATUS_OK ) return 1;
 
     c50_input_init_memory(&input, text, sizeof(text) - 1);
     if ( c50_input_getc(&input) != 'f' ) return 1;
@@ -70,6 +73,7 @@ int main(int argc, char *argv[])
         return 1;
     }
     Cleanup();
+    c50_context_destroy(context);
 
     return 0;
 }

@@ -52,6 +52,8 @@
 #include <limits.h>
 #include <float.h>
 
+#include "c50_api_internal.h"
+
 #include "c50_input.h"
 #include "text.i"
 
