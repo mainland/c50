@@ -101,7 +101,11 @@ void c50_run_operation(c50_context *context, c50_operation_fn operation,
     context->error.reset();
     context->failure_reported = 0;
     context->error_message[0] = '\0';
-
+    /* Parsing, training, prediction, and serialization all read and write
+     * numbers, so the operation and its cleanup run in the C locale. The scope
+     * ends on every exit, and a failure to enter it leaves the context
+     * idle. */
+    const c50_c_locale_scope locale(context->c_locale);
     context->operation_active = 1;
     std::exception_ptr failure;
     try {

@@ -13,6 +13,7 @@
 #include <optional>
 
 #include "c50_input.h"
+#include "c50_locale.h"
 #include "c50_output.h"
 #include "c50_rng.h"
 
@@ -296,6 +297,9 @@ struct c50::detail::context_state
     c50_cross_validation_state cross_validation;
     c50_progress_state progress;
     c50_io_state io;
+    /* The C locale that every operation of this context selects, so that
+     * results do not depend on the host locale. */
+    c50_c_locale c_locale;
     double average_case_weight;
     char *ignored_values;
     int ignored_values_size;

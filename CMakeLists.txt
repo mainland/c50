@@ -34,6 +34,7 @@ set(C50_CORE_SOURCES
     src/attwinnow.cpp
     src/c50_api.cpp
     src/c50_input.cpp
+    src/c50_locale.cpp
     src/c50_output.cpp
     src/classify.cpp
     src/confmat.cpp
