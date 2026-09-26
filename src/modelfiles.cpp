@@ -22,7 +22,7 @@
 /*									 */
 /*************************************************************************/
 /* Modifications Copyright 2026 Geoffrey Mainland. */
-/* Modified 2026 by Geoffrey Mainland. */
+/* Modified 2026 by Geoffrey Mainland: native C++ library integration. */
 
 
 
@@ -88,9 +88,9 @@ static int WhichProperty(const char *Name)
 
 static void ModelWriteError(c50_context *Context)
 {
-    c50_record_error(Context,
-                     Context->classifier_output.kind == C50_OUTPUT_MEMORY ?
-                         C50_STATUS_OUT_OF_MEMORY : C50_STATUS_IO_ERROR,
+    if (Context->classifier_output.kind == C50_OUTPUT_MEMORY)
+        throw std::bad_alloc();
+    c50_record_error(Context, c50::error_code::io_error,
                      "could not write classifier");
     C50Exit(Context, 1);
 }
@@ -187,7 +187,7 @@ void WriteFilePrefix(c50_context *Context, const char *Extension)
     if ( ! localtime_r(&clock, &now) )
 #endif
     {
-	c50_record_error(Context, C50_STATUS_INTERNAL_ERROR,
+	c50_record_error(Context, c50::error_code::internal_error,
 			 "could not determine classifier timestamp");
 	C50Exit(Context, 1);
     }
@@ -513,16 +513,41 @@ static void ReadHeaderFrom(c50_context *Context, c50_input *Input,
 
 		if ( CostsInput )
 		{
+		    snprintf(Context->io.file_name, sizeof(Context->io.file_name),
+			     "%s", "costs");
 		    GetMCostsInput(Context, CostsInput);
+		    snprintf(Context->io.file_name, sizeof(Context->io.file_name),
+			     "%s", "model");
+
+		    /*  Blank costs text defines no matrix.  Reject it here, as
+			missing costs, so that a model never loads and then
+			fails every use  */
+
+		    if ( ! Context->costs.matrix )
+		    {
+			c50_record_error(Context, c50::error_code::invalid_argument,
+					 "the model requires costs, but the costs text defines none");
+			C50Exit(Context, 1);
+		    }
 		}
 		else
 		if ( AllowFileCosts && (F = GetFile(Context, ".costs", "r")) )
 		{
-		    GetMCosts(Context, F);
+		    GetMCosts(Context, c50_file(F));
+		}
+		else
+		if ( AllowFileCosts )
+		{
+		    Error(Context, NOFILE, Context->io.file_name, "costs input required by model");
 		}
 		else
 		{
-		    Error(Context, NOFILE, Context->io.file_name, "costs input required by model");
+		    /*  Nothing is opened for in-memory models, so the failure
+			is a missing argument, not an I/O failure  */
+
+		    c50_record_error(Context, c50::error_code::invalid_argument,
+				     "the model requires costs, but none were supplied");
+		    C50Exit(Context, 1);
 		}
 		break;
 	    case SAMPLEP:
@@ -557,7 +582,8 @@ static void ReadHeaderFrom(c50_context *Context, c50_input *Input,
 		    p++;
 		    if ( *p == ',' ) p++;
 		}
-		Context->schema.attribute_value_names[Att][Context->schema.max_attribute_value[Att]+1] = Context->schema.other_attribute_value_name;
+		Context->schema.attribute_value_names[Att][Context->schema.max_attribute_value[Att]+1] =
+		    Context->schema.other_attribute_value_name;
 		Context->schema.max_discrete_value = Max(Context->schema.max_discrete_value, Context->schema.max_attribute_value[Att]+1);
 		break;
 

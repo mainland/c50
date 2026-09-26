@@ -39,6 +39,28 @@
 #include "c50_api_internal.h"
 #include <stdint.h>
 
+TrainSample StartTrainSample(c50_context *Context)
+{
+    TrainSample Sample;
+
+    ResetKR(&Context->random, Context->io.random_initial_seed);
+    Sample.Want = Context->sample_from * Context->options.sample_fraction + 0.5;
+    Sample.Left = Context->sample_from;
+    return Sample;
+}
+
+bool DrawTrainSample(c50_context *Context, TrainSample &Sample)
+{
+    const bool Select =
+        KRandom(&Context->random) < Sample.Want / (float) Sample.Left--;
+
+    if ( Select )
+    {
+        Sample.Want--;
+    }
+    return Select;
+}
+
 
 #define Inc 2048
 
@@ -56,15 +78,14 @@
 /*************************************************************************/
 
 
-void GetData(c50_context *Context, FILE *Df, Boolean Train,
+void GetData(c50_context *Context, c50_file Df, Boolean Train,
 	     Boolean AllowUnknownClass)
 /*   -------  */
 {
     c50_input Input;
 
-    c50_input_init_file(&Input, Df);
+    c50_input_init_file(&Input, Df.get());
     GetDataInput(Context, &Input, Train, AllowUnknownClass);
-    fclose(Df);
 }
 
 
@@ -74,7 +95,8 @@ void GetDataInput(c50_context *Context, c50_input *Input, Boolean Train,
 /*   ------------  */
 {
     DataRec	DVec;
-    CaseNo	CaseSpace, WantTrain, LeftTrain, WantTest, LeftTest;
+    CaseNo	CaseSpace, WantTrain, WantTest, LeftTest;
+    TrainSample	Sample{0, 0};
     Boolean	FirstIgnore=true, SelectTrain;
 
     Context->io.line_number = 0;
@@ -99,15 +121,12 @@ void GetDataInput(c50_context *Context, c50_input *Input, Boolean Train,
 	if ( Train )
 	{
 	    Context->sample_from = CountDataInput(Input);
-	    ResetKR(&Context->random, Context->io.random_initial_seed);	/* initialise KRandom() */
-	}
-	else
-	{
-	    ResetKR(&Context->random, Context->io.random_initial_seed);	/* restore  KRandom() */
 	}
 
-	WantTrain = Context->sample_from * Context->options.sample_fraction + 0.5;
-	LeftTrain = Context->sample_from;
+	/*  Initialise or restore KRandom() */
+
+	Sample = StartTrainSample(Context);
+	WantTrain = Sample.Want;
 
 	WantTest  = ( Context->options.sample_fraction < 0.5 ? WantTrain :
 		      Context->sample_from - WantTrain );
@@ -120,19 +139,13 @@ void GetDataInput(c50_context *Context, c50_input *Input, Boolean Train,
 
 	if ( Context->options.sample_fraction )
 	{
-	    SelectTrain =
-		KRandom(&Context->random) < WantTrain / (float) LeftTrain--;
+	    SelectTrain = DrawTrainSample(Context, Sample);
 
 	    /*  Include if
 		 * Select and this is the training set
 		 * ! Select and this is the test set and sub-select
 	 	NB: Must use different random number generator for
 		sub-selection since cannot disturb random number sequence  */
-
-	    if ( SelectTrain )
-	    {
-		WantTrain--;
-	    }
 
 	    if ( SelectTrain != Train ||
 		 ( ! Train && AltRandom >= WantTest / (float) LeftTest-- ) )
