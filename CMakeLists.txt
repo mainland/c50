@@ -270,7 +270,8 @@ if(BUILD_TESTING)
                             -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=strdup)
         list(APPEND C50_COMPILE_TARGETS c50_allocation_failure)
         list(APPEND C50_EXECUTABLE_TARGETS c50_allocation_failure)
-        add_test(NAME allocation-failure COMMAND c50_allocation_failure)
+        add_test(NAME allocation-failure COMMAND c50_allocation_failure
+                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/boost")
         # Compile the production scheduler with private failure probes only in
         # this executable. The installed core contains no test hooks.
         add_executable(c50_parallel_failure tests/parallel_failure.cpp src/formtree.cpp)
