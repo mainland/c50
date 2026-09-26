@@ -518,7 +518,7 @@ static void ReadHeaderFrom(c50_context *Context, c50_input *Input,
 		else
 		if ( AllowFileCosts && (F = GetFile(Context, ".costs", "r")) )
 		{
-		    GetMCosts(Context, F);
+		    GetMCosts(Context, c50_file(F));
 		}
 		else
 		{

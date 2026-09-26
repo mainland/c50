@@ -33,10 +33,11 @@ int main(int argc, char **argv)
     Context->options.rules = ! strcmp(argv[2], "rules");
     Extension = ( Context->options.rules ? ".rules" : ".tree" );
 
-    if ( ! (F = GetFile(Context, ".names", "r")) ) Error(Context, NOFILE, "", "");
-    c50_input_init_file(&NamesInput, F);
+    c50_file NamesFile(GetFile(Context, ".names", "r"));
+    if ( ! NamesFile ) Error(Context, NOFILE, "", "");
+    c50_input_init_file(&NamesInput, NamesFile.get());
     GetNames(Context, &NamesInput);
-    fclose(F);
+    NamesFile.reset();
 
     Context->cases.some_missing = AllocZero(Context->schema.max_attribute+1, Boolean);
     Context->cases.some_not_applicable = AllocZero(Context->schema.max_attribute+1, Boolean);
@@ -69,7 +70,7 @@ int main(int argc, char **argv)
     Context->trial_predictions = AllocZero(Context->options.trials, ClassNo);
 
     if ( ! (F = GetFile(Context, ".test", "r")) ) Error(Context, NOFILE, "", "");
-    GetData(Context, F, false, false);
+    GetData(Context, c50_file(F), false, false);
 
     printf("case,actual,predicted,confidence");
     ForEach(c, 1, Context->schema.max_class)

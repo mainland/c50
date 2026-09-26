@@ -58,7 +58,7 @@ int main(int Argc, char *Argv[])
     char		*EndPtr;
     Boolean		FirstTime=true, ArgOK;
     double		StartTime;
-    FILE		*F;
+    c50_file		F;
     c50_input		NamesInput;
     CaseNo		SaveMaxCase;
     Attribute		Att;
@@ -210,10 +210,11 @@ int main(int Argc, char *Argv[])
 
     /*  Get information on training data  */
 
-    if ( ! (F = GetFile(Context, ".names", "r")) ) Error(Context, NOFILE, "", "");
-    c50_input_init_file(&NamesInput, F);
+    F.reset(GetFile(Context, ".names", "r"));
+    if ( ! F ) Error(Context, NOFILE, "", "");
+    c50_input_init_file(&NamesInput, F.get());
     GetNames(Context, &NamesInput);
-    fclose(F);
+    F.reset();
 
     if ( Context->schema.class_attribute )
     {
@@ -230,14 +231,15 @@ int main(int Argc, char *Argv[])
 
     /*  Read data file  */
 
-    if ( ! (F = GetFile(Context, ".data", "r")) ) Error(Context, NOFILE, "", "");
-    GetData(Context, F, true, false);
+    F.reset(GetFile(Context, ".data", "r"));
+    if ( ! F ) Error(Context, NOFILE, "", "");
+    GetData(Context, std::move(F), true, false);
     c50_diagnostic_printf(Context->io.output, TX_ReadData(Context->cases.max_case+1, Context->schema.max_attribute, Context->io.file_stem));
 
-    if ( Context->options.cross_validation && (F = GetFile(Context, ".test", "r")) )
+    if ( Context->options.cross_validation && (F = c50_file(GetFile(Context, ".test", "r"))) )
     {
 	SaveMaxCase = Context->cases.max_case;
-	GetData(Context, F, false, false);
+	GetData(Context, std::move(F), false, false);
 	c50_diagnostic_printf(Context->io.output, TX_ReadTest(Context->cases.max_case-SaveMaxCase, Context->io.file_stem));
     }
 
@@ -248,9 +250,9 @@ int main(int Argc, char *Argv[])
 	c50_diagnostic_printf(Context->io.output, T_CWtAtt);
     }
 
-    if ( ! Context->options.ignore_costs && (F = GetFile(Context, ".costs", "r")) )
+    if ( ! Context->options.ignore_costs && (F = c50_file(GetFile(Context, ".costs", "r"))) )
     {
-	GetMCosts(Context, F);
+	GetMCosts(Context, std::move(F));
 	if ( Context->costs.matrix )
 	{
 	    c50_diagnostic_printf(Context->io.output, T_ReadCosts, Context->io.file_stem);
@@ -311,13 +313,13 @@ int main(int Argc, char *Argv[])
 
 	Evaluate(Context, CMINFO | USAGEINFO);
 
-	if ( (F = GetFile(Context, ( Context->options.sample_fraction ? ".data" : ".test" ), "r")) )
+	if ( (F = c50_file(GetFile(Context, ( Context->options.sample_fraction ? ".data" : ".test" ), "r"))) )
 	{
 	    NotifyStage(Context, READTEST);
 	    c50_diagnostic_printf(Context->io.output, "\n");
 
 	    FreeData(Context);
-	    GetData(Context, F, false, false);
+	    GetData(Context, std::move(F), false, false);
 
 	    c50_diagnostic_printf(Context->io.output, T_EvalTest, Context->cases.max_case+1);
 

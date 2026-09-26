@@ -54,6 +54,7 @@
 
 #include "c50_api_internal.h"
 
+#include "c50_file.h"
 #include "c50_input.h"
 #include "c50_rng.h"
 #include "text.i"
@@ -511,7 +512,7 @@ AttValue    EvaluateDef(c50_context *Context, Definition D, DataRec Case);
 
 	/* getdata.c */
 
-void	    GetData(c50_context *Context, FILE *Df, Boolean Train,
+void	    GetData(c50_context *Context, c50_file Df, Boolean Train,
 		    Boolean AllowUnknownClass);
 void	    GetDataInput(c50_context *Context, c50_input *Input, Boolean Train,
 			 Boolean AllowUnknownClass);
@@ -526,7 +527,7 @@ void	    CheckValue(c50_context *Context, DataRec Case, Attribute Att);
 
 	/* mcost.c */
 
-void	    GetMCosts(c50_context *Context, FILE *f);
+void	    GetMCosts(c50_context *Context, c50_file f);
 void	    GetMCostsInput(c50_context *Context, c50_input *Input);
 
 	/* attwinnow.c */
