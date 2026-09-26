@@ -161,6 +161,13 @@ if(BUILD_TESTING)
         list(APPEND C50_COMPILE_TARGETS c50_no_files)
         list(APPEND C50_EXECUTABLE_TARGETS c50_no_files)
         add_test(NAME in-memory-without-files COMMAND c50_no_files)
+        add_executable(c50_allocation_failure tests/allocation_failure.cpp)
+        target_link_libraries(c50_allocation_failure PRIVATE C50::cpp)
+        target_link_options(c50_allocation_failure PRIVATE
+                            -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=strdup)
+        list(APPEND C50_COMPILE_TARGETS c50_allocation_failure)
+        list(APPEND C50_EXECUTABLE_TARGETS c50_allocation_failure)
+        add_test(NAME allocation-failure COMMAND c50_allocation_failure)
         # Compile the production scheduler with private failure probes only in
         # this executable. The installed core contains no test hooks.
         add_executable(c50_parallel_failure tests/parallel_failure.cpp src/formtree.cpp)

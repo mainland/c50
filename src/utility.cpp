@@ -120,6 +120,18 @@ void *Pmalloc(c50_context *Context, size_t Bytes)
 
 
 
+char *Pstrdup(c50_context *Context, const char *text)
+{
+    char *copy = strdup(text);
+    if (!copy) Error(Context, NOMEM, "", "");
+    return copy;
+}
+
+void c50_set_vector_deleter::operator()(unsigned char **Vector) const noexcept
+{
+    FreeVector((void **) Vector, 1, Last);
+}
+
 void *Prealloc(c50_context *Context, void *Present, size_t Bytes)
 /*    --------  */
 {
@@ -204,10 +216,10 @@ DataRec NewCase(c50_context *Context)
 
 	Prev = Context->cases.memory_blocks;
 	Context->cases.memory_blocks = AllocZero(1, DataBlockRec);
+        Context->cases.memory_blocks->Prev = Prev;
 	Context->cases.memory_blocks->Head =
 	    Alloc(Context->cases.block_size *
 		  (Context->schema.max_attribute+2), AttValue);
-	Context->cases.memory_blocks->Prev = Prev;
     }
 
     return Context->cases.memory_blocks->Head +
@@ -953,6 +965,9 @@ void Cleanup(c50_context *Context)
 
     FreeData(Context);
 
+    FreeVector((void **) Context->costs.normalized_matrix, 0, Context->schema.max_class);
+    Context->costs.normalized_matrix = Nil;
+
     if ( Context->costs.matrix )
     {
 	FreeVector((void **) Context->costs.matrix, 1, Context->schema.max_class);	Context->costs.matrix = Nil;
@@ -981,6 +996,9 @@ void Cleanup(c50_context *Context)
 	FreeUnlessNil(Context->rule_build.log_case_count);			Context->rule_build.log_case_count = Nil;
 	FreeUnlessNil(Context->rule_build.log_factorial);				Context->rule_build.log_factorial = Nil;
     }
+
+    FreeVector((void **) Context->pruning.possible_values, 1, Context->schema.max_attribute);
+    Context->pruning.possible_values = Nil;
 
     FreeTreeData(Context);
 
