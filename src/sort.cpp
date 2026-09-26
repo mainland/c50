@@ -21,6 +21,8 @@
 /*      <http://www.gnu.org/licenses/>.					 */
 /*									 */
 /*************************************************************************/
+/* Modifications Copyright 2026 Geoffrey Mainland. */
+/* Modified 2026 by Geoffrey Mainland. */
 
 
 
@@ -34,6 +36,7 @@
 
 #include "defns.i"
 #include "extern.i"
+#include "c50_api_internal.h"
 
 #define SwapSRec(a,b)	{Xab=SRec[a]; SRec[a]=SRec[b]; SRec[b]=Xab;}
 

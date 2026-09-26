@@ -791,7 +791,8 @@ void CountVotes(c50_context *Context, CaseNo i)
 
 #define Prefer(d,c1,c2) ((d) > 0 || ((d) == 0 && c1 < c2))
 
-void UpdateDeltaErrs(c50_context *Context, CaseNo i, double Delta, RuleNo Toggle)
+void UpdateDeltaErrs(c50_context *Context, CaseNo i, double Delta,
+		     RuleNo Toggle)
 /*   ---------------  */
 {
     ClassNo	RealClass, Top, Alt, Rhs;

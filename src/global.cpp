@@ -72,8 +72,6 @@ int		LineNo=0,	/* input line number */
 		AttExIn=0,	/* attribute exclusions/inclusions */
 		TSBase=0;	/* base day for time stamps */
 
-CaseNo		MaxCase=-1;	/* max data case number */
-
 String		FileStem="undefined";
 
 /*************************************************************************/

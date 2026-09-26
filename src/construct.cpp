@@ -90,7 +90,8 @@ void ConstructClassifiers(c50_context *Context)
     /*  Preserve original case order  */
 
     Context->cases.saved_records = Alloc(Context->cases.max_case+1, DataRec);
-    memcpy(Context->cases.saved_records, Context->cases.records, (Context->cases.max_case+1) * sizeof(DataRec));
+    memcpy(Context->cases.saved_records, Context->cases.records,
+	   (Context->cases.max_case+1) * sizeof(DataRec));
 
     /*  If using case weighting, find average  */
 
@@ -161,7 +162,8 @@ void ConstructClassifiers(c50_context *Context)
 	    Raw[Trial] = Nil;
 	}
 
-	memcpy(Context->cases.records, Context->cases.saved_records, (Context->cases.max_case+1) * sizeof(DataRec)); /* restore */
+	memcpy(Context->cases.records, Context->cases.saved_records,
+	       (Context->cases.max_case+1) * sizeof(DataRec)); /* restore */
 
 	Prune(Context, Pruned[Trial]);
 
@@ -182,7 +184,8 @@ void ConstructClassifiers(c50_context *Context)
 	    SoftenThresh(Context, Pruned[Trial]);
 	}
 
-	memcpy(Context->cases.records, Context->cases.saved_records, (Context->cases.max_case+1) * sizeof(DataRec)); /* restore */
+	memcpy(Context->cases.records, Context->cases.saved_records,
+	       (Context->cases.max_case+1) * sizeof(DataRec)); /* restore */
 
 	if ( RULES )
 	{

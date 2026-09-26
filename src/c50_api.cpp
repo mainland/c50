@@ -137,6 +137,11 @@ void c50_record_error(c50_status status, const char *message)
     SetError(ActiveContext, status, message);
 }
 
+c50_context *c50_active_context(void)
+{
+    return ActiveContext;
+}
+
 c50_status c50_set_context_error(c50_context *context, c50_status status,
                                  const char *message)
 {

@@ -142,7 +142,8 @@
 
 #define	 ForEach(v,f,l)		for(v=f ; v<=l ; ++v)
 
-#define	 CountCases(Context, f,l)	(UnitWeights ? (l-(f)+1.0) : SumWeights(Context, f,l))
+#define	 CountCases(Context,f,l) \
+	(UnitWeights ? (l-(f)+1.0) : SumWeights(Context,f,l))
 
 #define	 StatBit(a,b)		(Context->schema.special_status[a]&(b))
 #define	 Exclude(a)		StatBit(a,EXCLUDE)
@@ -173,7 +174,9 @@
 #define	 Swap(a,b)	{DataRec xab;\
 			 assert(a >= 0 && a <= Context->cases.max_case &&\
 			        b >= 0 && b <= Context->cases.max_case);\
-			 xab = Context->cases.records[a]; Context->cases.records[a] = Context->cases.records[b]; Context->cases.records[b] = xab;}
+			 xab = Context->cases.records[a];\
+			 Context->cases.records[a] = Context->cases.records[b];\
+			 Context->cases.records[b] = xab;}
 
 
 #define	 NOFILE		 0
@@ -659,7 +662,8 @@ Boolean	    Satisfies(c50_context *Context, DataRec Case,
 
 	/* sort.c */
 
-void	    Quicksort(c50_context *Context, CaseNo Fp, CaseNo Lp, Attribute Att);
+void	    Quicksort(c50_context *Context, CaseNo Fp, CaseNo Lp,
+		      Attribute Att);
 void	    Cachesort(CaseNo Fp, CaseNo Lp, SortRec *SRec);
 
 	/* trees.c */
@@ -739,7 +743,8 @@ void	    ProcessLists(c50_context *Context);
 void	    AddToList(CaseNo *List, CaseNo N);
 void	    DeleteFromList(CaseNo *Before, CaseNo N);
 int	    SingleFail(CaseNo i);
-void	    Increment(c50_context *Context, int d, CaseNo i, double *Total, double *Errors);
+void	    Increment(c50_context *Context, int d, CaseNo i,
+		      double *Total, double *Errors);
 void	    FreeFormRuleData(void);
 
 	/* rules.c */
@@ -772,7 +777,8 @@ double	    MessageLength(c50_context *Context, RuleNo NR, double RuleBits,
 void	    HillClimb(c50_context *Context);
 void	    InitialiseVotes(c50_context *Context);
 void	    CountVotes(c50_context *Context, CaseNo i);
-void	    UpdateDeltaErrs(c50_context *Context, CaseNo i, double Delta, RuleNo Toggle);
+void	    UpdateDeltaErrs(c50_context *Context, CaseNo i, double Delta,
+			    RuleNo Toggle);
 CaseCount   CalculateDeltaErrs(c50_context *Context);
 void	    PruneSubsets(c50_context *Context);
 void	    SetDefaultClass(c50_context *Context);

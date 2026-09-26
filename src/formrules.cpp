@@ -690,7 +690,8 @@ int SingleFail(CaseNo i)
 /*************************************************************************/
 
 
-void Increment(c50_context *Context, int d, CaseNo i, double *Total, double *Errors)
+void Increment(c50_context *Context, int d, CaseNo i,
+	       double *Total, double *Errors)
 /*   ---------  */
 {
     Total[d] += Weight(Context->cases.records[i]);

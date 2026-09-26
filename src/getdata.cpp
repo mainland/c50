@@ -50,7 +50,7 @@
 /*	Read raw cases from file with given extension.			 */
 /*									 */
 /*	On completion, cases are stored in array Case in the form	 */
-/*	of vectors of attribute values, and MaxCase is set to the	 */
+/*	of vectors of attribute values, and Context->cases.max_case is set to the	 */
 /*	number of data cases.						 */
 /*									 */
 /*************************************************************************/
@@ -545,7 +545,7 @@ void FreeData(c50_context *Context)
     Context->ignored_values = Nil;
     Context->ignored_values_size = Context->ignored_values_offset = 0;
 
-    Free(Context->cases.records);						Context->cases.records = Nil;
+    Free(Context->cases.records);		Context->cases.records = Nil;
 
     Context->cases.max_case = -1;
 }

@@ -52,8 +52,6 @@ extern	int		LineNo,
 			AttExIn,
 			TSBase;
 
-extern	CaseNo		MaxCase;
-
 extern	String		FileStem;
 
 extern	Tree		*Raw,

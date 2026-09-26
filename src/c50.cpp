@@ -224,7 +224,7 @@ int main(int Argc, char *Argv[])
     NotifyStage(READDATA);
     Progress(-1.0);
 
-    /*  Allocate space for SomeMiss[] and SomeNA[] */
+    /*  Allocate space for Context->cases.some_missing[] and Context->cases.some_not_applicable[] */
 
     Context->cases.some_missing = AllocZero(Context->schema.max_attribute+1, Boolean);
     Context->cases.some_not_applicable   = AllocZero(Context->schema.max_attribute+1, Boolean);

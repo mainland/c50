@@ -119,6 +119,9 @@ c50_status c50_run_operation(c50_context *context,
 /* Record the first error raised by the active operation. */
 void c50_record_error(c50_status status, const char *message);
 
+/* Return the context of the active operation, or NULL when none is active. */
+c50_context *c50_active_context(void);
+
 /* Replace the context result without starting an operation. */
 c50_status c50_set_context_error(c50_context *context, c50_status status,
                                  const char *message);

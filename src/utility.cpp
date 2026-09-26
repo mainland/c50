@@ -192,25 +192,28 @@ typedef	struct _datablockrec
 	}
 	DataBlockRec;
 
-
-
-
 DataRec NewCase(c50_context *Context)
 /*      -------  */
 {
     DataBlock	Prev;
 
-    if ( ! Context->cases.memory_blocks || Context->cases.memory_blocks->Allocated == Context->cases.block_size )
+    if ( ! Context->cases.memory_blocks ||
+	 Context->cases.memory_blocks->Allocated == Context->cases.block_size )
     {
-	Context->cases.block_size = Min(8192, 262144 / (Context->schema.max_attribute+2) + 1);
+	Context->cases.block_size =
+	    Min(8192, 262144 / (Context->schema.max_attribute+2) + 1);
 
 	Prev = Context->cases.memory_blocks;
 	Context->cases.memory_blocks = AllocZero(1, DataBlockRec);
-	Context->cases.memory_blocks->Head = Alloc(Context->cases.block_size * (Context->schema.max_attribute+2), AttValue);
+	Context->cases.memory_blocks->Head =
+	    Alloc(Context->cases.block_size *
+		  (Context->schema.max_attribute+2), AttValue);
 	Context->cases.memory_blocks->Prev = Prev;
     }
 
-    return Context->cases.memory_blocks->Head + (Context->cases.memory_blocks->Allocated++) * (Context->schema.max_attribute+2) + 1;
+    return Context->cases.memory_blocks->Head +
+	(Context->cases.memory_blocks->Allocated++) *
+	(Context->schema.max_attribute+2) + 1;
 }
 
 
@@ -497,7 +500,8 @@ void ErrorContext(c50_context *Context, int ErrNo, const char *S1, const char *S
     if ( ErrMsgs == 10 )
     {
 	if ( Of ) fprintf(Of,  T_ErrorLimit);
-	Context->cases.max_case--;
+	if ( ! Context ) Context = c50_active_context();
+	if ( Context ) Context->cases.max_case--;
 	Quit = true;
     }
 
