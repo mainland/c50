@@ -1,0 +1,297 @@
+# Building and testing
+
+## Legacy Make build
+
+Build with GNU Make, `gcc`, and a `g++` that supports C++17.
+
+```sh
+make
+make test
+```
+
+It produces `c5.0`, the training and evaluation program, and `report`, the
+cross-validation report generator.
+
+The installed `C50::cpp` CMake target links the compiled C++17 core. Manual
+link commands must use a C++ driver and link the platform's thread and math
+libraries as required. The install-consumer test builds standalone C++17 and
+C++20 programs using only the installed public interface.
+
+## GCC
+
+Select GCC explicitly when configuring CMake:
+
+```sh
+cmake -S . -B build/gcc \
+    -DCMAKE_C_COMPILER=gcc \
+    -DCMAKE_CXX_COMPILER=g++
+cmake --build build/gcc
+ctest --test-dir build/gcc --output-on-failure
+```
+
+The `reference-compatibility` test checks deterministic classifier and
+prediction digests captured with the imported RuleQuest sorting algorithms. See
+{doc}`compatibility` for its scope and baseline-update policy.
+
+A `VerbOpt` build also checks split-diagnostic order and the resulting
+classifier. The verbose code contains assertions that the build checks only
+when `NDEBUG` is undefined, so configure it with `-DCMAKE_BUILD_TYPE=Debug`. A
+build of another type compiles the assertions out and the test passes without
+checking them. Configure the flag for C++ sources, then run the two CLI tests:
+
+```sh
+cmake -S . -B build/verbose -DCMAKE_BUILD_TYPE=Debug \
+    -DCMAKE_CXX_FLAGS=-DVerbOpt
+cmake --build build/verbose
+ctest --test-dir build/verbose -R '^cli(-verbose)?-regression$' \
+    --output-on-failure
+```
+
+## Clang
+
+Select Clang explicitly with both compiler settings:
+
+```sh
+cmake -S . -B build/clang \
+    -DCMAKE_C_COMPILER=clang \
+    -DCMAKE_CXX_COMPILER=clang++
+cmake --build build/clang
+ctest --test-dir build/clang --output-on-failure
+```
+
+## AddressSanitizer and UndefinedBehaviorSanitizer
+
+`C50_ENABLE_SANITIZERS` enables AddressSanitizer and
+UndefinedBehaviorSanitizer together:
+
+```sh
+cmake -S . -B build/sanitize \
+    -DCMAKE_BUILD_TYPE=Debug \
+    -DC50_ENABLE_SANITIZERS=ON
+cmake --build build/sanitize
+ASAN_OPTIONS=detect_leaks=0 \
+    ctest --test-dir build/sanitize --output-on-failure
+```
+
+Leak detection is disabled in the example because ptrace restrictions prevent
+LeakSanitizer from running reliably in some containers.
+
+## LeakSanitizer
+
+On a host where the AddressSanitizer runtime supports LeakSanitizer, reuse the
+sanitizer build and enable leak detection explicitly:
+
+```sh
+ASAN_OPTIONS=detect_leaks=1 \
+    ctest --test-dir build/sanitize --output-on-failure
+```
+
+LeakSanitizer runs through the AddressSanitizer configuration. It does not
+require a separate CMake option.
+
+## ThreadSanitizer
+
+ThreadSanitizer is a separate configuration and cannot be combined with the
+other sanitizer option:
+
+```sh
+cmake -S . -B build/tsan \
+    -DCMAKE_BUILD_TYPE=Debug \
+    -DC50_ENABLE_THREAD_SANITIZER=ON
+cmake --build build/tsan
+ctest --test-dir build/tsan --output-on-failure
+```
+
+Some Linux address-space layouts cause GCC ThreadSanitizer to terminate with an
+`unexpected memory mapping` diagnostic. Disable address randomization for the
+test process on those hosts:
+
+```sh
+setarch "$(uname -m)" -R \
+    ctest --test-dir build/tsan --output-on-failure
+```
+
+## Python tests and distributions
+
+### Installed package
+
+Install the test extra into a Python 3.11-or-newer environment and run pytest:
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install '.[test]'
+.venv/bin/python -m pytest
+```
+
+The property test draws its examples with Hypothesis. Every pytest run, also
+under CTest, uses the `reproducible` profile that
+`tests/python/conftest.py` defines. The profile derandomizes the examples and
+ignores the example database, so the same tree draws the same examples on every
+host with the same Hypothesis version. Different versions can draw different
+examples from the same source, so record the Hypothesis version with each
+reproduction. A failure can then be reproduced and bisected. To draw new
+examples, name the `explore` profile:
+
+```sh
+.venv/bin/python -m pytest --hypothesis-profile=explore \
+    tests/python/test_dense_properties.py
+```
+
+A failing example from either profile prints a `@reproduce_failure` line with a
+blob. Add that decorator to the failing test, above `@given`, to replay the
+example, then remove it after the fix. The blob is valid only for the printed
+Hypothesis version. The default profile need not draw an example that
+`explore` found, so add a regression test for it. A concrete example survives
+Hypothesis upgrades, unlike a draw sequence. Keep a failing example as an
+`@example` of the test.
+
+The package includes the PEP 561 `py.typed` marker, inline annotations for the
+estimator, and a stub for the compiled extension. Run the strict source and
+public-API type checks with:
+
+```sh
+.venv/bin/python -m mypy
+.venv/bin/python -m mypy.stubtest \
+    --allowlist tests/typing/stubtest-allowlist.txt c50._c50
+```
+
+### Lint and format
+
+The Python sources and tooling scripts follow the ruff configuration in
+`pyproject.toml`. Code, comments, and docstrings are limited
+to 79 columns. The pre-commit hooks run ruff, mypy, and pydoclint from `.venv`,
+so install the pinned checkers into it with pip 25.1 or newer, then run every
+hook over the tree. The lint environment needs Python 3.11 or newer, because
+the pinned `pre-commit` requires it, as the package does:
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -U pip
+.venv/bin/python -m pip install --group dev
+.venv/bin/pre-commit run --all-files
+```
+
+The hooks also run codespell, which `pyproject.toml` configures, and rumdl,
+which `.rumdl.toml` configures. Add a word that codespell flags wrongly to
+`ignore-words-list` in `pyproject.toml`.
+
+Run `.venv/bin/pre-commit install` once to run the hooks before each commit.
+The hooks check and never rewrite files. Fix a finding with
+`.venv/bin/python -m ruff check --fix` or `.venv/bin/python -m ruff format`.
+
+### CMake and CTest
+
+CMake leaves the Python binding disabled by default. From the repository root,
+use the environment prepared above to enable the binding and its tests.
+Install pybind11 3.0 or later in that environment so CMake can find its
+configuration files. The selected Python interpreter must also have its
+development headers.
+
+```sh
+.venv/bin/python -m pip install 'pybind11>=3.0'
+cmake -S . -B build/python \
+    -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+    -DC50_BUILD_PYTHON=ON \
+    -DBUILD_TESTING=ON \
+    -DPython_EXECUTABLE="$PWD/.venv/bin/python" \
+    -Dpybind11_DIR="$(.venv/bin/python -m pybind11 --cmakedir)"
+cmake --build build/python --target c50_python --parallel 2
+ctest --test-dir build/python \
+    -R '^python-.*$' --output-on-failure
+```
+
+The `c50_python` target builds the extension and its native library dependency.
+CMake places the package under `build/python/python/c50`. CTest uses the
+selected interpreter and sets `PYTHONPATH` for runtime checks to import this
+build. The filter runs `python-api` (pytest), `python-typecheck`
+(mypy), and `python-stubtest`. The two typing checks are registered only in
+non-sanitizer builds.
+
+To run the native tests as well, build all targets before running CTest without
+its filter:
+
+```sh
+cmake --build build/python --parallel 2
+ctest --test-dir build/python --output-on-failure
+```
+
+### Distributions
+
+The `c50` Python distribution has its own version sequence, independent of the
+imported C5.0 Release 2.07 GPL Edition. `setuptools-scm` derives the package
+version from Git tags beginning with `v` and a digit, such as `v1.0.0rc1`. The
+upstream `c5.0-2.07` tag does not participate in package version discovery.
+Commits after a package tag receive development versions with a commit
+identifier.
+
+The native library and its CMake package share this version, so C++ consumers
+request it with `find_package(C50 1.0 CONFIG REQUIRED)`. Packages with the same
+major version are compatible. CMake versions have no prerelease labels, so a
+prerelease such as `1.0.0rc1` has the CMake version of the release it precedes,
+`1.0.0`. Before tagging a release, set the version in the `project()` command
+in `CMakeLists.txt` to the tag's release number. A Python build from a release
+tag fails at configuration when the two differ. The command-line programs and
+serialized models keep the upstream identifier `2.07`.
+
+Build from a clean checkout of the package release tag when preparing a
+release. The checkout must include Git history and tags. Source distributions
+retain the resolved version in `PKG-INFO`, so wheels built from them do not
+require Git. An arbitrary source copy without Git or source-distribution
+metadata has no version fallback and cannot produce a Python package.
+
+Build source and binary distributions with `build` installed:
+
+```sh
+.venv/bin/python -m pip install build
+.venv/bin/python -m build
+```
+
+The default `build` command creates a source distribution and then builds the
+wheel from that distribution. Test both artifacts in separate clean
+environments before publishing them. Read the installed package version with:
+
+```sh
+.venv/bin/python -c 'from importlib.metadata import version; print(version("c50"))'
+```
+
+## Sort and worker-equivalence tests
+
+The default CTest run includes two tests of training internals.
+`sort-properties` checks that the continuous-value sort orders and preserves
+records. It checks the RuleQuest tie order exhaustively for short inputs and
+on large random inputs. It also tests floating-point extremes.
+`parallel-workload-equivalence` trains a deterministic dense workload with one,
+two, four, and eight split workers. It requires the same serialized classifier
+at 9,999, 10,000, and 20,000 rows and checks subset splits at 20,000 rows.
+
+On Linux with GCC or Clang, `allocation-failure` injects failures into native
+`malloc`, `calloc`, `realloc`, and `strdup` calls and C++ allocations. It
+checks basic model loading, training, prediction, schema growth, and
+thresholded class names, including reuse of the context after every failure.
+Run it under AddressSanitizer with leak detection to check exceptional-path
+ownership:
+
+```sh
+ASAN_OPTIONS=detect_leaks=1 \
+    ctest --test-dir build/sanitize -R allocation-failure --output-on-failure
+```
+
+`parallel-failure` compiles the production split scheduler with private test
+probes. The installed core contains no probes. The test fails every allocation
+in each additional worker workspace, injects task-launch errors after earlier
+tasks start, and throws from the calling worker, background workers, and all
+workers together. It checks that all started tasks finish before workspace
+release and operation return, then retrains with the same context and compares
+classifiers and predictions.
+
+`cpp-contracts` compares normalized classifiers and exact class predictions,
+confidence values, and class scores at one, two, four, and eight split workers.
+The cases include boosted trees and rules, dense missing values, ordered
+attributes, not-applicable values, case weights, costs, sampling, subsets, and
+serialized-model reloads. They exercise both parallel split evaluation and its
+serial fallback conditions.
+
+The same test runs four simultaneous independent fits, each requesting four
+split workers, with trees, rules, and opposing class assignments. Repeated fits
+must reproduce their single-worker classifiers and predictions, and concurrent
+prediction through a shared immutable model must reproduce the reference.
