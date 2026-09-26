@@ -22,7 +22,7 @@
 /*									 */
 /*************************************************************************/
 /* Modifications Copyright 2026 Geoffrey Mainland. */
-/* Modified 2026 by Geoffrey Mainland. */
+/* Modified 2026 by Geoffrey Mainland: compare all finite expected costs. */
 
 
 
@@ -322,7 +322,8 @@ ClassNo RuleClassify(c50_context *Context, DataRec Case, CRuleSet RS)
 
     /*  Set confidence to the vote for the most specific rule of class Best  */
 
-    Context->confidence = Context->most_specific_rules[Best]->Vote / 1000.0;
+    Context->confidence = Context->most_specific_rules[Best] ?
+        Context->most_specific_rules[Best]->Vote / 1000.0 : 0.5;
 
     return Best;
 }
@@ -600,7 +601,7 @@ ClassNo SelectClass(c50_context *Context, ClassNo Default, Boolean UseCosts)
 /*      -----------  */
 {
     ClassNo	c, cc, BestClass;
-    float	ExpCost, BestCost=1E38, TotCost=0;
+    float	ExpCost, BestCost=INFINITY, TotCost=0;
 
     BestClass = Default;
 
