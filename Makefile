@@ -73,6 +73,7 @@ headers =\
 	$(SRC_DIR)/c50_api_internal.h\
 	$(SRC_DIR)/c50_file.h\
 	$(SRC_DIR)/c50_input.h\
+	$(SRC_DIR)/c50_limits.h\
 	$(SRC_DIR)/c50_locale.h\
 	$(SRC_DIR)/c50_output.h\
 	$(SRC_DIR)/c50_rng.h\

@@ -7,14 +7,19 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <limits>
+#include <locale>
 #include <memory>
 #include <new>
 
 #include <c50/c50.hpp>
+#include <sstream>
+#include <string>
 #include <vector>
 #include <utility>
 
 #include "c50_api_internal.h"
+#include "c50_limits.h"
 #include "defns.i"
 #include "extern.i"
 
@@ -168,32 +173,51 @@ static void CleanupModelLoad(c50_context *Context, void *user_data)
     Context->io.output = NULL;
 }
 
-static const char *ValidateOptions(const c50_options *options)
+/* The shortest text of a bound, which is the same in every locale. */
+static std::string BoundText(double bound)
 {
-    if ( options->trials < 1 || options->trials > 1000 )
+    std::ostringstream text;
+    text.imbue(std::locale::classic());
+    text.precision(std::numeric_limits<double>::digits10);
+    text << bound;
+    return text.str();
+}
+
+static std::string ValidateOptions(const c50_options *options)
+{
+    if ( options->trials < 1 || options->trials > max_trials )
     {
-        return "options.trials must be between 1 and 1000";
+        return "options.trials must be between 1 and " +
+               std::to_string(max_trials);
     }
     if ( ! isfinite(options->minimum_cases) ||
-         options->minimum_cases < 1 || options->minimum_cases > 1000000 )
+         options->minimum_cases < min_minimum_cases ||
+         options->minimum_cases > max_minimum_cases )
     {
-        return "options.minimum_cases must be between 1 and 1000000";
+        return "options.minimum_cases must be between " +
+               BoundText(min_minimum_cases) + " and " +
+               BoundText(max_minimum_cases);
     }
     if ( ! isfinite(options->confidence_factor) ||
-         options->confidence_factor < 0 || options->confidence_factor > 1 )
+         options->confidence_factor < 0 ||
+         options->confidence_factor > max_confidence_factor )
     {
-        return "options.confidence_factor must be between 0 and 1";
+        return "options.confidence_factor must be between 0 and " +
+               BoundText(max_confidence_factor);
     }
     if ( ! isfinite(options->sample_fraction) ||
-         options->sample_fraction < 0 || options->sample_fraction > 0.999 )
+         options->sample_fraction < 0 ||
+         options->sample_fraction > max_sample_fraction )
     {
-        return "options.sample_fraction must be between 0 and 0.999";
+        return "options.sample_fraction must be between 0 and " +
+               BoundText(max_sample_fraction);
     }
-    if ( options->random_seed > 4095 )
+    if ( options->random_seed > max_seed )
     {
-        return "options.random_seed must be between 0 and 4095";
+        return "options.random_seed must be between 0 and " +
+               std::to_string(max_seed);
     }
-    return NULL;
+    return std::string();
 }
 
 /* The dataset checks.  They run after every schema check, so that an
@@ -609,7 +633,8 @@ void validate_model_inputs(model_kind kind, std::string_view names,
 
 void validate_options(const options &settings)
 {
-    if (const auto error = ValidateOptions(&settings))
+    const std::string error = ValidateOptions(&settings);
+    if (!error.empty())
         throw exception(error_code::invalid_argument, error);
 }
 

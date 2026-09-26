@@ -1,11 +1,13 @@
 /* Copyright 2026 Geoffrey Mainland. */
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include <c50/c50.hpp>
+#include "c50_limits.h"
 #include <cmath>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 static void require(bool condition, const char *message)
 {
@@ -114,6 +116,43 @@ static void training_validation()
             options.*member = value;
             rejects(invalid, [&] { c50::model::train(context, kind, names, dataset, options); });
         }
+    }
+    // Each bound trains, and the next value beyond it does not.
+    struct bound { double c50::options::*member; double low, high; };
+    for (const bound &limit : {
+             bound{&c50::options::minimum_cases, min_minimum_cases,
+                   max_minimum_cases},
+             bound{&c50::options::confidence_factor, 0, max_confidence_factor},
+             bound{&c50::options::sample_fraction, 0, max_sample_fraction}}) {
+        for (double value : {limit.low, limit.high}) {
+            options = {};
+            options.*limit.member = value;
+            c50::model::train(context, kind, names, dataset, options);
+        }
+        for (double value : {std::nextafter(limit.low, -1e300),
+                             std::nextafter(limit.high, 1e300)}) {
+            options = {};
+            options.*limit.member = value;
+            rejects(invalid, [&] { c50::model::train(context, kind, names, dataset, options); });
+        }
+    }
+    // The diagnostics name the bounds in plain decimal text.
+    for (const auto &[member, text] : {
+             std::pair<double c50::options::*, const char *>{
+                 &c50::options::minimum_cases,
+                 "options.minimum_cases must be between 1 and 1000000"},
+             {&c50::options::confidence_factor,
+              "options.confidence_factor must be between 0 and 1"},
+             {&c50::options::sample_fraction,
+              "options.sample_fraction must be between 0 and 0.999"}}) {
+        options = {};
+        options.*member = -1;
+        try { c50::model::train(context, kind, names, dataset, options); }
+        catch (const c50::exception &error) {
+            require(std::string(error.what()).find(text) != std::string::npos, error.what());
+            continue;
+        }
+        throw std::runtime_error("invalid option accepted");
     }
     options = {};
     options.trials = 1000;
