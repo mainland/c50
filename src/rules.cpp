@@ -21,6 +21,8 @@
 /*      <http://www.gnu.org/licenses/>.					 */
 /*									 */
 /*************************************************************************/
+/* Modifications Copyright 2026 Geoffrey Mainland. */
+/* Modified 2026 by Geoffrey Mainland. */
 
 
 
@@ -429,7 +431,7 @@ void FreeRules(CRuleSet RS)
 /*************************************************************************/
 
 
-void PrintRules(CRuleSet RS, String Msg)
+void PrintRules(CRuleSet RS, const char *Msg)
 /*   ----------  */
 {
     int	r;
