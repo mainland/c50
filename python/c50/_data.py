@@ -1,0 +1,877 @@
+"""Encode array data for the C5.0 native interfaces."""
+
+from __future__ import annotations
+
+import contextlib
+import datetime
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass
+from decimal import Decimal
+from fractions import Fraction
+from numbers import Integral, Real
+from typing import Any, Literal, TypeAlias, cast
+
+import numpy as np
+from numpy.typing import NDArray
+
+Array: TypeAlias = NDArray[Any]
+CategoryKey: TypeAlias = tuple[type[object], object]
+UnknownCategoryPolicy: TypeAlias = Literal["error", "missing"]
+
+
+@dataclass(frozen=True)
+class FeatureSchema:
+    """Encoding state for one input feature.
+
+    Attributes:
+        categorical: Whether the feature uses category codes.
+        categories: Category values in encoding order.
+        lookup: Mapping from category keys to native codes.
+    """
+
+    categorical: bool
+    categories: tuple[object, ...]
+    lookup: dict[CategoryKey, int]
+
+
+@dataclass(frozen=True)
+class Schema:
+    """Fitted conversion between array values and C5.0 case fields.
+
+    Attributes:
+        features: Fitted column encodings in feature order.
+    """
+
+    features: tuple[FeatureSchema, ...]
+
+    @property
+    def categorical_indices(self) -> tuple[int, ...]:
+        """Return the indices of categorical features."""
+        return tuple(
+            index
+            for index, feature in enumerate(self.features)
+            if feature.categorical
+        )
+
+    @property
+    def categories(self) -> tuple[tuple[object, ...], ...]:
+        """Return fitted categories, empty for continuous features."""
+        return tuple(feature.categories for feature in self.features)
+
+    def names_data(self, class_count: int) -> str:
+        """Build a names buffer using internal, delimiter-safe identifiers.
+
+        Args:
+            class_count: Number of possible class labels.
+
+        Returns:
+            C5.0 names-file contents for this schema.
+
+        Raises:
+            ValueError: The requested class count is less than two.
+        """
+        if class_count < 2:
+            raise ValueError(
+                "C5.0 classification requires at least two classes"
+            )
+
+        lines = [
+            ", ".join(_class_token(index) for index in range(class_count))
+            + ".",
+            "",
+        ]
+        for index, feature in enumerate(self.features):
+            if feature.categorical:
+                value_count = max(2, len(feature.categories))
+                values = ", ".join(
+                    _category_token(value_index)
+                    for value_index in range(value_count)
+                )
+                lines.append(f"feature_{index}: {values}.")
+            else:
+                lines.append(f"feature_{index}: continuous.")
+        return "\n".join(lines) + "\n"
+
+    def dense_data(
+        self,
+        X: Array,
+        unknown_categories: UnknownCategoryPolicy,
+        first_row: int = 0,
+    ) -> NDArray[np.float64]:
+        """Encode features as the native dense matrix representation.
+
+        ``first_row`` is the position of the first row of ``X`` in the caller's
+        data, so that a range error names the row there.
+
+        Args:
+            X: Input features in sample-by-feature order.
+            unknown_categories: Policy for categories absent from the fitted
+                schema.
+            first_row: Original index of the first row in this batch.
+
+        Returns:
+            Encoded native feature matrix.
+
+        Raises:
+            TypeError: A feature value has an unsupported type.
+            ValueError: The input shape disagrees with the fitted schema, a
+                continuous value is out of range, or the category policy
+                rejects an unseen value.
+        """  # noqa: DOC503
+        if X.ndim != 2:
+            raise ValueError("X must be a two-dimensional array")
+        if X.shape[1] != len(self.features):
+            raise ValueError(
+                f"X has {X.shape[1]} features, but the fitted schema expects "
+                f"{len(self.features)}"
+            )
+
+        encoded = np.empty(X.shape, dtype=np.float64, order="C")
+        for feature_index, feature in enumerate(self.features):
+            column = X[:, feature_index]
+            if not feature.categorical and column.dtype.kind in "iuf":
+                encoded[:, feature_index] = _continuous_array(
+                    column, feature_index, first_row
+                )
+                continue
+
+            for row_index, value in enumerate(column):
+                if feature.categorical:
+                    encoded[row_index, feature_index] = _encode_category(
+                        feature, value, feature_index, unknown_categories
+                    )
+                else:
+                    encoded[row_index, feature_index] = _continuous_value(
+                        value, feature_index, first_row + row_index
+                    )
+        return encoded
+
+
+def fit_schema(
+    X: Array,
+    categorical_features: Sequence[int | str] | None,
+    feature_names: Sequence[str] | None = None,
+) -> Schema:
+    """Infer or apply categorical feature selection and fit value mappings.
+
+    Args:
+        X: Input features in sample-by-feature order.
+        categorical_features: Categorical feature selection.
+        feature_names: Names of the input columns, in feature order.
+
+    Returns:
+        Schema describing how to encode each fitted feature.
+    """
+    selected = _resolve_categorical_features(
+        categorical_features,
+        X.shape[1],
+        feature_names,
+    )
+
+    features = []
+    for index in range(X.shape[1]):
+        column = X[:, index]
+        categorical = (
+            _infer_categorical(column)
+            if selected is None
+            else index in selected
+        )
+        if categorical:
+            categories, lookup = _fit_categories(column, index)
+            features.append(FeatureSchema(True, categories, lookup))
+        else:
+            _validate_continuous(column, index)
+            features.append(FeatureSchema(False, (), {}))
+    return Schema(tuple(features))
+
+
+# The types of object elements that a cost matrix refuses. NumPy converts a
+# `numpy.datetime64` or `numpy.timedelta64` to a float without complaint, as a
+# count of units, and a `numpy.complexfloating` to its real part with a
+# warning. A `datetime.date`, a `datetime.timedelta`, and a Python `complex`
+# fail the conversion, but a subclass that defines `__float__` would not, so
+# the scan lists them too. `datetime.date` covers `datetime.datetime` and
+# `pandas.Timestamp`, and `datetime.timedelta` covers `pandas.Timedelta`.
+# `_is_not_real` adds the elements with such a NumPy dtype.
+_NOT_REAL = (
+    np.datetime64,
+    np.timedelta64,
+    datetime.date,
+    datetime.timedelta,
+    complex,
+    np.complexfloating,
+)
+
+
+def _cost_conversion_error(exc: Exception) -> ValueError:
+    """Return the error that a cost matrix element failing to convert raises.
+
+    The caller chains it to ``exc``. Reading an element's ``dtype`` and
+    converting the matrix to float share this policy, because either can run
+    code of an arbitrary object.
+
+    Args:
+        exc: Exception raised by the attempted conversion.
+
+    Returns:
+        ValueError with the cost-matrix context and conversion diagnostic.
+    """
+    return ValueError(
+        f"cost_matrix must hold real numbers that convert to float: {exc}"
+    )
+
+
+def _is_not_real(element: object) -> bool:
+    """Whether a cost matrix element is a date, a duration, or complex.
+
+    Args:
+        element: An element of an object array.
+
+    Returns:
+        True when the element has a type in ``_NOT_REAL`` or a NumPy complex,
+        date, or duration dtype, as a 0-d array or an xarray ``DataArray`` has.
+
+    Raises:
+        ValueError: Reading the ``dtype`` of the element raised an exception
+            other than ``AttributeError`` or ``MemoryError``.
+        MemoryError: Reading the dtype ran out of memory.
+    """  # noqa: DOC503
+    if isinstance(element, _NOT_REAL):
+        return True
+    try:
+        dtype = getattr(element, "dtype", None)
+    except MemoryError:
+        raise
+    except Exception as exc:
+        # `getattr` turns an `AttributeError` into no dtype. A property or a
+        # `__getattr__` can raise anything else, as the conversion below can.
+        raise _cost_conversion_error(exc) from exc
+    return isinstance(dtype, np.dtype) and dtype.kind in "cmM"
+
+
+def validate_costs(
+    class_count: int, cost_matrix: object | None
+) -> NDArray[np.float64] | None:
+    """Convert a predicted-by-actual cost matrix to a validated snapshot.
+
+    The elements convert to ``float64`` once, so a matrix whose elements
+    convert differently on each call yields one answer. The snapshot owns its
+    storage.
+
+    Args:
+        class_count: Number of possible class labels.
+        cost_matrix: Costs indexed by predicted class, then actual class.
+
+    Returns:
+        A new ``float64`` array of shape ``(class_count, class_count)``, or
+        ``None`` for default costs.
+
+    Raises:
+        MemoryError: NumPy cannot allocate storage for the conversion.
+        ValueError: The cost matrix cannot be converted or violates the cost
+            constraints.
+    """  # noqa: DOC503
+    if cost_matrix is None:
+        return None
+
+    try:
+        array = np.asarray(cost_matrix)
+        kind = array.dtype.kind
+        # The policy of the caller for floating-point errors must not decide
+        # the result. An overflow becomes an infinity, which the checks below
+        # refuse. An underflow becomes a zero, which is the value of the cost.
+        with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+            costs = (
+                None if kind in "cMm" else np.array(cost_matrix, dtype=float)
+            )
+    except MemoryError:
+        raise
+    except Exception as exc:
+        # NumPy raises TypeError, ValueError, or another exception, depending
+        # on the object that fails to convert, such as a complex number in an
+        # object array, a missing pandas value, or a dict.
+        raise _cost_conversion_error(exc) from exc
+    # An object array holds elements that the conversion above accepts but that
+    # are not costs: a time scalar of NumPy becomes a count of units, a complex
+    # scalar of NumPy becomes its real part, and an array of such a dtype, as
+    # a 0-d array is, converts the same way. So does a subclass of `date`,
+    # `timedelta`, or `complex` that defines `__float__`. Refuse them as the
+    # arrays of those dtypes are refused. The builtin `date`, `timedelta`, and
+    # `complex` values fail the conversion first. The matrix holds at most the
+    # number of classes squared elements.
+    if costs is None or (
+        kind == "O" and any(_is_not_real(x) for x in array.flat)
+    ):
+        raise ValueError(
+            "cost_matrix must hold real numbers, not complex, datetime, or "
+            "timedelta values"
+        )
+    expected_shape = (class_count, class_count)
+    if costs.shape != expected_shape:
+        raise ValueError(
+            f"cost_matrix has shape {costs.shape}, expected {expected_shape}"
+        )
+    if not np.all(np.isfinite(costs)) or np.any(costs < 0):
+        raise ValueError("cost_matrix entries must be finite and nonnegative")
+    if not np.all(costs.diagonal() == 0):
+        raise ValueError("cost_matrix diagonal entries must be zero")
+    return costs
+
+
+def encode_costs(costs: NDArray[np.float64] | None) -> str:
+    """Convert a validated cost matrix to C5.0 costs data.
+
+    Args:
+        costs: Validated costs from `validate_costs`, or ``None``.
+
+    Returns:
+        C5.0 costs text, or an empty string for default costs.
+    """
+    if costs is None:
+        return ""
+    class_count = costs.shape[0]
+    lines = []
+    for predicted in range(class_count):
+        for actual in range(class_count):
+            if predicted == actual or costs[predicted, actual] == 1:
+                continue
+            lines.append(
+                f"{_class_token(predicted)}, {_class_token(actual)}: "
+                f"{_format_number(costs[predicted, actual])}"
+            )
+    return "\n".join(lines) + ("\n" if lines else "")
+
+
+def as_integer(value: object) -> int | None:
+    """Return a Python int for an integer parameter, or None if invalid.
+
+    Boolean values and durations do not express counts or indices. NumPy
+    registers ``timedelta64`` as an integer type.
+
+    Args:
+        value: Object supplied as a count argument.
+
+    Returns:
+        Integer parameter value, or None for an unsupported input.
+    """
+    if isinstance(value, (bool, np.bool_, np.timedelta64)) or not isinstance(
+        value, Integral
+    ):
+        return None
+    return int(value)
+
+
+def _resolve_categorical_features(
+    categorical_features: Sequence[int | str] | None,
+    feature_count: int,
+    feature_names: Sequence[str] | None,
+) -> set[int] | None:
+    if categorical_features is None:
+        return None
+    if isinstance(categorical_features, (str, bytes)):
+        raise TypeError(
+            "categorical_features must be a sequence of indices or names"
+        )
+    try:
+        entries = list(cast("Sequence[object]", categorical_features))
+    except TypeError:
+        raise TypeError(
+            "categorical_features must be a sequence of indices or names, "
+            f"not {type(categorical_features).__name__}"
+        ) from None
+
+    positions: dict[str, list[int]] | None = None
+    if feature_names is not None:
+        positions = {}
+        for position, name in enumerate(feature_names):
+            positions.setdefault(name, []).append(position)
+    selected: set[int] = set()
+    # The annotation describes valid input. Entries of any other type reach the
+    # checks below.
+    for feature in entries:
+        if isinstance(feature, str):
+            if positions is None:
+                raise ValueError(
+                    "categorical feature names require input with feature "
+                    "names"
+                )
+            try:
+                found = positions[feature]
+            except KeyError as exc:
+                raise ValueError(
+                    f"unknown categorical feature name {feature!r}"
+                ) from exc
+            if len(found) > 1:
+                raise ValueError(
+                    f"categorical feature name {feature!r} labels columns "
+                    f"{found}; select one by index"
+                )
+            index = found[0]
+        else:
+            parsed_index = as_integer(feature)
+            if parsed_index is None:
+                raise TypeError(
+                    "categorical_features entries must be integer indices "
+                    "or names"
+                )
+            index = parsed_index
+            if index < 0 or index >= feature_count:
+                raise ValueError(
+                    f"categorical feature index {index} is outside "
+                    f"[0, {feature_count})"
+                )
+        if index in selected:
+            raise ValueError(f"categorical feature {feature!r} is repeated")
+        selected.add(index)
+    return selected
+
+
+def _infer_categorical(column: Array) -> bool:
+    if column.dtype.kind in "iuf":
+        return False
+    if column.dtype.kind == "b":
+        return True
+    values = [
+        _normalize_scalar(value) for value in column if not _is_missing(value)
+    ]
+    return bool(values) and not all(is_real_number(value) for value in values)
+
+
+def _fit_categories(
+    column: Array,
+    feature_index: int,
+) -> tuple[tuple[object, ...], dict[CategoryKey, int]]:
+    categories: list[object] = []
+    keys: dict[CategoryKey, int] = {}
+    for raw_value in column:
+        if _is_missing(raw_value):
+            continue
+        _add_category(
+            categories, keys, _normalize_scalar(raw_value), feature_index
+        )
+    categories = _canonical_order(categories)
+    lookup = {
+        _category_key(value, feature_index): index
+        for index, value in enumerate(categories)
+    }
+    return tuple(categories), lookup
+
+
+def _add_category(
+    categories: list[object],
+    keys: dict[CategoryKey, int],
+    value: object,
+    feature_index: int,
+) -> None:
+    """Append a category, or keep the preferred form of an equal one.
+
+    Real numbers other than `bool` share a key when their exact values are
+    equal, whatever their types. So `1` and `1.0` are one category, and so are
+    an integer and the `numpy.longdouble` equal to it. Any other value shares a
+    key only with an equal value of its own type. In particular, `1` and
+    `Decimal(1)` are separate categories, because `Decimal` is not a
+    `numbers.Real`, and `True` and `1` are separate.
+
+    The stored form of a category must not depend on which equal value occurs
+    first for these types. An `int` replaces an equal `float`, and other ties
+    between real types go to the type with the smaller module and qualified
+    name. Negative zero is stored as positive zero, because it equals zero and
+    its sign would otherwise depend on which occurs first. Equal `Decimal` and
+    `complex` values can differ in form, such as `Decimal("1.0")` and
+    `Decimal("1")`, so the form with the shortest `repr` is kept, and the
+    smaller one among equal lengths.
+
+    Every other type keeps the form of its first occurrence, so `categories_`
+    can depend on row order for it. Equal aware `datetime` values in different
+    time zones, and the tuples `(1,)` and `(1.0,)`, are examples. The
+    classifier and its predictions do not depend on the stored form.
+
+    Args:
+        categories: Category values in encoding order.
+        keys: Index of category keys already present.
+        value: Value to convert or inspect.
+        feature_index: Feature index used when reporting an unsupported
+            category.
+    """
+    if isinstance(value, (float, np.floating)) and value == 0:
+        value = type(value)(0)
+    key = _category_key(value, feature_index)
+    position = keys.get(key)
+    if position is None:
+        keys[key] = len(categories)
+        categories.append(value)
+    else:
+        stored = categories[position]
+        if type(value) is not type(stored):
+            preferred = _representative_rank(value) < _representative_rank(
+                stored
+            )
+        else:
+            preferred = isinstance(value, (Decimal, complex)) and _form_rank(
+                value
+            ) < _form_rank(stored)
+        if preferred:
+            categories[position] = value
+
+
+def _representative_rank(value: object) -> tuple[bool, str, str]:
+    kind = type(value)
+    return (
+        not isinstance(value, Integral),
+        kind.__module__,
+        kind.__qualname__,
+    )
+
+
+def _form_rank(value: object) -> tuple[int, str]:
+    form = repr(value)
+    return len(form), form
+
+
+def _by_repr(group: list[object]) -> list[object]:
+    """Order values by ``repr``, or keep their order if that raises.
+
+    Args:
+        group: Distinct values of one type.
+
+    Returns:
+        The values in the order of their ``repr``, or ``group`` itself if any
+        ``repr`` raises an exception.
+    """
+    try:
+        return sorted(group, key=repr)
+    except Exception:
+        return group
+
+
+def _canonical_order(categories: list[object]) -> list[object]:
+    """Order distinct categories independently of the training rows.
+
+    C5.0 can build a different classifier when the same discrete values are
+    declared in another order, so the declared order must not depend on the
+    order of the rows. Values are grouped by type, with types ordered by module
+    and qualified name, and sorted within each type. Real numbers other than
+    `bool` form one group, ordered by exact value, because they match by value.
+    Every other type is its own group, so `Decimal(1)` and `1` sort in
+    different groups. The scalars of ``numpy.datetime64`` and
+    ``numpy.timedelta64`` are sorted by unit, step, and count, which never
+    compares two units. Values of any other type are put in the order of their
+    ``repr`` first, so that a type with only a partial order, such as
+    ``frozenset``, sorts the same way for every row order. Values whose
+    comparison raises an exception keep their order of first occurrence.
+
+    Args:
+        categories: Distinct values for one categorical feature.
+
+    Returns:
+        Distinct values in the order used for encoding.
+    """
+    groups: dict[type[object], list[object]] = {}
+    for value in categories:
+        groups.setdefault(_category_group(value), []).append(value)
+    ordered: list[object] = []
+    for kind in sorted(
+        groups, key=lambda kind: (kind.__module__, kind.__qualname__)
+    ):
+        group = groups[kind]
+        if issubclass(kind, (np.datetime64, np.timedelta64)):
+            ordered.extend(sorted(group, key=_time_order))
+            continue
+        # Sorting is a best-effort normalization, and a type's comparison may
+        # raise any exception: TypeError, ArithmeticError as
+        # decimal.InvalidOperation does, or ValueError as pandas 2.2 does for
+        # Period values of different frequencies. Any failure means that the
+        # group cannot be sorted, so it keeps its order of first occurrence.
+        # A type whose comparison is only a partial order, such as frozenset,
+        # sorts without raising but leaves incomparable values in input order,
+        # so start from an order that does not depend on the rows.
+        with contextlib.suppress(Exception):
+            if kind is float:
+                group = sorted(group, key=_real_identity)
+            else:
+                group = sorted(cast(list[Any], _by_repr(group)))
+        ordered.extend(group)
+    return ordered
+
+
+def _continuous_array(
+    column: Array,
+    feature_index: int,
+    first_row: int = 0,
+) -> NDArray[np.float64]:
+    """Convert a numeric column to the native dense input dtype.
+
+    Test the native float64-to-float32 rounding for overflow, then inspect the
+    original value to distinguish an infinity from a finite value that
+    overflowed in either cast. Underflow is allowed and NaNs represent missing
+    values, including signaling NaNs that a cast may quiet. Prediction
+    supplies the first row of each batch.
+
+    Args:
+        column: Input column to encode.
+        feature_index: Column index used in diagnostics.
+        first_row: Original index of the first row in this batch.
+
+    Returns:
+        Dense floating-point values in input order.
+
+    Raises:
+        ValueError: A continuous value lies outside the native numeric range.
+    """  # noqa: DOC503
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+        values = np.asarray(column, dtype=np.float64)
+        narrowed = values.astype(np.float32)
+    bad = np.flatnonzero(np.isinf(narrowed))
+    if bad.size:
+        position = int(bad[0])
+        raise _continuous_range_error(
+            feature_index,
+            first_row + position,
+            nonfinite=bool(np.isinf(column[position])),
+        )
+    return values
+
+
+def _continuous_range_error(
+    feature_index: int,
+    position: int,
+    *,
+    nonfinite: bool = False,
+) -> ValueError:
+    description = (
+        "a non-finite value"
+        if nonfinite
+        else "a value outside the single-precision range"
+    )
+    return ValueError(
+        f"feature {feature_index} contains {description} in row {position}"
+    )
+
+
+def _validate_continuous(column: Array, feature_index: int) -> None:
+    if column.dtype.kind in "iuf":
+        _continuous_array(column, feature_index)
+        return
+    for position, value in enumerate(column):
+        _continuous_value(value, feature_index, position)
+
+
+def _encode_category(
+    feature: FeatureSchema,
+    raw_value: object,
+    feature_index: int,
+    unknown_categories: UnknownCategoryPolicy,
+) -> float:
+    if _is_missing(raw_value):
+        return math.nan
+
+    value = _normalize_scalar(raw_value)
+    value_index = feature.lookup.get(_category_key(value, feature_index))
+    if value_index is not None:
+        return float(value_index)
+    if unknown_categories == "missing":
+        return math.nan
+    raise ValueError(
+        f"X contains unseen category {value!r} in feature {feature_index}"
+    )
+
+
+def _continuous_value(
+    value: object,
+    feature_index: int,
+    position: int,
+) -> float:
+    if _is_missing(value):
+        return math.nan
+    value = _normalize_scalar(value)
+    if not is_real_number(value):
+        raise TypeError(
+            f"feature {feature_index} is continuous but contains {value!r}"
+        )
+    try:
+        result = float(cast(Real, value))
+    except OverflowError:
+        raise _continuous_range_error(feature_index, position) from None
+    if not math.isfinite(result):
+        # A wide NumPy scalar can round to infinity during float().
+        nonfinite = not (isinstance(value, np.floating) and np.isfinite(value))
+        raise _continuous_range_error(
+            feature_index, position, nonfinite=nonfinite
+        )
+    with np.errstate(over="ignore", under="ignore"):
+        beyond_single = bool(np.isinf(np.float32(result)))
+    if beyond_single:
+        raise _continuous_range_error(feature_index, position)
+    return result
+
+
+def _category_key(value: object, feature_index: int) -> CategoryKey:
+    try:
+        hash(value)
+    except TypeError as exc:
+        raise TypeError(
+            f"categorical feature {feature_index} contains unhashable "
+            f"value {value!r}"
+        ) from exc
+    if isinstance(value, (np.datetime64, np.timedelta64)):
+        return _category_group(value), _time_identity(value)
+    if is_real_number(value):
+        return float, _real_identity(value)
+    return _category_group(value), value
+
+
+def _real_identity(value: object) -> float | Fraction:
+    """Return an object that is equal and hashes equally for equal reals.
+
+    Python's ``int``, ``float``, and ``Fraction`` already compare and hash by
+    exact value, and ``_normalize_scalar`` converts every other NumPy scalar to
+    one of them. ``numpy.longdouble`` stays. It compares with a ``float``
+    exactly, but it compares with an ``int`` after narrowing the ``int`` to a
+    long double, which loses digits only beyond the mantissa, and it hashes as
+    the ``float`` that it narrows to. A finite long double therefore becomes
+    the ``float`` of the same value when one exists, and otherwise the
+    ``Fraction`` of its exact ratio. Both hash as the equal ``int`` does. An
+    infinity becomes ``float`` infinity.
+
+    Args:
+        value: Real number from ``_normalize_scalar``.
+
+    Returns:
+        The value itself, or its exact ``float`` or ``Fraction`` form for a
+        ``numpy.longdouble``.
+    """
+    if not isinstance(value, np.floating):
+        return cast(float, value)
+    if not np.isfinite(value):
+        return float(value)
+    with np.errstate(over="ignore"):
+        narrow = float(value)
+    if math.isfinite(narrow) and np.longdouble(narrow) == value:
+        return narrow
+    return Fraction(*value.as_integer_ratio())
+
+
+# NumPy's order of the units of dates and durations, from the coarsest to the
+# finest.
+_TIME_UNIT_ORDER = {
+    unit: rank
+    for rank, unit in enumerate(
+        ("Y", "M", "W", "D", "h", "m", "s", "ms", "us", "ns", "ps", "fs", "as")
+    )
+}
+
+
+def _time_identity(
+    value: np.datetime64 | np.timedelta64,
+) -> tuple[str, int, int]:
+    """Return the unit, the step, and the count of a NumPy time scalar.
+
+    The category of a scalar is its unit and step together with its count in
+    them. NumPy compares and hashes equal values of different units differently
+    across the releases that the package supports, so the estimator never asks
+    it to. Equal values of two units are two categories.
+
+    Args:
+        value: Value to convert or inspect.
+
+    Returns:
+        NumPy unit name, step size, and underlying integer count.
+    """
+    unit, step = np.datetime_data(value.dtype)
+    return unit, step, int(value.view("i8"))
+
+
+def _time_order(value: Any) -> tuple[int, int, int]:
+    unit, step, count = _time_identity(value)
+    return _TIME_UNIT_ORDER[unit], step, count
+
+
+def _category_group(value: object) -> type[object]:
+    # Real numbers other than bool match by value, whatever their type, so that
+    # 1 and 1.0 are one category as they are for scikit-learn. A float32 value
+    # equals only the double with the same value.
+    if is_real_number(value):
+        return float
+    return type(value)
+
+
+def is_real_number(value: object) -> bool:
+    """Return whether ``value`` is a real number that is not a duration.
+
+    ``numpy.timedelta64`` is registered as an integer, but it is a duration, so
+    it is categorical like ``datetime.timedelta``.
+
+    Args:
+        value: Value to convert or inspect.
+
+    Returns:
+        True for an accepted real scalar.
+    """
+    return isinstance(value, Real) and not isinstance(
+        value, (bool, np.bool_, np.timedelta64)
+    )
+
+
+# The units in which NumPy converts a date or duration to ``int`` when it
+# converts to ``object``, so that ``item()`` and ``astype(object)`` lose the
+# type. The other units become ``datetime.date``, ``datetime.datetime``, and
+# ``datetime.timedelta``. A duration in years or months has no
+# ``datetime.timedelta``, so it becomes an ``int`` too.
+_INTEGER_TIME_UNITS: dict[str, frozenset[str]] = {
+    "M": frozenset({"ns", "ps", "fs", "as"}),
+    "m": frozenset({"Y", "M", "ns", "ps", "fs", "as"}),
+}
+
+
+def is_integer_time_dtype(dtype: np.dtype[Any]) -> bool:
+    """Return whether NumPy converts ``dtype`` to ``int`` objects.
+
+    This holds for ``datetime64`` in nanoseconds and finer, and for
+    ``timedelta64`` in nanoseconds and finer, years, and months. The estimator
+    keeps such values as ``numpy.datetime64`` and ``numpy.timedelta64``
+    scalars, so that the feature stays categorical.
+
+    Args:
+        dtype: NumPy dtype to inspect.
+
+    Returns:
+        True when object conversion would lose the time scalar type.
+    """
+    units = _INTEGER_TIME_UNITS.get(dtype.kind)
+    return units is not None and np.datetime_data(dtype)[0] in units
+
+
+def _normalize_scalar(value: object) -> object:
+    if isinstance(value, (np.datetime64, np.timedelta64)) and (
+        is_integer_time_dtype(value.dtype)
+    ):
+        # item() would return an int, which makes the value continuous.
+        return value
+    return value.item() if isinstance(value, np.generic) else value
+
+
+def _is_missing(value: object) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, Decimal):
+        # np.isnan() rejects Decimal. is_nan() is true for quiet and signaling
+        # NaNs, and unlike a comparison it does not raise for either.
+        return value.is_nan()
+    try:
+        missing = np.isnan(cast(Any, value))
+    except (TypeError, ValueError):
+        return False
+    return isinstance(missing, (bool, np.bool_)) and bool(missing)
+
+
+def _format_number(value: float | np.floating[Any]) -> str:
+    return format(float(value), ".17g")
+
+
+def _class_token(index: int) -> str:
+    return f"class_{index}"
+
+
+def _category_token(index: int) -> str:
+    return f"value_{index}"
