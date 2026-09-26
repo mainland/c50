@@ -65,34 +65,34 @@ void PrintConfusionMatrix(c50_context *Context, CaseNo *ConfusionMat)
 
     /*  Print the heading, then each row  */
 
-    fprintf(Of, "\n\n\t");
+    c50_diagnostic_printf(Context->io.output, "\n\n\t");
     ForEach(Col, 1, Context->schema.max_class)
     {
-	fprintf(Of, "%*s(%c)", EntryWidth-3, " ", 'a' + Col-1);
+	c50_diagnostic_printf(Context->io.output, "%*s(%c)", EntryWidth-3, " ", 'a' + Col-1);
     }
 
-    fprintf(Of, "    <-" T_classified_as "\n\t");
+    c50_diagnostic_printf(Context->io.output, "    <-" T_classified_as "\n\t");
     ForEach(Col, 1, Context->schema.max_class)
     {
-	fprintf(Of, "%*.*s", EntryWidth, EntryWidth-2, "----------");
+	c50_diagnostic_printf(Context->io.output, "%*.*s", EntryWidth, EntryWidth-2, "----------");
     }
-    fprintf(Of, "\n");
+    c50_diagnostic_printf(Context->io.output, "\n");
 
     ForEach(Row, 1, Context->schema.max_class)
     {
-	fprintf(Of, "\t");
+	c50_diagnostic_printf(Context->io.output, "\t");
 	ForEach(Col, 1, Context->schema.max_class)
 	{
 	    if ( (Entry = ConfusionMat[Row*(Context->schema.max_class+1) + Col]) )
 	    {
-		fprintf(Of, " %*d", EntryWidth-1, Entry);
+		c50_diagnostic_printf(Context->io.output, " %*d", EntryWidth-1, Entry);
 	    }
 	    else
 	    {
-		fprintf(Of, "%*s", EntryWidth, " ");
+		c50_diagnostic_printf(Context->io.output, "%*s", EntryWidth, " ");
 	    }
 	}
-	fprintf(Of, "    (%c): " T_class " %s\n", 'a' + Row-1, Context->schema.class_names[Row]);
+	c50_diagnostic_printf(Context->io.output, "    (%c): " T_class " %s\n", 'a' + Row-1, Context->schema.class_names[Row]);
     }
 }
 
@@ -128,7 +128,7 @@ void PrintErrorBreakdown(c50_context *Context, CaseNo *ConfusionMat)
 
 	EntryWidth = Max(EntryWidth, TruePos[Row] + FalseNeg[Row]);
 	NameWidth = strlen(Context->schema.class_names[Row]);
-	if ( NameWidth > INT_MAX ) Error(LONGNAME, "", "");
+	if ( NameWidth > INT_MAX ) Error(Context, LONGNAME, "", "");
 	ClassWidth = Max(ClassWidth, (int) NameWidth);
     }
 
@@ -136,7 +136,7 @@ void PrintErrorBreakdown(c50_context *Context, CaseNo *ConfusionMat)
 
     /*  Print heading (tricky spacing) */
 
-    fprintf(Of, "\n\n\t  %-*s %*s %*s %*s\n\t  %*s %*s %*s %*s\n",
+    c50_diagnostic_printf(Context->io.output, "\n\n\t  %-*s %*s %*s %*s\n\t  %*s %*s %*s %*s\n",
 		ClassWidth, "Class",
 		EntryWidth, "Cases",
 		EntryWidth, "False",
@@ -145,7 +145,7 @@ void PrintErrorBreakdown(c50_context *Context, CaseNo *ConfusionMat)
 		EntryWidth, "",
 		EntryWidth, "Pos",
 		EntryWidth, "Neg");
-    fprintf(Of, "\t  %-*s %*s %*s %*s\n",
+    c50_diagnostic_printf(Context->io.output, "\t  %-*s %*s %*s %*s\n",
 		ClassWidth, "-----",
 		EntryWidth, "-----",
 		EntryWidth, "-----",
@@ -153,7 +153,7 @@ void PrintErrorBreakdown(c50_context *Context, CaseNo *ConfusionMat)
 
     ForEach(Row, 1, Context->schema.max_class)
     {
-	fprintf(Of, "\t  %-*s %*d %*d %*d\n",
+	c50_diagnostic_printf(Context->io.output, "\t  %-*s %*d %*d %*d\n",
 		ClassWidth, Context->schema.class_names[Row],
 		EntryWidth, TruePos[Row] + FalseNeg[Row],
 		EntryWidth, FalsePos[Row],
@@ -189,11 +189,11 @@ void PrintUsageInfo(c50_context *Context, CaseNo *Usage)
 
 	if ( First )
 	{
-	    fprintf(Of, T_Usage);
+	    c50_diagnostic_printf(Context->io.output, T_Usage);
 	    First = false;
 	}
 
-	fprintf(Of, "\t%7d%%  %s\n",
+	c50_diagnostic_printf(Context->io.output, "\t%7d%%  %s\n",
 	    (int) ((100 * Usage[Best]) / Tests + 0.5), Context->schema.attribute_names[Best]);
 
 	Usage[Best] = 0;
