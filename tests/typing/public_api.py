@@ -5,10 +5,15 @@ from __future__ import annotations
 from typing import assert_type
 
 import c50
+import numpy as np
 
 options = c50.Options()
 assert_type(options.trials, int)
 assert_type(options.confidence_factor, float)
+# The counts accept any object with __index__, which includes NumPy integers.
+options.trials = np.int64(2)
+options.random_seed = np.int64(7)
+assert_type(options.random_seed, int)
 
 model = c50.train(
     "no, yes.\n\nvalue: continuous.\n",
@@ -16,6 +21,14 @@ model = c50.train(
     options=options,
 )
 assert_type(model, c50.Model)
+assert_type(
+    c50.train(
+        "no, yes.\n\nvalue: continuous.\n",
+        "0, no\n1, yes\n",
+        split_workers=np.int64(1),
+    ),
+    c50.Model,
+)
 assert_type(model.predict("0, ?\n"), list[str])
 assert_type(model.predict_scores("0, ?\n"), list[list[float]])
 

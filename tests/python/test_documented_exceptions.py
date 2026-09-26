@@ -15,8 +15,10 @@ import ast
 import inspect
 import re
 from pathlib import Path
+from typing import Any
 
 import c50
+import numpy as np
 import pytest
 
 ROOT = Path(__file__).parents[2]
@@ -97,3 +99,21 @@ def test_stub_lists_the_exceptions_of_the_runtime_docstring(name: str) -> None:
     assert raised_names(stub_docstring(name)) == raised_names(
         runtime_docstring(name)
     )
+
+
+TRAINERS = ["train", "train_dense", "Model.train", "Model.train_dense"]
+
+
+@pytest.mark.parametrize("name", TRAINERS)
+def test_training_docstrings_list_the_type_error(name: str) -> None:
+    assert "TypeError" in raised_names(runtime_docstring(name))
+
+
+def test_an_unsuitable_worker_count_raises_type_error() -> None:
+    values = np.arange(6, dtype=np.float64).reshape(6, 1)
+    classes = np.array([0, 0, 0, 1, 1, 1])
+    workers: Any = True
+    with pytest.raises(TypeError):
+        c50.train(NAMES, DATA, split_workers=workers)
+    with pytest.raises(TypeError):
+        c50.train_dense(NAMES, values, classes, split_workers=workers)

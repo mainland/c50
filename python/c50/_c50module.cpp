@@ -53,6 +53,176 @@ private:
     array_type array_;
 };
 
+// The worker count of a training call. The converter accepts a count, as the
+// c50 package documents, and rejects anything else with TypeError. A number
+// that does not fit the native type raises a ValueError that names the
+// argument. The native context checks the supported range.
+class worker_count_argument
+{
+public:
+    worker_count_argument() = default;
+    explicit worker_count_argument(unsigned count) noexcept : count_(count) {}
+
+    unsigned count() const noexcept { return count_; }
+
+private:
+    unsigned count_ = 1;
+};
+
+// Whether the object is a bool or a NumPy boolean, which no count argument
+// accepts. NumPy 1.26 to 2.2 define np.bool_.__index__ with a deprecation, so
+// the type decides, not the missing method. An int that is not a bool cannot
+// be a numpy.bool_, so it returns before the lookup, which would run the
+// deferred import of a lazily loaded NumPy. For any other object, the lookup
+// does not import NumPy by itself: an object of numpy.bool_ exists only when
+// the module is already loaded. A missing module or attribute means that no
+// such object exists. Any other error, such as one that the object's __class__
+// raises, propagates.
+bool is_bool_like(const py::handle &source)
+{
+    if ( PyBool_Check(source.ptr()) )
+    {
+        return true;
+    }
+    if ( PyLong_Check(source.ptr()) )
+    {
+        return false;
+    }
+    const py::object numpy = py::reinterpret_steal<py::object>(
+        PyImport_GetModule(py::str("numpy").ptr()));
+    if ( !numpy )
+    {
+        if ( PyErr_Occurred() )
+        {
+            throw py::error_already_set();
+        }
+        return false;
+    }
+    const py::object bool_type =
+        py::reinterpret_steal<py::object>(
+            PyObject_GetAttrString(numpy.ptr(), "bool_"));
+    if ( !bool_type )
+    {
+        if ( PyErr_ExceptionMatches(PyExc_AttributeError) )
+        {
+            PyErr_Clear();
+            return false;
+        }
+        throw py::error_already_set();
+    }
+    const int found = PyObject_IsInstance(source.ptr(), bool_type.ptr());
+    if ( found < 0 )
+    {
+        throw py::error_already_set();
+    }
+    return found == 1;
+}
+
+// Why a count argument is not an integer.
+enum class count_problem
+{
+    none,
+    boolean,
+    not_an_index,
+};
+
+// The one place that decides which objects every count argument accepts: the
+// objects with __index__, except a bool or a NumPy boolean. The rule is in the
+// documentation of the c50 package. Return the object as a Python int, or a
+// null object and the reason when the argument is unsuitable. An exception
+// that the checks or __index__ raise propagates.
+py::object count_index(const py::handle &source, count_problem &problem)
+{
+    problem = count_problem::none;
+    if ( is_bool_like(source) )
+    {
+        problem = count_problem::boolean;
+        return py::object();
+    }
+    if ( !PyIndex_Check(source.ptr()) )
+    {
+        problem = count_problem::not_an_index;
+        return py::object();
+    }
+    py::object number =
+        py::reinterpret_steal<py::object>(PyNumber_Index(source.ptr()));
+    if ( !number )
+    {
+        throw py::error_already_set();
+    }
+    return number;
+}
+
+// The TypeError for an unsuitable count argument.
+[[noreturn]] void reject_count(
+    const py::handle &source, const std::string &field, count_problem problem)
+{
+    if ( problem == count_problem::boolean )
+    {
+        throw py::type_error(field + " must not be a bool");
+    }
+    throw py::type_error(
+        field + " must be an integer, not " +
+        std::string(py::str(py::type::of(source).attr("__name__"))));
+}
+
+// Convert an int that count_index returned to unsigned, or raise ValueError
+// that names the field when the value does not fit. Python raises ValueError
+// or OverflowError for such a value, never pybind11's TypeError for an
+// unsuitable argument.
+unsigned fit_unsigned(const py::object &number, const char *field)
+{
+    const unsigned long long value = PyLong_AsUnsignedLongLong(number.ptr());
+    if ( value == static_cast<unsigned long long>(-1) && PyErr_Occurred() )
+    {
+        PyErr_Clear();
+        throw py::value_error(
+            std::string(field) + " does not fit an unsigned integer");
+    }
+    if ( value > std::numeric_limits<unsigned>::max() )
+    {
+        throw py::value_error(
+            std::string(field) + " does not fit an unsigned integer");
+    }
+    return static_cast<unsigned>(value);
+}
+
+// Convert a count to unsigned, or raise TypeError for an unsuitable argument
+// and ValueError when the value does not fit.
+unsigned checked_unsigned(const py::handle &source, const char *field)
+{
+    count_problem problem;
+    const py::object number = count_index(source, problem);
+    if ( !number )
+    {
+        reject_count(source, field, problem);
+    }
+    return fit_unsigned(number, field);
+}
+
+// Convert an int or float to double, or raise TypeError for a bool or a NumPy
+// boolean and ValueError that names the field when an int is too large for a
+// double.
+double checked_double(const py::handle &source, const char *field)
+{
+    if ( is_bool_like(source) )
+    {
+        throw py::type_error(std::string(field) + " must not be a bool");
+    }
+    const double value = PyFloat_AsDouble(source.ptr());
+    if ( value == -1.0 && PyErr_Occurred() )
+    {
+        if ( PyErr_ExceptionMatches(PyExc_OverflowError) )
+        {
+            PyErr_Clear();
+            throw py::value_error(
+                std::string(field) + " is too large for a float");
+        }
+        throw py::error_already_set();
+    }
+    return value;
+}
+
 // Convert with NumPy, as the converting pass of an array_t parameter does, but
 // keep the Python error. pybind11 clears the error of a failed conversion, so
 // the caller could neither say why it failed nor tell a MemoryError or a
@@ -138,6 +308,28 @@ struct type_caster<training_matrix>
     }
 };
 
+// Accept a count (see count_index), and raise ValueError when the value does
+// not fit unsigned. Reject any other object with pybind11's TypeError for an
+// unsuitable argument, as the max_tree_depth caster does.
+template <>
+struct type_caster<worker_count_argument>
+{
+    PYBIND11_TYPE_CASTER(
+        worker_count_argument, const_name("typing.SupportsIndex"));
+
+    bool load(handle source, bool)
+    {
+        count_problem problem;
+        const object number = count_index(source, problem);
+        if ( !number )
+        {
+            return false;
+        }
+        value = worker_count_argument(fit_unsigned(number, "split_workers"));
+        return true;
+    }
+};
+
 } // namespace pybind11::detail
 
 namespace
@@ -165,7 +357,8 @@ Returns:
 
 Raises:
     ValueError: If an option, the schema, the data, or the costs are
-        invalid.
+        invalid, or ``split_workers`` does not fit an unsigned integer.
+    TypeError: If ``split_workers`` is not an integer or is a bool.
     C50Error: If the schema uses a feature that the library does not
         support.
     MemoryError: If memory is exhausted.
@@ -227,7 +420,9 @@ Raises:
     ValueError: If an array has the wrong shape or dtype, ``values`` cannot be
         converted to a float64 array (the error chains the cause), the row
         counts differ, a class index or a value is out of range, or an option,
-        the schema, or the costs are invalid.
+        the schema, or the costs are invalid, or ``split_workers`` does not fit
+        an unsigned integer.
+    TypeError: If ``split_workers`` is not an integer or is a bool.
     C50Error: If the schema has an implicit, ignored, label, date, time, or
         timestamp attribute, a class attribute, or a discrete attribute
         without explicit values, which dense data does not support. The
@@ -431,13 +626,13 @@ public:
                               c50::model_kind kind,
                               c50::options options,
                               const std::string &costs,
-                              unsigned int split_workers)
+                              const worker_count_argument &split_workers)
     {
         // The options are a copy. A reference would point into the Python
         // Options object, which another thread can change while the GIL is
         // released.
         c50::context context;
-        context.split_workers(split_workers);
+        context.split_workers(split_workers.count());
         py::gil_scoped_release release;
         return python_model(c50::model::train(
             context, kind, names, training_data, options, costs));
@@ -449,7 +644,7 @@ public:
                                     c50::model_kind kind,
                                     c50::options options,
                                     const std::string &costs,
-                                    unsigned int split_workers)
+                                    const worker_count_argument &split_workers)
     {
         const dense_values<double> &values = matrix.array();
         if ( values.ndim() != 2 )
@@ -473,7 +668,7 @@ public:
             value_copy.data(), static_cast<std::size_t>(values.shape(0)),
             static_cast<std::size_t>(values.shape(1)), indices.data());
         c50::context context;
-        context.split_workers(split_workers);
+        context.split_workers(split_workers.count());
         py::gil_scoped_release release;
         return python_model(c50::model::train(
             context, kind, names, dataset, options, costs));
@@ -687,12 +882,17 @@ GIL while training, loading, or predicting.
 
     py::class_<c50::options> options_type(
         module, "Options",
-        "Mutable classifier-construction options. Values are validated when "
-        "training begins.");
+        "Mutable classifier-construction options. Assigning a number that the "
+        "native type cannot hold raises ValueError. Training checks the "
+        "documented ranges.");
     options_type
         .def(py::init<>(), "Construct deterministic single-tree defaults.")
-        .def_readwrite(
-            "trials", &c50::options::trials,
+        .def_property(
+            "trials",
+            [](const c50::options &options) { return options.trials; },
+            [](c50::options &options, const py::object &value) {
+                options.trials = checked_unsigned(value, "options.trials");
+            },
             "Number of classifiers to construct, from 1 through 1000.");
     def_bool_option(
         options_type, "subset_splits", &c50::options::subset_splits,
@@ -711,19 +911,44 @@ GIL while training, loading, or predicting.
         options_type, "ignore_costs", &c50::options::ignore_costs,
         "Whether training ignores supplied misclassification costs.");
     options_type
-        .def_readwrite(
-            "minimum_cases", &c50::options::minimum_cases,
+        .def_property(
+            "minimum_cases",
+            [](const c50::options &options) {
+                return options.minimum_cases;
+            },
+            [](c50::options &options, const py::object &value) {
+                options.minimum_cases =
+                    checked_double(value, "options.minimum_cases");
+            },
             "Minimum cases represented by two branches, from 1 through "
             "1000000.")
-        .def_readwrite(
-            "confidence_factor", &c50::options::confidence_factor,
+        .def_property(
+            "confidence_factor",
+            [](const c50::options &options) {
+                return options.confidence_factor;
+            },
+            [](c50::options &options, const py::object &value) {
+                options.confidence_factor =
+                    checked_double(value, "options.confidence_factor");
+            },
             "Pruning confidence factor expressed as a fraction in [0, 1].")
-        .def_readwrite(
-            "sample_fraction", &c50::options::sample_fraction,
+        .def_property(
+            "sample_fraction",
+            [](const c50::options &options) {
+                return options.sample_fraction;
+            },
+            [](c50::options &options, const py::object &value) {
+                options.sample_fraction =
+                    checked_double(value, "options.sample_fraction");
+            },
             "Training sample fraction in [0, 0.999], or zero for no "
             "sampling.")
-        .def_readwrite(
-            "random_seed", &c50::options::random_seed,
+        .def_property(
+            "random_seed",
+            [](const c50::options &options) { return options.random_seed; },
+            [](c50::options &options, const py::object &value) {
+                options.random_seed = checked_unsigned(value, "options.random_seed");
+            },
             "Sampling seed in the range 0 through 4095.");
 
     py::class_<c50::predictions>(

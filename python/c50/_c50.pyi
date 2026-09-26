@@ -1,5 +1,5 @@
 import enum
-from typing import Any, final
+from typing import Any, SupportsIndex, final
 
 import numpy as np
 from numpy.typing import NDArray
@@ -17,7 +17,10 @@ class ModelKind(enum.IntEnum):
 @final
 class Options:
     def __init__(self) -> None: ...
-    trials: int
+    @property
+    def trials(self) -> int: ...
+    @trials.setter
+    def trials(self, value: SupportsIndex) -> None: ...
     subset_splits: bool
     winnow: bool
     global_pruning: bool
@@ -26,7 +29,10 @@ class Options:
     minimum_cases: float
     confidence_factor: float
     sample_fraction: float
-    random_seed: int
+    @property
+    def random_seed(self) -> int: ...
+    @random_seed.setter
+    def random_seed(self, value: SupportsIndex) -> None: ...
 
 @final
 class Predictions:
@@ -51,7 +57,7 @@ class Model:
         kind: ModelKind = ModelKind.TREE,
         options: Options = ...,
         costs: str = "",
-        split_workers: int = 1,
+        split_workers: SupportsIndex = 1,
     ) -> Model: ...
     @staticmethod
     def train_dense(
@@ -61,7 +67,7 @@ class Model:
         kind: ModelKind = ModelKind.TREE,
         options: Options = ...,
         costs: str = "",
-        split_workers: int = 1,
+        split_workers: SupportsIndex = 1,
     ) -> Model: ...
     @staticmethod
     def load(
@@ -113,7 +119,7 @@ def train(
     kind: ModelKind = ModelKind.TREE,
     options: Options = ...,
     costs: str = "",
-    split_workers: int = 1,
+    split_workers: SupportsIndex = 1,
 ) -> Model: ...
 def train_dense(
     names: str,
@@ -122,7 +128,7 @@ def train_dense(
     kind: ModelKind = ModelKind.TREE,
     options: Options = ...,
     costs: str = "",
-    split_workers: int = 1,
+    split_workers: SupportsIndex = 1,
 ) -> Model: ...
 def load(
     names: str,

@@ -5,6 +5,9 @@ from __future__ import annotations
 import pickle
 import warnings
 from collections.abc import Callable
+from decimal import Decimal
+from fractions import Fraction
+from typing import Any
 
 import c50
 import numpy as np
@@ -212,6 +215,135 @@ def test_empty_prediction_batch() -> None:
     assert model.predict("") == []
     assert model.predict_scores("") == []
     assert len(model.predict_details("")) == 0
+
+
+_TRAIN_CALLS: dict[str, Callable[[Any], c50.Model]] = {
+    "train": lambda w: c50.train(NAMES, TRAINING, split_workers=w),
+    "train_dense": lambda w: c50.train_dense(
+        NAMES, DENSE_TRAINING, DENSE_CLASSES, split_workers=w
+    ),
+    "Model.train": lambda w: c50.Model.train(NAMES, TRAINING, split_workers=w),
+    "Model.train_dense": lambda w: c50.Model.train_dense(
+        NAMES, DENSE_TRAINING, DENSE_CLASSES, split_workers=w
+    ),
+}
+
+
+@pytest.mark.parametrize("call", sorted(_TRAIN_CALLS))
+@pytest.mark.parametrize("workers", [-1, 2**32, 2**64, 0, 9])
+def test_split_workers_out_of_range_is_value_error(
+    call: str, workers: int
+) -> None:
+    with pytest.raises(ValueError, match=r"split_workers|split worker"):
+        _TRAIN_CALLS[call](workers)
+
+
+_NOT_COUNTS = [
+    True,
+    np.True_,
+    Fraction(3, 1),
+    Decimal(3),
+    1.5,
+    "2",
+    None,
+]
+
+
+@pytest.mark.parametrize("call", sorted(_TRAIN_CALLS))
+@pytest.mark.parametrize(
+    "workers", _NOT_COUNTS, ids=lambda value: type(value).__name__
+)
+def test_split_workers_of_the_wrong_type_is_type_error(
+    call: str, workers: object
+) -> None:
+    with pytest.raises(TypeError):
+        _TRAIN_CALLS[call](workers)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("trials", -1),
+        ("trials", 2**32),
+        ("random_seed", -1),
+        ("random_seed", 2**32),
+        ("minimum_cases", 10**400),
+        ("confidence_factor", 10**400),
+        ("sample_fraction", -(10**400)),
+    ],
+    ids=lambda value: "huge" if value in (10**400, -(10**400)) else str(value),
+)
+def test_options_setters_name_the_field_of_an_unrepresentable_number(
+    field: str, value: int
+) -> None:
+    options = c50.Options()
+    before = getattr(options, field)
+
+    with pytest.raises(ValueError, match=field):
+        setattr(options, field, value)
+    assert getattr(options, field) == before
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("trials", 1.5),
+        ("trials", "2"),
+        ("random_seed", None),
+        ("minimum_cases", "2"),
+        ("confidence_factor", None),
+        ("sample_fraction", "0"),
+    ],
+)
+def test_options_setters_reject_other_types(field: str, value: object) -> None:
+    with pytest.raises(TypeError):
+        setattr(c50.Options(), field, value)
+
+
+@pytest.mark.parametrize("field", ["trials", "random_seed"])
+@pytest.mark.parametrize(
+    "value",
+    [True, np.True_, Fraction(3, 1), Decimal(3)],
+    ids=lambda value: type(value).__name__,
+)
+def test_options_counts_reject_bool_and_non_index_numbers(
+    field: str, value: object
+) -> None:
+    options = c50.Options()
+    before = getattr(options, field)
+
+    with pytest.raises(TypeError):
+        setattr(options, field, value)
+    assert getattr(options, field) == before
+
+
+@pytest.mark.parametrize("call", sorted(_TRAIN_CALLS))
+def test_split_workers_accepts_numpy_integers(call: str) -> None:
+    assert without_date(
+        _TRAIN_CALLS[call](np.int64(2)).serialized_data
+    ) == without_date(_TRAIN_CALLS[call](2).serialized_data)
+
+
+@pytest.mark.parametrize("field", ["trials", "random_seed"])
+def test_options_counts_accept_numpy_integers(field: str) -> None:
+    options = c50.Options()
+    setattr(options, field, np.int64(2))
+    assert getattr(options, field) == 2
+
+
+def test_options_setters_accept_in_range_numbers() -> None:
+    options = c50.Options()
+    options.trials = 2**32 - 1
+    options.random_seed = np.int64(7)  # type: ignore[assignment]
+    options.minimum_cases = 3
+    options.confidence_factor = np.float32(0.5)  # type: ignore[assignment]
+    options.sample_fraction = 0.5
+
+    assert options.trials == 2**32 - 1
+    assert options.random_seed == 7
+    assert options.minimum_cases == 3.0
+    assert options.confidence_factor == 0.5
+    assert options.sample_fraction == 0.5
 
 
 @pytest.mark.parametrize("factory", [c50.train_dense, c50.Model.train_dense])
