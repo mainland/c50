@@ -343,6 +343,12 @@ if(BUILD_TESTING)
     add_test(NAME operation-state COMMAND c50_operation_state)
     add_test(NAME cpp-contracts COMMAND c50_cpp_contracts)
     add_test(NAME sort-properties COMMAND c50_sort_properties)
+    add_test(
+        NAME parallel-workload-equivalence
+        COMMAND ${C50_TEST_SHELL_COMMAND}
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_parallel_workload.sh"
+                "$<TARGET_FILE:c50_parallel_workload>"
+    )
     if(NOT C50_ENABLE_SANITIZERS AND NOT C50_ENABLE_THREAD_SANITIZER)
         add_test(
             NAME install-consumer
