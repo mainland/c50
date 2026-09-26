@@ -396,8 +396,12 @@ def _canonical_order(categories: list[object]) -> list[object]:
     and qualified name, and sorted within each type. Real numbers other than
     `bool` form one group, ordered by exact value, because they match by value.
     Every other type is its own group, so `Decimal(1)` and `1` sort in
-    different groups. Values of a type that cannot be sorted, because comparing
-    them raises an exception, keep their order of first occurrence.
+    different groups. The scalars of ``numpy.datetime64`` and
+    ``numpy.timedelta64`` are sorted by unit, step, and count, which never
+    compares two units. Values of any other type are put in the order of their
+    ``repr`` first, so that a type with only a partial order, such as
+    ``frozenset``, sorts the same way for every row order. Values whose
+    comparison raises an exception keep their order of first occurrence.
 
     Args:
         categories: Distinct values for one categorical feature.
@@ -413,6 +417,9 @@ def _canonical_order(categories: list[object]) -> list[object]:
         groups, key=lambda kind: (kind.__module__, kind.__qualname__)
     ):
         group = groups[kind]
+        if issubclass(kind, (np.datetime64, np.timedelta64)):
+            ordered.extend(sorted(group, key=_time_order))
+            continue
         # Sorting is a best-effort normalization, and a type's comparison may
         # raise any exception: TypeError, ArithmeticError as
         # decimal.InvalidOperation does, or ValueError as pandas 2.2 does for
@@ -549,6 +556,8 @@ def _category_key(value: object, feature_index: int) -> CategoryKey:
             f"categorical feature {feature_index} contains unhashable "
             f"value {value!r}"
         ) from exc
+    if isinstance(value, (np.datetime64, np.timedelta64)):
+        return _category_group(value), _time_identity(value)
     if _is_number(value):
         return float, _real_identity(value)
     return _category_group(value), value
@@ -585,6 +594,41 @@ def _real_identity(value: object) -> float | Fraction:
     return Fraction(*value.as_integer_ratio())
 
 
+# NumPy's order of the units of dates and durations, from the coarsest to the
+# finest.
+_TIME_UNIT_ORDER = {
+    unit: rank
+    for rank, unit in enumerate(
+        ("Y", "M", "W", "D", "h", "m", "s", "ms", "us", "ns", "ps", "fs", "as")
+    )
+}
+
+
+def _time_identity(
+    value: np.datetime64 | np.timedelta64,
+) -> tuple[str, int, int]:
+    """Return the unit, the step, and the count of a NumPy time scalar.
+
+    The category of a scalar is its unit and step together with its count in
+    them. NumPy compares and hashes equal values of different units differently
+    across the releases that the package supports, so the estimator never asks
+    it to. Equal values of two units are two categories.
+
+    Args:
+        value: Value to convert or inspect.
+
+    Returns:
+        NumPy unit name, step size, and underlying integer count.
+    """
+    unit, step = np.datetime_data(value.dtype)
+    return unit, step, int(value.view("i8"))
+
+
+def _time_order(value: Any) -> tuple[int, int, int]:
+    unit, step, count = _time_identity(value)
+    return _TIME_UNIT_ORDER[unit], step, count
+
+
 def _category_group(value: object) -> type[object]:
     # Real numbers other than bool match by value, whatever their type, so that
     # 1 and 1.0 are one category as they are for scikit-learn. A float32 value
@@ -611,7 +655,41 @@ def _is_number(value: object) -> bool:
     )
 
 
+# The units in which NumPy converts a date or duration to ``int`` when it
+# converts to ``object``, so that ``item()`` and ``astype(object)`` lose the
+# type. The other units become ``datetime.date``, ``datetime.datetime``, and
+# ``datetime.timedelta``. A duration in years or months has no
+# ``datetime.timedelta``, so it becomes an ``int`` too.
+_INTEGER_TIME_UNITS: dict[str, frozenset[str]] = {
+    "M": frozenset({"ns", "ps", "fs", "as"}),
+    "m": frozenset({"Y", "M", "ns", "ps", "fs", "as"}),
+}
+
+
+def is_integer_time_dtype(dtype: np.dtype[Any]) -> bool:
+    """Return whether NumPy converts ``dtype`` to ``int`` objects.
+
+    This holds for ``datetime64`` in nanoseconds and finer, and for
+    ``timedelta64`` in nanoseconds and finer, years, and months. The encoder
+    keeps such values as ``numpy.datetime64`` and ``numpy.timedelta64``
+    scalars, so that the feature stays categorical.
+
+    Args:
+        dtype: NumPy dtype to inspect.
+
+    Returns:
+        True when object conversion would lose the time scalar type.
+    """
+    units = _INTEGER_TIME_UNITS.get(dtype.kind)
+    return units is not None and np.datetime_data(dtype)[0] in units
+
+
 def _normalize_scalar(value: object) -> object:
+    if isinstance(value, (np.datetime64, np.timedelta64)) and (
+        is_integer_time_dtype(value.dtype)
+    ):
+        # item() would return an int, which makes the value continuous.
+        return value
     return value.item() if isinstance(value, np.generic) else value
 
 
