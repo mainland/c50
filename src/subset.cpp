@@ -71,8 +71,8 @@ void InitialiseBellNumbers(c50_context *Context)
 /*************************************************************************/
 /*									 */
 /*	Evaluate subsetting a discrete attribute and form the chosen	 */
-/*	subsets Subset[Att][], setting Subsets[Att] to the number of	 */
-/*	subsets, and the Info[] and Gain[] of a test on the attribute	 */
+/*	subsets Context->splits.subsets[Att][], setting Context->splits.subset_counts[Att] to the number of	 */
+/*	subsets, and the Context->splits.information[] and Context->splits.gain[] of a test on the attribute	 */
 /*									 */
 /*************************************************************************/
 

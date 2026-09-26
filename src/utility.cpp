@@ -904,9 +904,12 @@ void Cleanup(c50_context *Context)
     /*  Stuff from attribute winnowing  */
 
     FreeUnlessNil(Context->cases.saved_records);				Context->cases.saved_records = Nil;
-    FreeUnlessNil(Context->training.attribute_importance);				Context->training.attribute_importance = Nil;
-    FreeUnlessNil(Context->training.split_attributes);				Context->training.split_attributes = Nil;
-    FreeUnlessNil(Context->training.used_attributes);				Context->training.used_attributes = Nil;
+    FreeUnlessNil(Context->training.attribute_importance);
+    Context->training.attribute_importance = Nil;
+    FreeUnlessNil(Context->training.split_attributes);
+    Context->training.split_attributes = Nil;
+    FreeUnlessNil(Context->training.used_attributes);
+    Context->training.used_attributes = Nil;
 
     if ( Context->options.rules )
     {

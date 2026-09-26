@@ -38,8 +38,6 @@
 #include "extern.i"
 #include "c50_api_internal.h"
 
-
-
 /*************************************************************************/
 /*									 */
 /*	Winnow attributes by constructing a tree from half the data.	 */
@@ -71,7 +69,7 @@ void WinnowAtts(c50_context *Context)
 	Context->cases.saved_records[i] = Context->cases.records[i];
     }
 
-    /*  Split data into two halves with equal class frequencies  */
+    /*  Split the cases into two halves with equal class frequencies  */
 
     Upper = AllocZero(Context->schema.max_class+1, Boolean);
 
@@ -380,18 +378,18 @@ float ErrCost(c50_context *Context, Tree T, CaseNo Fp, CaseNo Lp)
 /*************************************************************************/
 
 
-void ScanTree(Tree T, Boolean *Used)
+void ScanTree(Tree T, Boolean *used)
 /*   --------  */
 {
     DiscrValue	v;
 
     if ( T->NodeType )
     {
-	Used[T->Tested] = true;
+	used[T->Tested] = true;
 
 	ForEach(v, 1, T->Forks)
 	{
-	    ScanTree(T->Branch[v], Used);
+	    ScanTree(T->Branch[v], used);
 	}
     }
 }

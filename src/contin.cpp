@@ -46,12 +46,13 @@
 /*	values 0 (unknown), 1 (not applicable), 2 (less than cut) and	 */
 /*	3 (greater than cut).						 */
 /*	This routine finds the best cut for cases Fp through Lp and	 */
-/*	sets Info[], Gain[] and Bar[]					 */
+/*	sets Context->splits.information[], Context->splits.gain[] and Context->splits.thresholds[]					 */
 /*								  	 */
 /*************************************************************************/
 
 
-void EvalContinuousAtt(c50_context *Context, SplitWorkspace &Workspace, Attribute Att, CaseNo Fp,
+void EvalContinuousAtt(c50_context *Context, SplitWorkspace &Workspace,
+		       Attribute Att, CaseNo Fp,
 		       CaseNo Lp)
 /*   -----------------  */
 {
@@ -80,7 +81,7 @@ void EvalContinuousAtt(c50_context *Context, SplitWorkspace &Workspace, Attribut
 	information and gain of the split in each case  */
 
     /*  We have to be wary of splitting a small number of cases off one end,
-	as this has little predictive power.  The minimum split GEnv.MinSplit is
+	as this has little predictive power.  The minimum split Workspace.MinSplit is
 	the maximum of Context->options.minimum_cases or (the minimum of 25 and 10% of the cases
 	per class)  */
 
@@ -214,12 +215,13 @@ void EvalContinuousAtt(c50_context *Context, SplitWorkspace &Workspace, Attribut
 /*************************************************************************/
 /*                                                                	 */
 /*	Estimate max gain ratio available from any cut, using sample	 */
-/*	of SampleFrac of all cases					 */
+/*	of Context->splits.sample_fraction of all cases					 */
 /*                                                                	 */
 /*************************************************************************/
 
 
-void EstimateMaxGR(c50_context *Context, SplitWorkspace &Workspace, Attribute Att, CaseNo Fp, CaseNo Lp)
+void EstimateMaxGR(c50_context *Context, SplitWorkspace &Workspace,
+		   Attribute Att, CaseNo Fp, CaseNo Lp)
 /*   -------------  */
 {
     CaseNo	i, j;
@@ -240,7 +242,7 @@ void EstimateMaxGR(c50_context *Context, SplitWorkspace &Workspace, Attribute At
     }
 
     /*  Try possible cuts between cases i and i+1.  Use conservative
-	value of GEnv.MinSplit to allow for sampling  */
+	value of Workspace.MinSplit to allow for sampling  */
 
     Workspace.MinSplit = 0.10 * Workspace.KnownCases / Context->schema.max_class;
     if ( Workspace.MinSplit > 25 ) Workspace.MinSplit = 25;
@@ -322,7 +324,8 @@ void EstimateMaxGR(c50_context *Context, SplitWorkspace &Workspace, Attribute At
 /*************************************************************************/
 
 
-void PrepareForContin(c50_context *Context, SplitWorkspace &Workspace, Attribute Att, CaseNo Fp,
+void PrepareForContin(c50_context *Context, SplitWorkspace &Workspace,
+		      Attribute Att, CaseNo Fp,
 		      CaseNo Lp)
 /*   ----------------  */
 {
@@ -417,7 +420,7 @@ void PrepareForContin(c50_context *Context, SplitWorkspace &Workspace, Attribute
 
     if ( Workspace.ValFreq[0] > 0 || Context->splits.sample_fraction < 1 )
     {
-	/*  Determine base information using GEnv.Freq[0] as temp buffer  */
+	/*  Determine base information using Workspace.Freq[0] as temp buffer  */
 
 	ForEach(c, 1, Context->schema.max_class)
 	{
@@ -442,7 +445,8 @@ void PrepareForContin(c50_context *Context, SplitWorkspace &Workspace, Attribute
 /*************************************************************************/
 
 
-CaseNo PrepareForScan(c50_context *Context, SplitWorkspace &Workspace, CaseNo Lp)
+CaseNo PrepareForScan([[maybe_unused]] c50_context *Context,
+                      SplitWorkspace &Workspace, CaseNo Lp)
 /*     --------------  */
 {
     CaseNo	i, j;
@@ -553,10 +557,10 @@ void AdjustThresholds(c50_context *Context, Tree T, Attribute Att, CaseNo *Ep)
 	    {
 		if ( ! Unknown(Context->cases.records[i], Att) && ! NotApplic(Context, Context->cases.records[i], Att) )
 		{
-		    (Context->training.environment)->SRec[++(*Ep)].V = CVal(Context->cases.records[i], Att);
+		    Context->training.environment->SRec[++(*Ep)].V = CVal(Context->cases.records[i], Att);
 		}
 	    }
-	    Cachesort(0, *Ep, (Context->training.environment)->SRec);
+	    Cachesort(0, *Ep, Context->training.environment->SRec);
 
 	    if ( Context->splits.possible_cuts && Context->trees.trial == 0 )
 	    {
@@ -564,13 +568,14 @@ void AdjustThresholds(c50_context *Context, Tree T, Attribute Att, CaseNo *Ep)
 
 		ForEach(i, 1, *Ep)
 		{
-		    if ( (Context->training.environment)->SRec[i].V != (Context->training.environment)->SRec[i-1].V ) Cuts++;
+		    if ( Context->training.environment->SRec[i].V != Context->training.environment->SRec[i-1].V ) Cuts++;
 		}
 		Context->splits.possible_cuts[Att] = Cuts;
 	    }
 	}
 
-	T->Cut = T->Lower = T->Upper = GreatestValueBelow(Context, T->Cut, Ep);
+	T->Cut = T->Lower = T->Upper =
+	    GreatestValueBelow(Context, T->Cut, Ep);
     }
 
     if ( T->NodeType )
@@ -604,7 +609,7 @@ ContValue GreatestValueBelow(c50_context *Context, ContValue Th, CaseNo *Ep)
     {
 	Mid = (Low + High + 1) / 2;
 
-	if ( (Context->training.environment)->SRec[Mid].V > Th )
+	if ( Context->training.environment->SRec[Mid].V > Th )
 	{
 	    High = Mid - 1;
 	}
@@ -614,5 +619,5 @@ ContValue GreatestValueBelow(c50_context *Context, ContValue Th, CaseNo *Ep)
 	}
     }
 
-    return (Context->training.environment)->SRec[Low].V;
+    return Context->training.environment->SRec[Low].V;
 }

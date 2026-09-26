@@ -40,7 +40,7 @@
 
 /*************************************************************************/
 /*									 */
-/*	Set Info[] and Gain[] for discrete partition of cases		 */
+/*	Set Context->splits.information[] and Context->splits.gain[] for discrete partition of cases		 */
 /*									 */
 /*************************************************************************/
 
@@ -79,10 +79,11 @@ void EvalDiscreteAtt(c50_context *Context, SplitWorkspace &Workspace, Attribute 
     Verbosity(2,
     {
 	fprintf(Of, "\tAtt %s", Context->schema.attribute_names[Att]);
-    	Verbosity(3,
+	Verbosity(3,
 	    PrintDistribution(Context, Att, 0, Context->schema.max_attribute_value[Att], Workspace.Freq, Workspace.ValFreq,
 			      true))
-    	fprintf(Of, "\tinf %.3f, gain %.3f\n", Context->splits.information[Att], Context->splits.gain[Att]);
+	fprintf(Of, "\tinf %.3f, gain %.3f\n",
+		Context->splits.information[Att], Context->splits.gain[Att]);
     })
 }
 
@@ -90,7 +91,7 @@ void EvalDiscreteAtt(c50_context *Context, SplitWorkspace &Workspace, Attribute 
 
 /*************************************************************************/
 /*									 */
-/*	Set Info[] and Gain[] for ordered split on cases		 */
+/*	Set Context->splits.information[] and Context->splits.gain[] for ordered split on cases		 */
 /*									 */
 /*************************************************************************/
 
