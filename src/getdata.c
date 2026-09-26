@@ -21,6 +21,8 @@
 /*      <http://www.gnu.org/licenses/>.					 */
 /*									 */
 /*************************************************************************/
+/* Modifications Copyright 2026 Geoffrey Mainland. */
+/* Modified 2026 by Geoffrey Mainland. */
 
 
 
@@ -34,6 +36,7 @@
 
 #include "defns.i"
 #include "extern.i"
+#include <stdint.h>
 
 
 #define Inc 2048
@@ -260,7 +263,8 @@ DataRec GetDataRec(FILE *Df, Boolean Train)
 			{
 			    /*  Add value to list  */
 
-			    if ( MaxAttVal[Att] >= (long) AttValName[Att][0] )
+			    if ( MaxAttVal[Att] >=
+				 (intptr_t) AttValName[Att][0] )
 			    {
 				XError(TOOMANYVALS, AttName[Att],
 					 (char *) AttValName[Att][0] - 1);

@@ -21,6 +21,8 @@
 /*      <http://www.gnu.org/licenses/>.					 */
 /*									 */
 /*************************************************************************/
+/* Modifications Copyright 2026 Geoffrey Mainland. */
+/* Modified 2026 by Geoffrey Mainland. */
 
 
 
@@ -131,7 +133,8 @@ void EvalSubset(Attribute Att, CaseCount Cases)
     GEnv.Blocks = 0;
     ForEach(V1, 1, MaxAttVal[Att])
     {
-	if ( GEnv.ValFreq[V1] > Epsilon || V1 == 1 && SomeNA[Att] )
+	if ( GEnv.ValFreq[V1] > Epsilon ||
+	     ( V1 == 1 && SomeNA[Att] ) )
 	{
 	    if ( ++GEnv.Blocks < V1 )
 	    {

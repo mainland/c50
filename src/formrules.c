@@ -21,6 +21,8 @@
 /*      <http://www.gnu.org/licenses/>.					 */
 /*									 */
 /*************************************************************************/
+/* Modifications Copyright 2026 Geoffrey Mainland. */
+/* Modified 2026 by Geoffrey Mainland. */
 
 
 
@@ -370,6 +372,8 @@ void PruneRule(Condition Cond[], ClassNo TargetClass)
     CaseNo	i, LL=0;
     float	Prior;
     double	Base, Gain, Cost=0;
+
+    (void) Bestid;  /* Used only when VerbOpt is enabled. */
 
     ForEach(d, 0, NCond)
     {

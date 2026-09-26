@@ -21,6 +21,8 @@
 /*      <http://www.gnu.org/licenses/>.					 */
 /*									 */
 /*************************************************************************/
+/* Modifications Copyright 2026 Geoffrey Mainland. */
+/* Modified 2026 by Geoffrey Mainland. */
 
 
 
@@ -33,6 +35,7 @@
 
 #include "defns.i"
 #include "extern.i"
+#include <stdint.h>
 
 
 #define  NAME T_C50
@@ -112,6 +115,7 @@ void *Pmalloc(size_t Bytes)
 
     Error(NOMEM, "", "");
 
+    return Nil;
 }
 
 
@@ -132,6 +136,7 @@ void *Prealloc(void *Present, size_t Bytes)
 
     Error(NOMEM, "", "");
 
+    return Nil;
 }
 
 
@@ -148,6 +153,7 @@ void *Pcalloc(size_t Number, unsigned int Size)
 
     Error(NOMEM, "", "");
 
+    return Nil;
 }
 
 
@@ -229,6 +235,7 @@ void FreeCases()
 void FreeLastCase(DataRec Case)
 /*   ------------  */
 {
+    (void) Case;
     DataMem->Allocated--;
 }
 
@@ -391,7 +398,7 @@ void Error(int ErrNo, String S1, String S2)
 	    break;
 
 	case TOOMANYVALS:
-	    sprintf(Msg, E_TOOMANYVALS(S1, (int) (long) S2));
+	    sprintf(Msg, E_TOOMANYVALS(S1, (int) (intptr_t) S2));
 	    break;
 
 	case BADDISCRETE:
@@ -471,7 +478,7 @@ void Error(int ErrNo, String S1, String S2)
 	    break;
     }
 
-    fprintf(Of, Buffer);
+    fputs(Buffer, Of);
 	
     if ( ! WarningOnly ) ErrMsgs++;
 
@@ -619,16 +626,17 @@ int DateToDay(String DS)	/*  Day 1 is 0000/03/01  */
     Month = GetInt(DS+5, 2);
     Day   = GetInt(DS+8, 2);
 
-    if ( ! ( DS[4] == '/' && DS[7] == '/' || DS[4] == '-' && DS[7] == '-' ) ||
+    if ( ! ( ( DS[4] == '/' && DS[7] == '/' ) ||
+	     ( DS[4] == '-' && DS[7] == '-' ) ) ||
 	 Year < 0 || Month < 1 || Day < 1 ||
 	 Month > 12 ||
 	 Day > 31 ||
-	 Day > 30 &&
-	    ( Month == 4 || Month == 6 || Month == 9 || Month == 11 ) ||
-	 Month == 2 &&
+	 ( Day > 30 &&
+	   ( Month == 4 || Month == 6 || Month == 9 || Month == 11 ) ) ||
+	 ( Month == 2 &&
 	    ( Day > 29 ||
-	      Day > 28 && ( Year % 4 != 0 ||
-			    Year % 100 == 0 && Year % 400 != 0 ) ) )
+	      ( Day > 28 && ( Year % 4 != 0 ||
+			      ( Year % 100 == 0 && Year % 400 != 0 ) ) ) ) ) )
     {
 	return 0;
     }
@@ -667,8 +675,9 @@ void DayToDate(int Day, String Date)
     }
     else
     if ( Day > 366 ||
-	 Day == 366 &&
-	 ( (Year+1) % 4 != 0 || (Year+1) % 100 == 0 && (Year+1) % 400 != 0 ) )
+	 ( Day == 366 &&
+	   ( (Year+1) % 4 != 0 ||
+	     ( (Year+1) % 100 == 0 && (Year+1) % 400 != 0 ) ) ) )
     {
 	Year++;
 	Day = OrigDay - (Year * 365 + Year / 4 - Year / 100 + Year / 400);
