@@ -99,11 +99,17 @@ typedef struct
     unsigned char weighted;
 } c50_cost_state;
 
+/* Frees partially constructed split scratch without consulting the context. */
+struct c50_split_workspace_deleter
+{
+    void operator()(struct _split_workspace *workspace) const noexcept;
+};
+
 typedef struct
 {
     double *class_frequencies;
     float *boost_vote_block;
-    struct _split_workspace *environment;
+    std::unique_ptr<struct _split_workspace, c50_split_workspace_deleter> environment;
     float *attribute_importance;
     unsigned char *split_attributes;
     unsigned char *used_attributes;

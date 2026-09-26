@@ -365,6 +365,7 @@ typedef  struct _treerec
 
 typedef	 struct _split_workspace
 	 {
+	    DiscrValue MaxDiscrValue;	/* allocation extent for cleanup */
 	    CaseNo	Xp, Ep;			/* start and end of scan  */
 	    double	Cases,			/* total cases */
 			KnownCases,		/* ditto less missing values */
