@@ -45,7 +45,7 @@
 /*************************************************************************/
 
 
-double ComputeGain(double BaseInfo, float UnknFrac, DiscrValue MaxVal,
+double ComputeGain(c50_context *Context, double BaseInfo, float UnknFrac, DiscrValue MaxVal,
 		   CaseCount TotalCases)
 /*     -----------  */
 {
@@ -61,7 +61,7 @@ double ComputeGain(double BaseInfo, float UnknFrac, DiscrValue MaxVal,
 
     ForEach(v, 1, MaxVal)
     {
-	ThisInfo += TotalInfo(GEnv.Freq[v], 1, MaxClass);
+	ThisInfo += TotalInfo(GEnv.Freq[v], 1, Context->schema.max_class);
     }
     ThisInfo /= TotalCases;
 
@@ -108,7 +108,7 @@ double TotalInfo(double V[], DiscrValue MinVal, DiscrValue MaxVal)
 /*************************************************************************/
 
 
-void PrintDistribution(Attribute Att, DiscrValue MinVal, DiscrValue MaxVal,
+void PrintDistribution(c50_context *Context, Attribute Att, DiscrValue MinVal, DiscrValue MaxVal,
 		       double **Freq, double *ValFreq, Boolean ShowNames)
 /*   -----------------  */
 {
@@ -119,9 +119,9 @@ void PrintDistribution(Attribute Att, DiscrValue MinVal, DiscrValue MaxVal,
     (void) ValFreq;
 
     fprintf(Of, "\n\t\t\t ");
-    ForEach(c, 1, MaxClass)
+    ForEach(c, 1, Context->schema.max_class)
     {
-	fprintf(Of, "%7.6s", ClassName[c]);
+	fprintf(Of, "%7.6s", Context->schema.class_names[c]);
     }
     fprintf(Of, "\n");
 
@@ -130,7 +130,7 @@ void PrintDistribution(Attribute Att, DiscrValue MinVal, DiscrValue MaxVal,
 	if ( ShowNames )
 	{
 	    Val = ( ! v ? "unknown" :
-		    MaxAttVal[Att] ? AttValName[Att][v] :
+		    Context->schema.max_attribute_value[Att] ? Context->schema.attribute_value_names[Att][v] :
 		    v == 1 ? "N/A" :
 		    v == 2 ? "below" : "above" );
 	    fprintf(Of, "\t\t[%-7.7s:", Val);
@@ -140,7 +140,7 @@ void PrintDistribution(Attribute Att, DiscrValue MinVal, DiscrValue MaxVal,
 	    fprintf(Of, "\t\t[%-7d:", v);
 	}
 
-	ForEach(c, 1, MaxClass)
+	ForEach(c, 1, Context->schema.max_class)
 	{
 	    fprintf(Of, " %6.1f", Freq[v][c]);
 	}
