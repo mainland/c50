@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Iterator, Sequence
 from typing import Any, Literal, TypeAlias, cast
 
@@ -13,6 +14,8 @@ from sklearn.preprocessing import LabelEncoder
 from sklearn.utils import Tags, check_random_state
 from sklearn.utils.multiclass import check_classification_targets
 from sklearn.utils.validation import (
+    check_array,
+    check_consistent_length,
     check_is_fitted,
     validate_data,
 )
@@ -175,20 +178,27 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
         Raises:
             TypeError: If a continuous feature contains a non-numeric value.
             ValueError: If the data, schema, options, or cost matrix is
-                invalid.
+                invalid, or if the first conversion of a data frame fails.
+            MemoryError: If conversion of a data frame exhausts memory.
         """  # noqa: DOC503
         self._clear_fitted_state()
         fitted = False
         try:
             self._validate_configuration()
-            X_checked, y_checked = validate_data(
-                self,
-                X,
-                y,
-                reset=True,
-                dtype=_validation_dtype(X),
-                ensure_all_finite=False,
-            )
+            if (stamps := _time_frame(X)) is not None:
+                y_checked = validate_data(self, y=y, reset=True)
+                validate_data(self, X, reset=True, skip_check_array=True)
+                X_checked = _check_time_frame(self, stamps)
+                check_consistent_length(X, y_checked)
+            else:
+                X_checked, y_checked = validate_data(
+                    self,
+                    X,
+                    y,
+                    reset=True,
+                    dtype=_validation_dtype(X),
+                    ensure_all_finite=False,
+                )
             check_classification_targets(y_checked)
 
             label_encoder = LabelEncoder().fit(y_checked)
@@ -332,6 +342,9 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
         check_is_fitted(self)
         # set_params() may change prediction parameters after fitting.
         self._validate_prediction_configuration()
+        if (stamps := _time_frame(X)) is not None:
+            validate_data(self, X, reset=False, skip_check_array=True)
+            return _check_time_frame(self, stamps)
         return cast(
             NDArray[Any],
             validate_data(
@@ -484,6 +497,58 @@ def _category_array(categories: tuple[object, ...]) -> NDArray[np.object_]:
     return array
 
 
+def _is_pandas_object(values: object) -> bool:
+    """Return whether ``values`` is a pandas container.
+
+    pandas is looked up, not imported, so that it stays optional.
+
+    Args:
+        values: Input values in row order.
+
+    Returns:
+        True for one of the supported pandas container types.
+    """
+    pandas = sys.modules.get("pandas")
+    return pandas is not None and isinstance(
+        values,
+        (
+            pandas.DataFrame,
+            pandas.Series,
+            pandas.Index,
+            pandas.api.extensions.ExtensionArray,
+        ),
+    )
+
+
+def _is_data_frame(values: object) -> bool:
+    """Return whether ``values`` has ``__dataframe__`` or ``columns``.
+
+    Args:
+        values: Input values in row order.
+
+    Returns:
+        True if the object advertises a frame interface.
+    """
+    return hasattr(values, "__dataframe__") or hasattr(values, "columns")
+
+
+def _conversion_error(name: str, exc: Exception) -> ValueError:
+    """Return the ``ValueError`` for an input that NumPy cannot convert.
+
+    Args:
+        name: Name used in diagnostics.
+        exc: Exception raised by the attempted conversion.
+
+    Returns:
+        ValueError naming the failed input and its conversion error.
+    """
+    return ValueError(
+        f"{name} cannot be converted to a NumPy array: {exc} C5.0 runs on "
+        "the CPU, so the array must be in CPU memory and have a dtype "
+        "that NumPy supports."
+    )
+
+
 def _validation_dtype(X: ArrayLike) -> type[object] | None:
     """Preserve numeric arrays while retaining mixed Python scalar types.
 
@@ -504,6 +569,71 @@ def _validation_dtype(X: ArrayLike) -> type[object] | None:
     ):
         return None
     return object
+
+
+def _check_time_frame(
+    estimator: C50Classifier, stamps: NDArray[Any]
+) -> NDArray[Any]:
+    """Check the sample and feature counts of a table of dates or durations.
+
+    ``validate_data`` skips its array check for such a table, so that it can
+    read the feature names of the table, and this check restores the rest of
+    it. A table without rows or columns raises ``ValueError``, as it does in
+    any other container.
+
+    Args:
+        estimator: Estimator supplying the validation settings.
+        stamps: Array of date or duration values.
+
+    Returns:
+        Validated array with its time dtype preserved.
+    """
+    return cast(
+        NDArray[Any],
+        check_array(
+            stamps, dtype=None, ensure_all_finite=False, estimator=estimator
+        ),
+    )
+
+
+def _time_frame(X: object) -> NDArray[Any] | None:
+    """Return a table of integer-converted dates or durations as an array.
+
+    Only a data frame that is not a pandas object and whose conversion to a
+    NumPy array holds dates or durations of the units of
+    ``is_integer_time_dtype`` qualifies, as a polars table or a pyarrow table
+    of nanosecond columns does. scikit-learn converts such a frame through
+    ``object``, which turns the values into integers. For any other input the
+    result is ``None``.
+
+    Args:
+        X: Input features in sample-by-feature order.
+
+    Returns:
+        Time-valued NumPy array, or None if special handling is unnecessary.
+
+    Raises:
+        ValueError: If the conversion raises an ``Exception`` other than
+            ``MemoryError``. A conversion that fails once is not retried,
+            because a retry that succeeds would discard the error.
+        MemoryError: If the conversion exhausts memory. It propagates, as does
+            a ``BaseException`` that is not an ``Exception``.
+    """  # noqa: DOC503
+    if (
+        isinstance(X, np.ndarray)
+        or _is_pandas_object(X)
+        or not _is_data_frame(X)
+    ):
+        return None
+    try:
+        array = np.asarray(X)
+    except MemoryError:
+        raise
+    except Exception as exc:
+        raise _conversion_error("X", exc) from exc
+    if array.ndim != 2 or not is_integer_time_dtype(array.dtype):
+        return None
+    return array
 
 
 __all__ = ["C50Classifier"]
