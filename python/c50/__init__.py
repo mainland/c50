@@ -11,10 +11,11 @@ count argument (``split_workers``, ``Options.trials``, and
 ``__index__``, such as a NumPy integer, and raises ``TypeError`` for a
 ``bool``, a NumPy boolean, or a number without ``__index__``, such as a
 ``float``, ``Fraction``, or ``Decimal``. An exception that the type check or
-``__index__`` raises propagates. A number that its native type cannot hold,
-such as a negative ``split_workers`` or an ``Options`` field above the unsigned
-range, raises ``ValueError``. The text of a message is not part of the stable
-interface.
+``__index__`` raises propagates. The estimator's integer parameters follow a
+different rule, which ``docs/estimator.md`` states. A number that its native
+type cannot hold, such as a negative ``split_workers`` or an ``Options`` field
+above the unsigned range, raises ``ValueError``. The text of a message is not
+part of the stable interface.
 
 The enumeration ``ModelKind`` is an ``enum.IntEnum`` type. Each member is a
 single object that compares equal to its integer and hashes as it does, and

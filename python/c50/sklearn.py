@@ -67,8 +67,8 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
         model_kind: Build a decision tree or a rule set.
         trials: Number of boosting trials, from 1 through 1000. One disables
             boosting. A value that is not an integer raises ``ValueError`` at
-            ``fit``. That includes a ``bool``, ``numpy.bool_``, and
-            ``numpy.timedelta64``.
+            ``fit``, as the estimator documentation describes. That includes a
+            ``bool``, ``numpy.bool_``, and ``numpy.timedelta64``.
         subset_splits: Allow subset splits for categorical features.
         winnow: Enable attribute winnowing.
         global_pruning: Enable global tree pruning.
