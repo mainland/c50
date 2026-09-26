@@ -485,7 +485,7 @@ void ExplicitAtt(c50_context *Context, c50_input *Nf)
 		if ( ! gmtime_r(&clock, &Now) )
 #endif
 		{
-		    c50_record_error(Context, C50_STATUS_INTERNAL_ERROR,
+		    c50_record_error(Context, c50::error_code::internal_error,
 				     "could not determine the timestamp base year");
 		    C50Exit(Context, 1);
 		}

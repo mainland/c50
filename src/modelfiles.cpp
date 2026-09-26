@@ -22,7 +22,7 @@
 /*									 */
 /*************************************************************************/
 /* Modifications Copyright 2026 Geoffrey Mainland. */
-/* Modified 2026 by Geoffrey Mainland. */
+/* Modified 2026 by Geoffrey Mainland: native C++ library integration. */
 
 
 
@@ -88,9 +88,9 @@ static int WhichProperty(const char *Name)
 
 static void ModelWriteError(c50_context *Context)
 {
-    c50_record_error(Context,
-                     Context->classifier_output.kind == C50_OUTPUT_MEMORY ?
-                         C50_STATUS_OUT_OF_MEMORY : C50_STATUS_IO_ERROR,
+    if (Context->classifier_output.kind == C50_OUTPUT_MEMORY)
+        throw std::bad_alloc();
+    c50_record_error(Context, c50::error_code::io_error,
                      "could not write classifier");
     C50Exit(Context, 1);
 }
@@ -187,7 +187,7 @@ void WriteFilePrefix(c50_context *Context, const char *Extension)
     if ( ! localtime_r(&clock, &now) )
 #endif
     {
-	c50_record_error(Context, C50_STATUS_INTERNAL_ERROR,
+	c50_record_error(Context, c50::error_code::internal_error,
 			 "could not determine classifier timestamp");
 	C50Exit(Context, 1);
     }

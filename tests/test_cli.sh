@@ -53,11 +53,25 @@ run_case()
         cp "$fixture_dir/$fixture_name.costs" "$case_dir/"
         shift
     fi
+    # A run that stops at the error limit exits 1, so it names that status.
+    expected_status=0
+    if test "${1:-}" = --status; then
+        expected_status=$2
+        shift 2
+    fi
 
+    set +e
     (
         cd "$case_dir"
         "$binary" -f "$fixture_name" "$@" > output.raw
     )
+    actual_status=$?
+    set -e
+    if test "$actual_status" -ne "$expected_status"; then
+        printf '%s %s returned %d, expected %d\n' "$fixture_name" \
+            "$case_name" "$actual_status" "$expected_status" >&2
+        return 1
+    fi
 
     normalize_output "$case_dir/output.raw" > "$case_dir/output.actual"
     diff -u "$expected_dir/$case_name.output" "$case_dir/output.actual"
@@ -146,6 +160,11 @@ run_case implicit-divide-precision tree tree
 run_case implicit-power tree tree
 run_case multiclass tree tree
 run_case multiclass rules rules -r
+# Bad values in the data. The expected files and statuses come from Release
+# 2.07, which continues with each bad value as unknown and exits 0 below ten
+# errors, and stops with exit 1 at the tenth.
+run_case bad-values tree tree
+run_case error-limit tree - --status 1
 run_invalid_definition
 run_missing_file_format
 

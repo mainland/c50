@@ -23,7 +23,7 @@
 /*									 */
 /*************************************************************************/
 /* Modifications Copyright 2026 Geoffrey Mainland. */
-/* Modified 2026 by Geoffrey Mainland. */
+/* Modified 2026 by Geoffrey Mainland: native C++ library integration. */
 
 
 
@@ -52,7 +52,9 @@
 #include <limits.h>
 #include <float.h>
 
-#include "c50_api_internal.h"
+#include <c50/c50.hpp>
+
+using c50_context = c50::detail::context_state;
 
 #include "c50_file.h"
 #include "c50_input.h"
