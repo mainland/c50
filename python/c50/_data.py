@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import datetime
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -183,6 +184,117 @@ def fit_schema(
             _validate_continuous(column, index)
             features.append(FeatureSchema(False, (), {}))
     return Schema(tuple(features))
+
+
+# The types of object elements that a cost matrix refuses. NumPy converts a
+# `numpy.datetime64` or `numpy.timedelta64` to a float without complaint, as a
+# count of units, and a `numpy.complexfloating` to its real part with a
+# warning. A `datetime.date`, a `datetime.timedelta`, and a Python `complex`
+# fail the conversion, but a subclass or an object that defines `__float__`
+# would not, so the scan lists them too. `datetime.date` covers
+# `datetime.datetime` and `pandas.Timestamp`, and `datetime.timedelta` covers
+# `pandas.Timedelta`.
+_NOT_REAL = (
+    np.datetime64,
+    np.timedelta64,
+    datetime.date,
+    datetime.timedelta,
+    complex,
+    np.complexfloating,
+)
+
+
+def validate_costs(
+    class_count: int, cost_matrix: object | None
+) -> NDArray[np.float64] | None:
+    """Convert a predicted-by-actual cost matrix to a validated snapshot.
+
+    The elements convert to ``float64`` once, so a matrix whose elements
+    convert differently on each call yields one answer. The snapshot owns its
+    storage.
+
+    Args:
+        class_count: Number of possible class labels.
+        cost_matrix: Costs indexed by predicted class, then actual class.
+
+    Returns:
+        A new ``float64`` array of shape ``(class_count, class_count)``, or
+        ``None`` for default costs.
+
+    Raises:
+        MemoryError: NumPy cannot allocate storage for the conversion.
+        ValueError: The cost matrix cannot be converted or violates the cost
+            constraints.
+    """
+    if cost_matrix is None:
+        return None
+
+    try:
+        array = np.asarray(cost_matrix)
+        kind = array.dtype.kind
+        # The policy of the caller for floating-point errors must not decide
+        # the result. An overflow becomes an infinity, which the checks below
+        # refuse. An underflow becomes a zero, which is the value of the cost.
+        with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+            costs = (
+                None if kind in "cMm" else np.array(cost_matrix, dtype=float)
+            )
+    except MemoryError:
+        raise
+    except Exception as exc:
+        # NumPy raises TypeError, ValueError, or another exception, depending
+        # on the object that fails to convert, such as a complex number in an
+        # object array, a missing pandas value, or a dict.
+        raise ValueError(
+            f"cost_matrix must hold real numbers that convert to float: {exc}"
+        ) from exc
+    # An object array holds elements that the conversion above accepts but that
+    # are not costs: a time scalar becomes a count of units, and a complex
+    # scalar of NumPy becomes its real part. Refuse them as the arrays of those
+    # dtypes are refused. Other elements of the types in `_NOT_REAL` already
+    # failed to convert. The matrix holds at most the number of classes squared
+    # elements.
+    if costs is None or (
+        kind == "O" and any(isinstance(x, _NOT_REAL) for x in array.flat)
+    ):
+        raise ValueError(
+            "cost_matrix must hold real numbers, not complex, datetime, or "
+            "timedelta values"
+        )
+    expected_shape = (class_count, class_count)
+    if costs.shape != expected_shape:
+        raise ValueError(
+            f"cost_matrix has shape {costs.shape}, expected {expected_shape}"
+        )
+    if not np.all(np.isfinite(costs)) or np.any(costs < 0):
+        raise ValueError("cost_matrix entries must be finite and nonnegative")
+    if not np.all(costs.diagonal() == 0):
+        raise ValueError("cost_matrix diagonal entries must be zero")
+    return costs
+
+
+def encode_costs(costs: NDArray[np.float64] | None) -> str:
+    """Convert a validated cost matrix to C5.0 costs data.
+
+    Args:
+        costs: Validated costs from `validate_costs`, or ``None``.
+
+    Returns:
+        C5.0 costs text, or an empty string for default costs.
+    """
+    if costs is None:
+        return ""
+    class_count = costs.shape[0]
+    lines = []
+    for predicted in range(class_count):
+        for actual in range(class_count):
+            if predicted == actual or costs[predicted, actual] == 1:
+                continue
+            lines.append(
+                f"{_class_token(predicted)}, {_class_token(actual)}: "
+                f"{_format_number(costs[predicted, actual])}"
+            )
+    return "\n".join(lines) + ("\n" if lines else "")
 
 
 def as_integer(value: object) -> int | None:
@@ -705,6 +817,10 @@ def _is_missing(value: object) -> bool:
     except (TypeError, ValueError):
         return False
     return isinstance(missing, (bool, np.bool_)) and bool(missing)
+
+
+def _format_number(value: float | np.floating[Any]) -> str:
+    return format(float(value), ".17g")
 
 
 def _class_token(index: int) -> str:

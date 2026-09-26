@@ -6,7 +6,7 @@ import math
 
 import numpy as np
 import pytest
-from c50._data import fit_schema
+from c50._data import encode_costs, fit_schema, validate_costs
 
 
 def test_schema_encodes_continuous_and_categorical_features() -> None:
@@ -120,6 +120,21 @@ def test_schema_rejects_nonfinite_continuous_values() -> None:
             np.asarray([[1.0], [np.inf]]),
             categorical_features=(),
         )
+
+
+def test_cost_matrix_encoding_uses_predicted_by_actual_order() -> None:
+    assert encode_costs(validate_costs(2, [[0, 5], [2, 0]])) == (
+        "class_0, class_1: 5\nclass_1, class_0: 2\n"
+    )
+
+
+def test_cost_matrix_validation() -> None:
+    with pytest.raises(ValueError, match="shape"):
+        validate_costs(2, [[0, 1]])
+    with pytest.raises(ValueError, match="nonnegative"):
+        validate_costs(2, [[0, -1], [1, 0]])
+    with pytest.raises(ValueError, match="diagonal"):
+        validate_costs(2, [[1, 1], [1, 0]])
 
 
 def test_partially_ordered_categories_do_not_depend_on_row_order() -> None:
