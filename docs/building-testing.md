@@ -124,7 +124,7 @@ python3 -m venv .venv
 ```
 
 The property test draws its examples with Hypothesis. Every pytest run, also
-under CTest, uses the `reproducible` profile that
+under CTest and in CI, uses the `reproducible` profile that
 `tests/python/conftest.py` defines. The profile derandomizes the examples and
 ignores the example database, so the same tree draws the same examples on every
 host with the same Hypothesis version. Different versions can draw different
@@ -298,6 +298,25 @@ ownership:
 ASAN_OPTIONS=detect_leaks=1 \
     ctest --test-dir build/sanitize -R allocation-failure --output-on-failure
 ```
+
+## Continuous validation
+
+`.github/workflows/validation.yml` runs the native suite with GCC and Clang,
+including the optional native correctness workloads and installed C++17/C++20
+consumers. The GCC job also exercises production and verbose Make builds. A
+separate job installs the Python package, runs the estimator and typing checks,
+and builds warning-strict Doxygen and Sphinx documentation.
+
+The `lint` job runs the pre-commit hooks over the whole tree with the checkers
+that `pyproject.toml` pins: ruff, ruff format, mypy, pydoclint, the license
+notice check, zizmor, which audits the workflows, codespell, rumdl, and file
+hygiene checks.
+
+The workflow runs on pull requests, pushes to `main`, `dev`, and topic
+branches, and manual dispatch. It uses read-only repository permissions and
+pinned action revisions. A checked-in workflow defines the intended checks.
+Hosted results must be inspected before claiming a platform or dependency
+configuration passed.
 
 `parallel-failure` compiles the production split scheduler with private test
 probes. The installed core contains no probes. The test fails every allocation
