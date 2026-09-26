@@ -7,6 +7,14 @@
 
 #include "c50_output.h"
 
+static int CheckAutomaticCleanup(void)
+{
+    c50_output output;
+
+    c50_output_init_memory(&output);
+    return c50_output_printf(&output, "%s", "owned") == 5 ? 0 : 1;
+}
+
 static int CheckEmptyMemory(c50_output *output)
 {
     size_t size = 1;
@@ -30,12 +38,10 @@ int main(void)
     FILE *file;
     char buffer[16];
 
-    c50_output_init_memory(&output);
     if ( c50_output_putc('x', &output) != 'x' ) return 1;
     // Model reserved storage whose terminator has not been set.
     output.size = 0;
     if ( CheckEmptyMemory(&output) ) return 1;
-    if ( c50_output_close(&output) ) return 1;
 
     c50_output_init_memory(&output);
     if ( CheckEmptyMemory(&output) ) return 1;
@@ -59,5 +65,5 @@ int main(void)
     if ( strcmp(buffer, "file\n") ) return 1;
     fclose(file);
 
-    return 0;
+    return CheckAutomaticCleanup();
 }
