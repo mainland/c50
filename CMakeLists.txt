@@ -327,6 +327,12 @@ if(BUILD_TESTING)
         PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
     )
     target_link_libraries(c50_sort_properties PRIVATE C50::core)
+    add_executable(c50_index_overflow tests/index_overflow.cpp)
+    target_compile_features(c50_index_overflow PRIVATE cxx_std_17)
+    target_include_directories(
+        c50_index_overflow
+        PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
     add_executable(c50_parallel_workload tests/parallel_workload.cpp)
     target_compile_features(c50_parallel_workload PRIVATE cxx_std_17)
     target_include_directories(c50_parallel_workload PRIVATE
@@ -340,6 +346,7 @@ if(BUILD_TESTING)
         c50_reference_compatibility
         c50_cpp_api
         c50_sort_properties
+        c50_index_overflow
         c50_parallel_workload
     )
     list(
@@ -350,6 +357,7 @@ if(BUILD_TESTING)
         c50_reference_compatibility
         c50_cpp_api
         c50_sort_properties
+        c50_index_overflow
         c50_parallel_workload
     )
 endif()
@@ -389,6 +397,28 @@ install(
     NAMESPACE C50::
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/C50
 )
+
+# The class-table cases train a schema of 46,341 classes, which reserves about
+# 8.6 GB of address space. The discrete-frequency cases need about 32 GiB
+# resident. Neither is part of the default tests. Run them explicitly with
+# `cmake --build build --target index-overflow-large`.
+if(UNIX)
+    add_executable(
+        c50_index_overflow_train EXCLUDE_FROM_ALL
+        tests/slow/index_overflow_train.cpp
+    )
+    target_compile_features(c50_index_overflow_train PRIVATE cxx_std_17)
+    target_link_libraries(c50_index_overflow_train PRIVATE C50::cpp)
+    list(APPEND C50_COMPILE_TARGETS c50_index_overflow_train)
+    add_custom_target(
+        index-overflow-large
+        COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/slow/index_overflow.sh"
+                $<TARGET_FILE:c50_cli> $<TARGET_FILE:c50_index_overflow_train>
+        DEPENDS c50_cli c50_index_overflow_train
+        USES_TERMINAL
+        VERBATIM
+    )
+endif()
 
 if(BUILD_TESTING OR C50_BUILD_FUZZERS)
     add_library(c50_fuzz_target STATIC tests/fuzz/parser_target.cpp)
@@ -529,6 +559,7 @@ if(BUILD_TESTING)
     add_test(NAME operation-state COMMAND c50_operation_state)
     add_test(NAME cpp-contracts COMMAND c50_cpp_contracts)
     add_test(NAME sort-properties COMMAND c50_sort_properties)
+    add_test(NAME index-overflow COMMAND c50_index_overflow)
     add_test(
         NAME parallel-workload-equivalence
         COMMAND ${C50_TEST_SHELL_COMMAND}
