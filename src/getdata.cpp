@@ -301,23 +301,11 @@ DataRec GetDataRecInput(c50_context *Context, c50_input *Input, Boolean Train)
 			{
 			    /*  Add value to list  */
 
-			    if ( Context->schema.max_attribute_value[Att] >=
-				 (intptr_t) Context->schema.attribute_value_names[Att][0] )
+			    if ( ! AppendDynamicValue(Context, Att, Name, Dv) )
 			    {
 				XError(TOOMANYVALS, Context->schema.attribute_names[Att],
 					 (char *) Context->schema.attribute_value_names[Att][0] - 1);
 				Dv = Context->schema.max_attribute_value[Att];
-			    }
-			    else
-			    {
-				Dv = ++Context->schema.max_attribute_value[Att];
-				Context->schema.attribute_value_names[Att][Dv]   = Pstrdup(Context, Name);
-				Context->schema.attribute_value_names[Att][Dv+1] =
-				    Context->schema.other_attribute_value_name; /* no free */
-			    }
-			    if ( Dv > Context->schema.max_discrete_value )
-			    {
-				Context->schema.max_discrete_value = Dv;
 			    }
 			}
 			else

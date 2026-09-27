@@ -633,20 +633,14 @@ static void ReadHeaderFrom(c50_context *Context, c50_input *Input,
 		for ( p = Context->property_value ; *p ; )
 		{
 		    p = RemoveQuotes(p);
-                    if (Context->schema.max_attribute_value[Att] >=
-                        reinterpret_cast<intptr_t>(Context->schema.attribute_value_names[Att][0]))
+                    if (!AppendDynamicValue(Context, Att, p, v))
                         Error(Context, MODELFILE, "too many dynamic attribute values", p);
-		    v = ++Context->schema.max_attribute_value[Att];
-		    Context->schema.attribute_value_names[Att][v] = Pstrdup(Context, p);
 
 		    for ( p += strlen(p) ; *p != '"' ; p++ )
 			;
 		    p++;
 		    if ( *p == ',' ) p++;
 		}
-		Context->schema.attribute_value_names[Att][Context->schema.max_attribute_value[Att]+1] =
-		    Context->schema.other_attribute_value_name;
-		Context->schema.max_discrete_value = Max(Context->schema.max_discrete_value, Context->schema.max_attribute_value[Att]+1);
 		break;
 
 	    case ENTRIESP:
