@@ -86,7 +86,8 @@ for the parser's internal entries without signed overflow.
 ### Implicit definitions
 
 Implicit definitions reject missing and not-applicable literals without a
-preceding operand that determines their type.
+preceding operand that determines their type. They also reject expressions
+nested beyond 100 levels.
 
 ### Model loading
 
