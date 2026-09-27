@@ -83,6 +83,11 @@ names generated from continuous-target thresholds. A `discrete N` declaration
 must contain a complete integer from 2 through `INT_MAX - 3`, reserving space
 for the parser's internal entries without signed overflow.
 
+### Implicit definitions
+
+Implicit definitions reject missing and not-applicable literals without a
+preceding operand that determines their type.
+
 ### Model loading
 
 Serialized properties must use the quoted syntax emitted by C5.0. Unquoted
