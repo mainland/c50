@@ -95,7 +95,7 @@ void GetDataInput(c50_context *Context, c50_input *Input, Boolean Train,
 /*   ------------  */
 {
     DataRec	DVec;
-    CaseNo	CaseSpace, WantTrain, WantTest, LeftTest;
+    CaseNo	CaseSpace, WantTrain=0, WantTest=0, LeftTest=0;
     TrainSample	Sample{0, 0};
     Boolean	FirstIgnore=true, SelectTrain;
 

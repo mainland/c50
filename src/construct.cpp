@@ -70,7 +70,7 @@ void ConstructClassifiers(c50_context *Context)
     CaseNo	i, Errs, Cases, Bp, Excl=0;
     double	ErrWt, OKWt, ExtraErrWt, NFact, MinWt=1.0, a, b;
     ClassNo	c, Pred, Real, Best;
-    int		BaseLeaves;
+    int		BaseLeaves=0;
     Boolean	NoStructure, CheckExcl;
     float	*BVote;
 
@@ -504,8 +504,8 @@ void EvaluateSingle(c50_context *Context, int Flags)
 /*   --------------  */
 {
     ClassNo	RealClass, PredClass;
-    int		x, u, SaveUtility;
-    CaseNo	*ConfusionMat, *Usage, i, RawErrs=0, Errs=0;
+    int		x, u, SaveUtility=0;
+    CaseNo	*ConfusionMat=Nil, *Usage=Nil, i, RawErrs=0, Errs=0;
     double	ECost=0, Tests;
     Boolean	CMInfo, UsageInfo;
     [[maybe_unused]] const char *const StdR[] = { "   Before Pruning   ",
@@ -696,7 +696,7 @@ void EvaluateBoost(c50_context *Context, int Flags)
 {
     ClassNo	RealClass, PredClass;
     int		t;
-    CaseNo	*ConfusionMat, *Usage, i, *Errs, BoostErrs=0;
+    CaseNo	*ConfusionMat=Nil, *Usage=Nil, i, *Errs, BoostErrs=0;
     double	*ECost, BoostECost=0, Tests;
     Boolean	CMInfo, UsageInfo;
     const char *const Multi[] = { F_Trial, F_UTrial, "" };
