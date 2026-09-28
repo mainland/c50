@@ -1,7 +1,7 @@
 # Model inspection
 
-The C++ tree snapshot interface is implemented. Rules and Python exports below
-remain proposed until their implementation commits.
+C++ and Python expose owned tree snapshots and deterministic text and JSON
+exports. Ruleset inspection below remains proposed until its implementation.
 
 ## Ownership and operation boundary
 
@@ -56,3 +56,102 @@ original labels instead of its generated encoding tokens. Exports describe the
 model but are not an alternate predictor or a replacement for legacy model
 serialization. The snapshot supports node counts, depth limits, and feature-use
 reports without application-side parsing of `.tree` or `.rules` files.
+
+## JSON export format
+
+`export_json` writes `format_version` 1 and takes no argument that selects
+another version. The document is an object with the fields below. Every index
+is zero-based. The output is deterministic, with two-space indentation, ASCII
+escapes, and a final newline.
+
+A release that removes or renames a field, or changes the type or the meaning
+of one, increments `format_version`.
+
+Top-level fields:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `format_version` | integer | The version of this format, 1. |
+| `kind` | string | `tree` or `rules`, the kind of the model. |
+| `feature_names` | array of strings | Attribute names in schema order, or the supplied display names. |
+| `class_names` | array of strings | Class names in score order, or the supplied display names. |
+| `trees` | array | One tree object per ensemble member. Empty for rules. |
+
+Each tree object has these fields:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `nodes` | array | Node objects in preorder. The root is index 0. |
+| `leaf_count` | integer | Number of leaves. |
+| `supported_leaf_count` | integer | Leaves with positive training support. |
+| `depth` | integer | Greatest depth of a node, in edges from the root. |
+| `supported_depth` | integer | Greatest depth of a supported leaf. |
+| `feature_use` | array of integers | Split nodes that test each attribute. |
+
+Each node object has these fields:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `kind` | string | `leaf`, `discrete`, `threshold`, or `subset`. |
+| `feature` | integer or null | The tested attribute, null for a leaf. |
+| `predicted_class` | integer | The stored class of the node. |
+| `case_weight` | number | The weighted count of cases at the node. |
+| `class_weights` | array of numbers | The weighted cases of each class. |
+| `threshold` | object or null | The soft thresholds of a continuous test. |
+| `branches` | array | Branch objects in order, empty for a leaf. |
+
+A threshold object has `cut`, the cutoff, and `lower`, `midpoint`, and `upper`,
+the points of the soft threshold. Each branch object has `child`, the index of
+the child node, and `condition`, a condition object.
+
+Each ruleset object has `default_class`, the class that applies when no rule
+does, `feature_use`, the conditions that test each attribute, and `rules`.
+Each rule object has these fields:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `conditions` | array | Condition objects that all must hold. |
+| `predicted_class` | integer | The class that the rule predicts. |
+| `cover` | number | The weighted cases that the rule covers. |
+| `correct` | number | The weighted covered cases of the predicted class. |
+| `prior` | number | The prior derived from the stored lift. |
+| `vote` | integer | The rule's vote in thousandths. |
+
+A condition object, in a branch or a rule, has these fields:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `feature` | integer | The tested attribute. |
+| `kind` | string | `not_applicable`, `equals`, `less_equal`, `greater`, or `in_subset`. |
+| `cut` | number | The cutoff of `less_equal` and `greater`, otherwise 0.0. |
+| `values` | array of strings | The category or subset, otherwise empty. |
+| `includes_not_applicable` | boolean | Whether an `in_subset` condition includes the not-applicable value, otherwise false. |
+
+The export writes `cut` and `includes_not_applicable` for every condition, as
+the C++ condition record does, so `kind` tells which fields apply. A condition
+that is not a threshold has `cut` 0.0, and one that is not a subset has
+`includes_not_applicable` false. The array `values` uses native category names.
+
+## Inspect a model
+
+```python
+from c50 import Model, export_json, export_text
+
+model = Model.train(
+    "low, high.\nsignal: continuous.\n",
+    "0, low\n1, low\n2, low\n3, high\n4, high\n5, high\n",
+)
+snapshot = model.inspect()
+tree = snapshot.trees[0]
+assert tree.supported_leaf_count == 2
+print(export_text(snapshot, include_empty=False))
+metadata = export_json(snapshot)
+```
+
+`export_text` accepts `max_depth` to truncate display and `include_empty=False`
+to omit zero-support leaves. Both exports accept `feature_names` and
+`class_names` sequences in schema order. For a fitted estimator, inspect
+`classifier.model_` and pass string forms of `classifier.classes_` as display
+class names. Feature names may come from `classifier.feature_names_in_`.
+Native tokens remain available in the snapshot. Python fields are read-only,
+and list accessors return copies.

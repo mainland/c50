@@ -449,3 +449,11 @@ def test_dense_class_indices_accept_integer_dtypes(
     labels = DENSE_CLASSES.astype(dtype)
     model = c50.train_dense(NAMES, DENSE_TRAINING, labels)
     assert model.predict_details_dense(DENSE_CASES).class_indices == [0, 1]
+
+
+def test_count_index_rejects_a_missing_name() -> None:
+    from c50 import _c50
+
+    with pytest.raises(TypeError):
+        _c50._count_index(1.5, None)  # type: ignore[arg-type]
+    assert _c50._count_index(3, "limit") == 3

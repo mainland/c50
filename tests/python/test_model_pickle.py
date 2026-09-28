@@ -60,7 +60,11 @@ def test_pickle_names_only_the_public_module(
 
 _ENUMERATION_MEMBERS = [
     member
-    for enumeration in (c50.ModelKind,)
+    for enumeration in (
+        c50.ModelKind,
+        c50.NodeKind,
+        c50.ConditionKind,
+    )
     for member in enumeration.__members__.values()
 ]
 

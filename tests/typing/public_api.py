@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import enum
 from typing import Any, assert_type
 
 import c50
@@ -42,10 +43,20 @@ assert_type(classifier, C50Classifier)
 labels: NDArray[Any] = classifier.predict(X)
 probabilities: NDArray[np.float64] = classifier.predict_proba(X)
 
+inspection = model.inspect()
+assert_type(inspection, c50.ModelInspection)
+assert_type(inspection.trees[0].nodes[0].feature, int | None)
+assert_type(c50.export_text(inspection), str)
+assert_type(c50.export_text(inspection, max_depth=np.int64(2)), str)
+assert_type(c50.export_json(inspection), str)
+
 # The enumerations are enum.IntEnum types: members iterate, subscript, and
 # compare equal to their integers.
 assert_type(c50.ModelKind["TREE"], c50.ModelKind)
 assert_type(c50.ModelKind(1), c50.ModelKind)
+assert_type(model.inspect().kind, c50.ModelKind)
+assert issubclass(c50.NodeKind, enum.IntEnum)
+assert issubclass(c50.ConditionKind, int)
 
 
 def _check_member(kind: c50.ModelKind, number: int) -> None:
