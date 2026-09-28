@@ -1,5 +1,39 @@
 # Building and testing
 
+## Support and validation matrix
+
+The native API requires C++17. Installed consumers are compiled as C++17 and
+C++20. The Python package requires Python 3.11 or newer. The estimator's
+minimum dependencies are joblib 1.3, NumPy 1.26, and scikit-learn 1.6.
+
+The workflows in `.github/workflows` validate each supported target, and the
+repository's [Actions page](https://github.com/mainland/c50/actions) shows
+their current results.
+
+| Target | Compiler or dependencies | Workflow and job | Checks |
+| --- | --- | --- | --- |
+| Linux x86-64 | GCC and Clang on `ubuntu-24.04` | `validation.yml`, `native` | Native build, CTest, and installed consumers. With GCC, also the Make workflows and verbose diagnostics. |
+| Linux x86-64 | Clang | `sanitizers.yml`, `native` | CTest under AddressSanitizer with leak detection and UndefinedBehaviorSanitizer |
+| Linux x86-64 | GCC | `sanitizers.yml`, `native` | CTest under ThreadSanitizer |
+| Linux x86-64 | AFL++ `afl-clang-lto` | `sanitizers.yml`, `afl-seed-replay` | Replay of the checked-in fuzz seeds |
+| Linux ARM64 | GCC on `ubuntu-24.04-arm` | `validation.yml`, `native` | Native build, CTest, and installed consumers |
+| macOS ARM64 | AppleClang on `macos-15` | `validation.yml`, `native` | Native build, CTest, and installed consumers |
+| Linux x86-64 | Python 3.12 and the pinned checkers | `validation.yml`, `lint` | The pre-commit hooks: ruff, ruff format, mypy, pydoclint, zizmor on the workflows, codespell, rumdl, and file hygiene checks |
+| Python 3.11 | joblib 1.3.0, NumPy 1.26.4, pandas 2.2.3, scikit-learn 1.6.1 | `validation.yml`, `python-and-docs` | Python tests, mypy, and stubtest |
+| Python 3.11 through 3.14 | Latest releases | `validation.yml`, `python-and-docs` | As for the minimum versions. |
+
+Free-threaded Python, GPU arrays, and other compiler or platform combinations
+are not tested. Four tests run only on Linux. `in-memory-without-files`,
+`allocation-failure`, and `parallel-failure` need GNU or Clang on Linux because
+they link with `-Wl,--wrap`, and `writable-global-inventory` reads ELF symbols
+with GNU `nm`. The macOS job omits them, so the no-file guarantee, the
+allocation-failure behavior, and the parallel-failure guarantees are tested
+only on Linux. The portable contract and installed-consumer tests still run.
+
+Native CI configures a C++14 project default to verify that each target
+declares its own C++17 requirement. The platform labels follow the
+[GitHub-hosted runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
+
 ## Legacy Make build
 
 Build with GNU Make, `gcc`, and a `g++` that supports C++17.
