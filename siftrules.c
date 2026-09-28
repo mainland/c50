@@ -22,6 +22,8 @@
 /*      <http://www.gnu.org/licenses/>.					 */
 /*									 */
 /*************************************************************************/
+/* Modifications Copyright 2026 Geoffrey Mainland. */
+/* Modified 2026 by Geoffrey Mainland: remove unused bookkeeping. */
 
 
 
@@ -411,7 +413,7 @@ void SetInitialTheory()
 /*   ----------------  */
 {
     ClassNo	c;
-    RuleNo	r, Active=0;
+    RuleNo	r;
 
     ForEach(c, 1, MaxClass)
     {
@@ -422,7 +424,7 @@ void SetInitialTheory()
 
     ForEach(r, 1, NRules)
     {
-	if ( (RuleIn[r] &= 1) ) Active++;
+	RuleIn[r] &= 1;
     }
 }
 
