@@ -72,6 +72,7 @@ headers =\
 	include/c50/c50.hpp\
 	$(SRC_DIR)/c50_api_internal.h\
 	$(SRC_DIR)/c50_file.h\
+	$(SRC_DIR)/c50_index.h\
 	$(SRC_DIR)/c50_input.h\
 	$(SRC_DIR)/c50_limits.h\
 	$(SRC_DIR)/c50_locale.h\
