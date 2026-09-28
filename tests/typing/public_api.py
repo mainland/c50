@@ -50,6 +50,9 @@ assert_type(c50.export_text(inspection), str)
 assert_type(c50.export_text(inspection, max_depth=np.int64(2)), str)
 assert_type(c50.export_json(inspection), str)
 
+predictor = model.prepare_predictor()
+assert_type(predictor.predict_details(""), c50.Predictions)
+
 # The enumerations are enum.IntEnum types: members iterate, subscript, and
 # compare equal to their integers.
 assert_type(c50.ModelKind["TREE"], c50.ModelKind)

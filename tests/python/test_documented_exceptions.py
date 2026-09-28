@@ -91,6 +91,7 @@ def runtime_docstring(qualified: str) -> str | None:
 
 STUB_METHODS = [
     "Model.predict_details_dense",
+    "Predictor.predict_details_dense",
 ]
 
 

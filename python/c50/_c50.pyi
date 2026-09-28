@@ -175,6 +175,33 @@ class Predictions:
     def scores(self) -> list[list[float]]: ...
 
 @final
+class Predictor:
+    def predict_details(self, cases: str) -> Predictions: ...
+    def predict_details_dense(
+        self, values: NDArray[np.float64]
+    ) -> Predictions:
+        """Predict a dense matrix.
+
+        Args:
+            values: Dense feature matrix in case-by-attribute order.
+
+        Returns:
+            Predicted labels, confidences, and class scores for each input row.
+
+        Raises:
+            ValueError: If the array is not two-dimensional, has the wrong
+                number of columns, or holds a value that is out of range for
+                its feature, or if ``not_applicable`` does not have a bool
+                dtype or the shape of ``values``.
+            C50Error: If the model's schema has an implicit, ignored, label,
+                date, time, or timestamp attribute, a class attribute, or a
+                discrete attribute without explicit values, which the dense
+                interface does not support. The number of columns does not
+                matter.
+            MemoryError: If memory is exhausted.
+        """
+
+@final
 class Model:
     @staticmethod
     def train(
@@ -212,6 +239,7 @@ class Model:
     def costs_data(self) -> str: ...
     @property
     def class_names(self) -> list[str]: ...
+    def prepare_predictor(self) -> Predictor: ...
     def inspect(self) -> ModelInspection: ...
     def predict_details(self, cases: str) -> Predictions: ...
     def predict_details_dense(
