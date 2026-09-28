@@ -19,11 +19,13 @@ caller's process or thread locale uses `,`. An operation selects the C locale
 for the calling thread, and for each split worker thread it starts, and
 restores the caller's thread locale when it returns or throws. It does not
 change the process locale. If the C locale cannot be created, the operation
-throws `std::bad_alloc` when the host is out of memory. If the
-platform cannot create the C locale for another reason, the operation throws
-`c50::exception` with `error_code::internal_error`. On Windows the operation
-enables the per-thread locale and calls `setlocale` instead. The Python
-binding inherits this behavior.
+throws `std::bad_alloc` when the host is out of memory. If the platform cannot
+create the C locale for another reason, the operation throws `c50::exception`
+with `error_code::internal_error`. Each context and each predictor owns its
+locale, so constructing a context, calling `model::prepare_predictor`, and
+making the first prediction with a predictor after a failed one can throw these
+exceptions too. On Windows the operation enables the per-thread locale and
+calls `setlocale` instead. The Python binding inherits this behavior.
 
 Input and operation failures throw `c50::exception`, whose `code()` returns an
 `error_code` and whose `what()` supplies a diagnostic. Allocation failures
@@ -38,11 +40,20 @@ originating contexts. Multiple threads may use a model concurrently with
 separate contexts. Each call currently parses the retained classifier into its
 context's workspace.
 
+`model.prepare_predictor()` returns a move-only `predictor` that owns a parsed
+classifier, serialized recovery data, and an independent workspace. Reuse it
+for small prediction batches to avoid parsing the classifier on each call.
+It may outlive the model. Callers must serialize operations on one predictor.
+Independent predictors may run concurrently. Each result owns its storage.
+Native case records are released after each call. Parser scratch may remain
+allocated until the predictor is destroyed. After a native failure, the next
+prediction rebuilds the parsed state from the retained model bytes.
+This trades retained memory for lower repeated-call latency.
+
 `model.inspect` returns an owned, copyable classifier snapshot with class and
 feature names, nodes, branches, rules, and structural statistics. It uses the
-same exclusive context rule as prediction. The snapshot survives both the
-model and context,
-and changes to a snapshot do not affect the classifier. See
+same exclusive context rule as prediction. The snapshot survives both the model
+and context, and changes to a snapshot do not affect the classifier. See
 {doc}`model-inspection` for serialization-precision and missing-value
 semantics.
 
@@ -50,9 +61,10 @@ semantics.
 Results retain class names, labels, confidence values, and scores after the
 originating model or context is destroyed. Indexed access checks bounds.
 
-Contexts, models, and prediction batches are move-only. Moved-from objects may
-only be destroyed or assigned another object. References returned by model and
-result accessors remain valid until the owning data is destroyed or replaced.
+Contexts, models, predictors, and prediction batches are move-only. Moved-from
+objects may only be destroyed or assigned another object. References returned
+by model and result accessors remain valid until the owning data is destroyed
+or replaced.
 Destruction and move assignment require exclusive access to the object.
 
 Text views and dense arrays are borrowed for the duration of a call. The caller
