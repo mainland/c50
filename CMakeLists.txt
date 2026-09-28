@@ -89,6 +89,7 @@ endif()
 set(C50_CORE_SOURCES
     src/attwinnow.cpp
     src/c50_api.cpp
+    src/c50_inspection.cpp
     src/c50_input.cpp
     src/c50_locale.cpp
     src/c50_model.cpp
@@ -301,6 +302,11 @@ if(BUILD_TESTING)
         list(APPEND C50_COMPILE_TARGETS c50_rule_index_depth)
         list(APPEND C50_EXECUTABLE_TARGETS c50_rule_index_depth)
     endif()
+    add_executable(c50_model_inspection tests/model_inspection.cpp)
+    target_link_libraries(c50_model_inspection PRIVATE C50::cpp)
+    list(APPEND C50_COMPILE_TARGETS c50_model_inspection)
+    list(APPEND C50_EXECUTABLE_TARGETS c50_model_inspection)
+    add_test(NAME model-inspection COMMAND c50_model_inspection)
     add_executable(c50_implicit_legacy tests/implicit_legacy.cpp)
     target_link_libraries(c50_implicit_legacy PRIVATE C50::cpp)
     list(APPEND C50_COMPILE_TARGETS c50_implicit_legacy)
