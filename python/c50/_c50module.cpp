@@ -857,6 +857,28 @@ void bind_inspection(py::module_ &module)
                       "Maximum positive-support leaf depth.")
         .def_readonly("feature_use", &c50::tree_inspection::feature_use,
                       "Split counts in attribute-name order.");
+    py::class_<c50::rule_inspection>(module, "RuleInspection",
+        "Owned rule metadata in serialized order.")
+        .def_readonly("conditions", &c50::rule_inspection::conditions,
+                      "Conjunction in serialized order.")
+        .def_readonly("predicted_class", &c50::rule_inspection::predicted_class,
+                      "Zero-based rule conclusion.")
+        .def_readonly("cover", &c50::rule_inspection::cover,
+                      "Weighted cases covered by the rule.")
+        .def_readonly("correct", &c50::rule_inspection::correct,
+                      "Weighted covered cases with the concluded class.")
+        .def_readonly("prior", &c50::rule_inspection::prior,
+                      "Prior reconstructed from serialized cover, correct, and lift.")
+        .def_readonly("vote", &c50::rule_inspection::vote,
+                      "Native confidence vote in integer thousandths.");
+    py::class_<c50::ruleset_inspection>(module, "RulesetInspection",
+        "Owned ruleset with ordered rules and a fallback class.")
+        .def_readonly("default_class", &c50::ruleset_inspection::default_class,
+                      "Zero-based fallback class.")
+        .def_readonly("rules", &c50::ruleset_inspection::rules,
+                      "Rules in serialized order.")
+        .def_readonly("feature_use", &c50::ruleset_inspection::feature_use,
+                      "Condition counts per schema attribute.");
     py::class_<c50::model_inspection>(module, "ModelInspection",
         "Owned inspection metadata. Fields are read-only and lists are copies.")
         .def_readonly("kind", &c50::model_inspection::kind,
@@ -865,7 +887,10 @@ void bind_inspection(py::module_ &module)
                       "Classes in prediction-score order.")
         .def_readonly("feature_names", &c50::model_inspection::feature_names,
                       "All schema attributes in source order.")
-        .def_readonly("trees", &c50::model_inspection::trees);
+        .def_readonly("trees", &c50::model_inspection::trees,
+                      "Tree components, empty for rules models.")
+        .def_readonly("rulesets", &c50::model_inspection::rulesets,
+                      "Ruleset components in serialized order.");
 }
 
 // pybind11 objects have no pickle support unless a class defines it. Without a

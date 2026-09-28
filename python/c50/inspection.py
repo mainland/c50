@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import math
+import struct
 from collections.abc import Sequence
+from decimal import ROUND_HALF_EVEN, Context, Decimal, localcontext
 from typing import SupportsIndex
 
 from ._c50 import (
@@ -130,6 +133,27 @@ def export_json(
                 "feature_names": features,
                 "class_names": classes,
                 "trees": trees,
+                "rulesets": [
+                    {
+                        "default_class": ruleset.default_class,
+                        "feature_use": ruleset.feature_use,
+                        "rules": [
+                            {
+                                "predicted_class": rule.predicted_class,
+                                "cover": rule.cover,
+                                "correct": rule.correct,
+                                "prior": rule.prior,
+                                "vote": rule.vote,
+                                "conditions": [
+                                    _condition_data(test)
+                                    for test in rule.conditions
+                                ],
+                            }
+                            for rule in ruleset.rules
+                        ],
+                    }
+                    for ruleset in snapshot.rulesets
+                ],
             },
             indent=2,
             ensure_ascii=True,
@@ -137,6 +161,85 @@ def export_json(
         )
         + "\n"
     )
+
+
+# The context under which `_single` computes. A caller's context can limit the
+# exponent range, trap inexact results, or clamp, and the arithmetic would then
+# fail or change the digits. Every setting is explicit, so that neither the
+# caller's context nor ``decimal.DefaultContext`` reaches it. The precision
+# holds every digit of a binary32 value.
+_RENDER_CONTEXT = Context(
+    prec=200,
+    rounding=ROUND_HALF_EVEN,
+    Emin=-999999,
+    Emax=999999,
+    capitals=1,
+    clamp=0,
+    flags=[],
+    traps=[],
+)
+
+
+def _single(value: float) -> str:
+    """Return the shortest text that reads back as the same float32 value.
+
+    C5.0 stores thresholds in single precision, so printing the widened double
+    would show digits that the model does not hold.
+
+    Args:
+        value: Value to convert or inspect.
+
+    Returns:
+        Decimal representation for a single-precision round trip.
+    """
+    bits = struct.pack("f", value)
+    stored = struct.unpack("f", bits)[0]
+    if not math.isfinite(stored):
+        return str(stored)
+
+    # Decimal neighbors at a given precision can straddle an asymmetric
+    # binary32 rounding interval. The nearest decimal alone may miss a shorter
+    # spelling that still reads back to the stored value.
+    with localcontext(_RENDER_CONTEXT):
+        exact = Decimal.from_float(stored)
+        exponent = exact.adjusted()
+        for digits in range(1, 10):
+            shift = exponent - digits + 1
+            nearest = exact.scaleb(-shift).to_integral_value(
+                rounding=ROUND_HALF_EVEN
+            )
+            matches: list[tuple[Decimal, int, str]] = []
+            for offset in (-1, 0, 1):
+                candidate = (nearest + offset).scaleb(shift)
+                text = format(candidate.normalize(), "g").lower()
+                try:
+                    same = struct.pack("f", float(text)) == bits
+                except OverflowError:
+                    same = False
+                if same:
+                    matches.append((abs(candidate - exact), len(text), text))
+            if matches:
+                return min(matches)[2]
+
+    # Nine significant digits identify every finite binary32 value.
+    return f"{stored:.9g}"
+
+
+def _lift(cover: float, correct: float, prior: float) -> str:
+    """Return a rule's lift as C5.0 serializes it, to six significant digits.
+
+    The model stores lift rather than the prior, which the loader derives from
+    it, so lift is the quantity that the model holds.
+
+    Args:
+        cover: Total training weight covered by the rule.
+        correct: Training weight correctly covered by the rule.
+        prior: Prior probability of the predicted class.
+
+    Returns:
+        Formatted lift for use in the rule description.
+    """
+    return f"{(correct + 1) / ((cover + 2) * prior):.6g}"
 
 
 def _condition_text(condition: SplitCondition, names: list[str]) -> str:
@@ -151,7 +254,7 @@ def _condition_text(condition: SplitCondition, names: list[str]) -> str:
             values.insert(0, "N/A")
         return f"{feature} in {{{', '.join(values)}}}"
     comparison = "<=" if condition.kind == ConditionKind.LESS_EQUAL else ">"
-    return f"{feature} {comparison} {condition.cut:.9g}"
+    return f"{feature} {comparison} {_single(condition.cut)}"
 
 
 def export_text(
@@ -162,7 +265,9 @@ def export_text(
     max_depth: SupportsIndex | None = None,
     include_empty: bool = True,
 ) -> str:
-    """Render an inspected tree or ensemble without parsing serialized text.
+    """Render an inspected tree, ruleset, or ensemble as text.
+
+    The rendering does not parse serialized text.
 
     Args:
         snapshot: Owned result of ``Model.inspect()``.
@@ -212,8 +317,8 @@ def export_text(
                 t = node.threshold
                 if t.lower != t.upper:
                     description += (
-                        f", soft=({t.lower:.9g}, {t.midpoint:.9g}, "
-                        f"{t.upper:.9g})"
+                        f", soft=({_single(t.lower)}, {_single(t.midpoint)}, "
+                        f"{_single(t.upper)})"
                     )
             lines.append(prefix + description)
             if limit is not None and depth >= limit:
@@ -228,4 +333,23 @@ def export_text(
                         _condition_text(branch.condition, features),
                     )
                 )
+    for number, ruleset in enumerate(snapshot.rulesets):
+        lines.append(
+            f"ruleset {number}: {len(ruleset.rules)} rules, "
+            f"default={classes[ruleset.default_class]!r}"
+        )
+        for index, rule in enumerate(ruleset.rules):
+            conditions = (
+                " and ".join(
+                    _condition_text(test, features) for test in rule.conditions
+                )
+                or "always"
+            )
+            lines.append(
+                f"  rule {index}: {conditions} -> "
+                f"{classes[rule.predicted_class]!r} "
+                f"(cover={rule.cover:g}, correct={rule.correct:g}, "
+                f"lift={_lift(rule.cover, rule.correct, rule.prior)}, "
+                f"vote={rule.vote}/1000)"
+            )
     return "\n".join(lines) + "\n"

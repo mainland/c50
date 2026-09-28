@@ -4,13 +4,24 @@ from __future__ import annotations
 
 import gc
 import json
+import math
+import re
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from fractions import Fraction
+from pathlib import Path
 
 import numpy as np
 import pytest
-from c50 import ConditionKind, Model, NodeKind, export_json, export_text
+from c50 import (
+    ConditionKind,
+    Model,
+    ModelKind,
+    NodeKind,
+    Options,
+    export_json,
+    export_text,
+)
 
 NAMES = "low, high.\nsignal: continuous.\n"
 DATA = "0, low\n1, low\n2, low\n3, high\n4, high\n5, high\n"
@@ -43,6 +54,46 @@ def test_snapshot_lifetime_and_readonly_metadata() -> None:
     assert snapshot.feature_names == ["signal"]
     with pytest.raises(AttributeError):
         root.case_weight = 99
+
+
+def test_text_shows_single_precision_values_without_widening_digits() -> None:
+    names = "low, high.\n\nvalue: continuous.\n"
+    data = "42.0, low\n42.2, low\n42.3, high\n42.5, high\n"
+    options = Options()
+    options.minimum_cases = 1
+    tree = Model.train(names, data, options=options).inspect()
+    assert "'value' <= 42.2 ->" in export_text(tree)
+    rules = Model.train(
+        names, data, ModelKind.RULES, options=options
+    ).inspect()
+    text = export_text(rules)
+    assert "<= 42.2 ->" in text
+    # Each rule covers its two cases correctly, and each class has prior 1/2.
+    assert "lift=1.5," in text
+
+
+def test_text_uses_a_shorter_decimal_neighbor_for_a_stored_cut() -> None:
+    cut = math.ldexp(1.0, 87)
+    examples = (
+        (cut / 2, "low"),
+        (cut * 0.75, "low"),
+        (cut, "low"),
+        (cut * 1.25, "high"),
+        (cut * 1.5, "high"),
+        (cut * 1.75, "high"),
+    )
+    model = Model.train(
+        NAMES,
+        "".join(f"{value:.17g},{label}\n" for value, label in examples),
+    )
+    serialized = re.sub(
+        r'cut="[^"]+"',
+        'cut="1.5474251e+26"',
+        model.serialized_data,
+        count=1,
+    )
+    loaded = Model.load(model.names_data, serialized)
+    assert "<= 1.5474251e+26 ->" in export_text(loaded.inspect())
 
 
 def test_json_and_text_preserve_structure_and_escape_display_names() -> None:
@@ -103,3 +154,37 @@ def test_concurrent_inspection_matches_loaded_model() -> None:
             executor.map(lambda _: export_json(model.inspect()), range(8))
         )
     assert results == [expected] * 8
+
+
+@pytest.mark.parametrize("kind", [ModelKind.TREE, ModelKind.RULES])
+def test_ensemble_inspection_roundtrip_and_exports(kind: ModelKind) -> None:
+    fixture = Path(__file__).resolve().parents[1] / "fixtures" / "boost"
+    names = (fixture / "boost.names").read_text()
+    data = (fixture / "boost.data").read_text()
+    options = Options()
+    options.trials = 3
+    model = Model.train(names, data, kind, options)
+    original_scores = model.predict_scores(data)
+    snapshot = model.inspect()
+    components = (
+        snapshot.trees if kind == ModelKind.TREE else snapshot.rulesets
+    )
+    assert len(components) == 3
+    restored = Model.load(names, model.serialized_data, kind)
+    assert export_json(restored.inspect()) == export_json(snapshot)
+    assert model.predict_scores(data) == original_scores
+    text = export_text(snapshot)
+    if kind == ModelKind.RULES:
+        assert not snapshot.trees
+        assert "ruleset 2:" in text
+        assert "default=" in text
+        assert "vote=" in text
+        assert len(json.loads(export_json(snapshot))["rulesets"]) == 3
+        for ruleset in snapshot.rulesets:
+            assert all(
+                0 <= rule.correct <= rule.cover for rule in ruleset.rules
+            )
+            assert all(0 <= rule.vote <= 1000 for rule in ruleset.rules)
+    else:
+        assert not snapshot.rulesets
+        assert "tree 2:" in text
