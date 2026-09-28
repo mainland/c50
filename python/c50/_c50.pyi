@@ -14,6 +14,18 @@ class ModelKind(enum.IntEnum):
     RULES = 1
     """A ruleset or boosted ruleset ensemble."""
 
+class TieOrder(enum.IntEnum):
+    """Order of equal continuous values when evaluating splits."""
+
+    REFERENCE = 0
+    """Reproduce the tie order of the reference C5.0 learner."""
+    STABLE = 1
+    """Keep equal values in case order with a faster sort.
+
+    Classifiers are deterministic on every platform but may differ from the
+    reference learner.
+    """
+
 class NodeKind(enum.IntEnum):
     """Tree node representation in an inspection snapshot."""
 
@@ -159,6 +171,7 @@ class Options:
     def random_seed(self) -> int: ...
     @random_seed.setter
     def random_seed(self, value: SupportsIndex) -> None: ...
+    ties: TieOrder
 
 @final
 class Predictions:

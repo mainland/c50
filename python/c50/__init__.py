@@ -17,15 +17,16 @@ type cannot hold, such as a negative ``split_workers`` or an ``Options`` field
 above the unsigned range, raises ``ValueError``. The text of a message is not
 part of the stable interface.
 
-The enumerations ``ModelKind``, ``NodeKind``, and ``ConditionKind`` are
-``enum.IntEnum`` types. Each member is a single object that compares equal to
-its integer and hashes as it does, and iteration, ``Enumeration["NAME"]``, and
-``Enumeration(value)`` work. A function or attribute that expects an
-enumeration accepts only a member of that enumeration. It raises ``TypeError``
-for a plain ``int``, a name, or a member of another enumeration, even one with
-the same integer. ``str()`` and ``format()`` of a member return ``"Type.NAME"``
-on every Python version, not the integer that ``enum.IntEnum`` returns on
-Python 3.11 and later, and ``repr()`` returns ``"<Type.NAME: value>"``.
+The enumerations ``ModelKind``, ``TieOrder``, ``NodeKind``, and
+``ConditionKind`` are ``enum.IntEnum`` types. Each member is a single object
+that compares equal to its integer and hashes as it does, and iteration,
+``Enumeration["NAME"]``, and ``Enumeration(value)`` work. A function or
+attribute that expects an enumeration accepts only a member of that
+enumeration. It raises ``TypeError`` for a plain ``int``, a name, or a member
+of another enumeration, even one with the same integer. ``str()`` and
+``format()`` of a member return ``"Type.NAME"`` on every Python version, not
+the integer that ``enum.IntEnum`` returns on Python 3.11 and later, and
+``repr()`` returns ``"<Type.NAME: value>"``.
 """
 
 from ._c50 import (
@@ -42,6 +43,7 @@ from ._c50 import (
     RuleInspection,
     RulesetInspection,
     SplitCondition,
+    TieOrder,
     TreeBranch,
     TreeInspection,
     TreeNode,
@@ -103,15 +105,17 @@ def _restore_model(
     return load(names, serialized, model_kind, costs)
 
 
-_ENUMERATIONS: dict[str, type[ModelKind | NodeKind | ConditionKind]] = {
+_ENUMERATIONS: dict[
+    str, type[ModelKind | TieOrder | NodeKind | ConditionKind]
+] = {
     enumeration.__name__: enumeration
-    for enumeration in (ModelKind, NodeKind, ConditionKind)
+    for enumeration in (ModelKind, TieOrder, NodeKind, ConditionKind)
 }
 
 
 def _restore_enum(
     type_name: str, member: str
-) -> ModelKind | NodeKind | ConditionKind:
+) -> ModelKind | TieOrder | NodeKind | ConditionKind:
     """Return an enumeration member from its type name and member name.
 
     Pickles of the enumerations name this function, not ``c50._c50``, and
@@ -120,7 +124,8 @@ def _restore_enum(
     the member itself.
 
     Args:
-        type_name: ``"ModelKind"``, ``"NodeKind"``, or ``"ConditionKind"``.
+        type_name: ``"ModelKind"``, ``"TieOrder"``, ``"NodeKind"``, or
+            ``"ConditionKind"``.
         member: The name of a member of that enumeration.
 
     Returns:
@@ -160,6 +165,7 @@ __all__ = [
     "RuleInspection",
     "RulesetInspection",
     "SplitCondition",
+    "TieOrder",
     "TreeBranch",
     "TreeInspection",
     "TreeNode",

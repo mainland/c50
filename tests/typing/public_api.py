@@ -57,6 +57,7 @@ assert_type(predictor.predict_details(""), c50.Predictions)
 # compare equal to their integers.
 assert_type(c50.ModelKind["TREE"], c50.ModelKind)
 assert_type(c50.ModelKind(1), c50.ModelKind)
+assert_type(list(c50.TieOrder), list[c50.TieOrder])
 assert_type(model.inspect().kind, c50.ModelKind)
 assert issubclass(c50.NodeKind, enum.IntEnum)
 assert issubclass(c50.ConditionKind, int)
