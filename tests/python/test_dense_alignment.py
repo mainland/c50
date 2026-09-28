@@ -86,11 +86,15 @@ def test_prediction_accepts_unaligned_values() -> None:
     model = c50.train_dense(NAMES, VALUES, CLASSES)
     queries = np.array([[0.0], [2.5], [5.0], [np.nan]])
     odd = unaligned(queries, np.float64)
+    predictor = model.prepare_predictor()
     expected = model.predict_details_dense(queries)
-    actual = model.predict_details_dense(odd)
-    assert actual.class_indices == expected.class_indices
-    assert actual.confidences == expected.confidences
-    assert actual.scores == expected.scores
+    for actual in (
+        model.predict_details_dense(odd),
+        predictor.predict_details_dense(odd),
+    ):
+        assert actual.class_indices == expected.class_indices
+        assert actual.confidences == expected.confidences
+        assert actual.scores == expected.scores
 
 
 def test_one_row_unaligned_values() -> None:
