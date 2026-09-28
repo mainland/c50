@@ -288,6 +288,7 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
             Tags describing the estimator to scikit-learn.
         """
         tags = super().__sklearn_tags__()
+        tags.array_api_support = False
         tags.input_tags.allow_nan = True
         tags.input_tags.categorical = True
         tags.input_tags.string = True
