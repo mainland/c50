@@ -72,7 +72,9 @@ is zero-based. The output is deterministic, with two-space indentation, ASCII
 escapes, and a final newline.
 
 A release that removes or renames a field, or changes the type or the meaning
-of one, increments `format_version`.
+of one, increments `format_version`. A test lists every path of the export and
+fails when a field disappears, changes its name, or changes its type, so that
+this section and the output stay equal.
 
 Top-level fields:
 
