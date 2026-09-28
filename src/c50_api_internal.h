@@ -392,6 +392,8 @@ bool DrawTrainSample(c50_context *Context, TrainSample &Sample);
 
 std::unique_ptr<c50_context> c50_make_context();
 
+c50::model_inspection c50_build_inspection(c50_context *Context);
+
 /* A null diagnostic stream discards output for in-memory library calls. */
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((format(printf, 2, 3)))

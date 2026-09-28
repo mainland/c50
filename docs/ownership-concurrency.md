@@ -13,8 +13,8 @@ Eligible attribute evaluations use separate worker scratch state within that
 operation. This setting does not permit concurrent calls on the same context.
 
 Every operation is independent of the host locale. Training, loading,
-prediction, and serialization read and write numbers in the C locale, so
-model text always uses `.` as the decimal point, even when the
+prediction, inspection, and serialization read and write numbers in the C
+locale, so model text always uses `.` as the decimal point, even when the
 caller's process or thread locale uses `,`. An operation selects the C locale
 for the calling thread, and for each split worker thread it starts, and
 restores the caller's thread locale when it returns or throws. It does not
@@ -37,6 +37,14 @@ classifier, and applicable costs. Models are immutable and independent of their
 originating contexts. Multiple threads may use a model concurrently with
 separate contexts. Each call currently parses the retained classifier into its
 context's workspace.
+
+`model.inspect` returns an owned, copyable classifier snapshot with class and
+feature names, nodes, branches, rules, and structural statistics. It uses the
+same exclusive context rule as prediction. The snapshot survives both the
+model and context,
+and changes to a snapshot do not affect the classifier. See
+{doc}`model-inspection` for serialization-precision and missing-value
+semantics.
 
 `model.predict` returns an independently owned `c50::predictions` batch.
 Results retain class names, labels, confidence values, and scores after the

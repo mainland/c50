@@ -14,6 +14,132 @@ class ModelKind(enum.IntEnum):
     RULES = 1
     """A ruleset or boosted ruleset ensemble."""
 
+class NodeKind(enum.IntEnum):
+    """Tree node representation in an inspection snapshot."""
+
+    LEAF = 0
+    """Terminal class distribution."""
+    DISCRETE = 1
+    """One branch per categorical value, including N/A."""
+    THRESHOLD = 2
+    """Continuous cutoff, possibly with soft thresholds."""
+    SUBSET = 3
+    """Branches containing subsets of categorical values."""
+
+class ConditionKind(enum.IntEnum):
+    """A tree branch or rule condition, independent of node encodings."""
+
+    NOT_APPLICABLE = 0
+    """The feature has the distinct N/A value."""
+    EQUALS = 1
+    """The feature equals the one named category."""
+    LESS_EQUAL = 2
+    """The feature is at or below the cutoff."""
+    GREATER = 3
+    """The feature is above the cutoff."""
+    IN_SUBSET = 4
+    """The feature belongs to the named subset."""
+
+@final
+class SplitCondition:
+    @property
+    def feature(self) -> int: ...
+    @property
+    def kind(self) -> ConditionKind: ...
+    @property
+    def cut(self) -> float: ...
+    @property
+    def values(self) -> list[str]: ...
+    @property
+    def includes_not_applicable(self) -> bool: ...
+
+@final
+class ContinuousThreshold:
+    @property
+    def cut(self) -> float: ...
+    @property
+    def lower(self) -> float: ...
+    @property
+    def midpoint(self) -> float: ...
+    @property
+    def upper(self) -> float: ...
+
+@final
+class TreeBranch:
+    @property
+    def condition(self) -> SplitCondition: ...
+    @property
+    def child(self) -> int: ...
+
+@final
+class TreeNode:
+    @property
+    def kind(self) -> NodeKind: ...
+    @property
+    def feature(self) -> int | None: ...
+    @property
+    def predicted_class(self) -> int: ...
+    @property
+    def case_weight(self) -> float: ...
+    @property
+    def class_weights(self) -> list[float]: ...
+    @property
+    def threshold(self) -> ContinuousThreshold | None: ...
+    @property
+    def branches(self) -> list[TreeBranch]: ...
+
+@final
+class TreeInspection:
+    @property
+    def nodes(self) -> list[TreeNode]: ...
+    @property
+    def leaf_count(self) -> int: ...
+    @property
+    def supported_leaf_count(self) -> int: ...
+    @property
+    def depth(self) -> int: ...
+    @property
+    def supported_depth(self) -> int: ...
+    @property
+    def feature_use(self) -> list[int]: ...
+
+@final
+class RuleInspection:
+    @property
+    def conditions(self) -> list[SplitCondition]: ...
+    @property
+    def predicted_class(self) -> int: ...
+    @property
+    def cover(self) -> float: ...
+    @property
+    def correct(self) -> float: ...
+    @property
+    def prior(self) -> float: ...
+    @property
+    def vote(self) -> int: ...
+
+@final
+class RulesetInspection:
+    @property
+    def default_class(self) -> int: ...
+    @property
+    def rules(self) -> list[RuleInspection]: ...
+    @property
+    def feature_use(self) -> list[int]: ...
+
+@final
+class ModelInspection:
+    @property
+    def kind(self) -> ModelKind: ...
+    @property
+    def class_names(self) -> list[str]: ...
+    @property
+    def feature_names(self) -> list[str]: ...
+    @property
+    def trees(self) -> list[TreeInspection]: ...
+    @property
+    def rulesets(self) -> list[RulesetInspection]: ...
+
 @final
 class Options:
     def __init__(self) -> None: ...
@@ -86,6 +212,7 @@ class Model:
     def costs_data(self) -> str: ...
     @property
     def class_names(self) -> list[str]: ...
+    def inspect(self) -> ModelInspection: ...
     def predict_details(self, cases: str) -> Predictions: ...
     def predict_details_dense(
         self, values: NDArray[np.float64]
@@ -140,3 +267,5 @@ def load(
 _MAX_SPLIT_WORKERS: int
 _MAX_TRIALS: int
 _SEED_COUNT: int
+
+def _count_index(value: object, name: str) -> int: ...

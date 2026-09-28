@@ -29,6 +29,8 @@ TRAINING = "0, low\n1, low\n2, low\n3, high\n4, high\n5, high\n"
 X = np.arange(12, dtype=np.float64).reshape(6, 2)
 Y = np.asarray(["low", "low", "low", "high", "high", "high"])
 
+SNAPSHOT = c50.train(NAMES, TRAINING).inspect()
+
 
 @dataclass(frozen=True)
 class CountArgument:
@@ -97,6 +99,14 @@ LOW_LEVEL = [
         valid=(0, 4095),
         none_ok=False,
         message="seed",
+    ),
+    CountArgument(
+        "c50.export_text",
+        lambda value: c50.export_text(SNAPSHOT, max_depth=value),
+        invalid=(-1,),
+        valid=(0, 2**70),
+        none_ok=True,
+        message="max_depth",
     ),
 ]
 

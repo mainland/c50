@@ -1,0 +1,190 @@
+"""Contracts for owned inspection metadata and readable exports."""
+
+from __future__ import annotations
+
+import gc
+import json
+import math
+import re
+from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
+from fractions import Fraction
+from pathlib import Path
+
+import numpy as np
+import pytest
+from c50 import (
+    ConditionKind,
+    Model,
+    ModelKind,
+    NodeKind,
+    Options,
+    export_json,
+    export_text,
+)
+
+NAMES = "low, high.\nsignal: continuous.\n"
+DATA = "0, low\n1, low\n2, low\n3, high\n4, high\n5, high\n"
+
+
+def test_snapshot_lifetime_and_readonly_metadata() -> None:
+    model = Model.train(NAMES, DATA)
+    snapshot = model.inspect()
+    del model
+    gc.collect()
+
+    tree = snapshot.trees[0]
+    assert snapshot.class_names == ["low", "high"]
+    assert snapshot.feature_names == ["signal"]
+    assert len(tree.nodes) == 4
+    assert tree.supported_leaf_count == 2
+    assert tree.leaf_count == 3
+    assert tree.depth == tree.supported_depth == 1
+    assert tree.feature_use == [1]
+    root = tree.nodes[0]
+    assert root.kind == NodeKind.THRESHOLD
+    assert root.feature == 0
+    assert root.class_weights == [3, 3]
+    assert root.case_weight == 6
+    assert root.threshold is not None
+    assert [branch.child for branch in root.branches] == [1, 2, 3]
+    assert root.branches[0].condition.kind == ConditionKind.NOT_APPLICABLE
+    copied_names = snapshot.feature_names
+    copied_names[0] = "changed"
+    assert snapshot.feature_names == ["signal"]
+    with pytest.raises(AttributeError):
+        root.case_weight = 99
+
+
+def test_text_shows_single_precision_values_without_widening_digits() -> None:
+    names = "low, high.\n\nvalue: continuous.\n"
+    data = "42.0, low\n42.2, low\n42.3, high\n42.5, high\n"
+    options = Options()
+    options.minimum_cases = 1
+    tree = Model.train(names, data, options=options).inspect()
+    assert "'value' <= 42.2 ->" in export_text(tree)
+    rules = Model.train(
+        names, data, ModelKind.RULES, options=options
+    ).inspect()
+    text = export_text(rules)
+    assert "<= 42.2 ->" in text
+    # Each rule covers its two cases correctly, and each class has prior 1/2.
+    assert "lift=1.5," in text
+
+
+def test_text_uses_a_shorter_decimal_neighbor_for_a_stored_cut() -> None:
+    cut = math.ldexp(1.0, 87)
+    examples = (
+        (cut / 2, "low"),
+        (cut * 0.75, "low"),
+        (cut, "low"),
+        (cut * 1.25, "high"),
+        (cut * 1.5, "high"),
+        (cut * 1.75, "high"),
+    )
+    model = Model.train(
+        NAMES,
+        "".join(f"{value:.17g},{label}\n" for value, label in examples),
+    )
+    serialized = re.sub(
+        r'cut="[^"]+"',
+        'cut="1.5474251e+26"',
+        model.serialized_data,
+        count=1,
+    )
+    loaded = Model.load(model.names_data, serialized)
+    assert "<= 1.5474251e+26 ->" in export_text(loaded.inspect())
+
+
+def test_json_and_text_preserve_structure_and_escape_display_names() -> None:
+    model = Model.train(NAMES, DATA)
+    before = model.predict_scores("0, ?\n5, ?\n?, ?\n")
+    snapshot = model.inspect()
+    exported = export_json(snapshot, feature_names=['received "power"\n'])
+    document = json.loads(exported)
+    assert document["format_version"] == 1
+    assert document["feature_names"] == ['received "power"\n']
+    assert len(document["trees"][0]["nodes"]) == 4
+    assert (
+        document["trees"][0]["nodes"][0]["branches"][1]["condition"]["kind"]
+        == "less_equal"
+    )
+    assert export_json(snapshot) == export_json(model.inspect())
+    assert "empty leaves" in export_text(snapshot)
+    assert "is N/A" in export_text(snapshot)
+    assert "is N/A" not in export_text(snapshot, include_empty=False)
+    assert "children omitted" in export_text(snapshot, max_depth=0)
+    assert "'received power' <=" in export_text(
+        snapshot, feature_names=["received power"]
+    )
+    assert model.predict_scores("0, ?\n5, ?\n?, ?\n") == before
+    with pytest.raises(ValueError, match="schema length"):
+        export_json(snapshot, feature_names=[])
+    with pytest.raises(ValueError, match="max_depth"):
+        export_text(snapshot, max_depth=-1)
+
+
+def test_export_text_depth_follows_the_count_policy() -> None:
+    snapshot = Model.train(NAMES, DATA).inspect()
+    expected = export_text(snapshot, max_depth=1)
+
+    assert export_text(snapshot, max_depth=np.int64(1)) == expected
+    assert export_text(snapshot, max_depth=np.uint8(1)) == expected
+    for bad in (
+        True,
+        np.True_,
+        np.False_,
+        Fraction(1, 1),
+        Decimal(1),
+        1.5,
+        "1",
+    ):
+        with pytest.raises(TypeError, match="max_depth"):
+            export_text(snapshot, max_depth=bad)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="max_depth"):
+        export_text(snapshot, max_depth=np.int64(-1))
+
+
+def test_concurrent_inspection_matches_loaded_model() -> None:
+    model = Model.train(NAMES, DATA)
+    loaded = Model.load(NAMES, model.serialized_data)
+    expected = export_json(loaded.inspect())
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        results = list(
+            executor.map(lambda _: export_json(model.inspect()), range(8))
+        )
+    assert results == [expected] * 8
+
+
+@pytest.mark.parametrize("kind", [ModelKind.TREE, ModelKind.RULES])
+def test_ensemble_inspection_roundtrip_and_exports(kind: ModelKind) -> None:
+    fixture = Path(__file__).resolve().parents[1] / "fixtures" / "boost"
+    names = (fixture / "boost.names").read_text()
+    data = (fixture / "boost.data").read_text()
+    options = Options()
+    options.trials = 3
+    model = Model.train(names, data, kind, options)
+    original_scores = model.predict_scores(data)
+    snapshot = model.inspect()
+    components = (
+        snapshot.trees if kind == ModelKind.TREE else snapshot.rulesets
+    )
+    assert len(components) == 3
+    restored = Model.load(names, model.serialized_data, kind)
+    assert export_json(restored.inspect()) == export_json(snapshot)
+    assert model.predict_scores(data) == original_scores
+    text = export_text(snapshot)
+    if kind == ModelKind.RULES:
+        assert not snapshot.trees
+        assert "ruleset 2:" in text
+        assert "default=" in text
+        assert "vote=" in text
+        assert len(json.loads(export_json(snapshot))["rulesets"]) == 3
+        for ruleset in snapshot.rulesets:
+            assert all(
+                0 <= rule.correct <= rule.cover for rule in ruleset.rules
+            )
+            assert all(0 <= rule.vote <= 1000 for rule in ruleset.rules)
+    else:
+        assert not snapshot.rulesets
+        assert "tree 2:" in text

@@ -42,3 +42,56 @@ Contexts, models, and prediction batches are move-only owners. See
 :project: C50
 :members:
 ```
+
+## Owned inspection records
+
+Inspection records own their metadata and are copyable. See
+{doc}`../model-inspection` for ordering, support counts, and prediction limits.
+
+```{doxygenenum} c50::node_kind
+:project: C50
+```
+
+```{doxygenenum} c50::condition_kind
+:project: C50
+```
+
+```{doxygenstruct} c50::split_condition
+:project: C50
+:members:
+```
+
+```{doxygenstruct} c50::continuous_threshold
+:project: C50
+:members:
+```
+
+```{doxygenstruct} c50::tree_branch
+:project: C50
+:members:
+```
+
+```{doxygenstruct} c50::tree_node
+:project: C50
+:members:
+```
+
+```{doxygenstruct} c50::tree_inspection
+:project: C50
+:members:
+```
+
+```{doxygenstruct} c50::rule_inspection
+:project: C50
+:members:
+```
+
+```{doxygenstruct} c50::ruleset_inspection
+:project: C50
+:members:
+```
+
+```{doxygenstruct} c50::model_inspection
+:project: C50
+:members:
+```

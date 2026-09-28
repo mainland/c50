@@ -203,8 +203,8 @@ after `fit` is validated again where the estimator uses it, so an invalid
 and the other prediction methods. The estimator converts each accepted value to
 a Python `int` where it uses it, and leaves the parameter unchanged. The
 estimator's annotations for these parameters remain `int`. The low-level count
-arguments follow a different rule, which the
-{doc}`Python API reference <api/python>` states.
+arguments and the `max_depth` of `export_text` follow a different rule, which
+the {doc}`Python API reference <api/python>` states.
 
 `random_state` controls training-row sampling, which is the only native use
 of randomness. When `sample_fraction` is positive, the estimator draws the
