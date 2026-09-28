@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import datetime
 import math
+import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
@@ -858,6 +859,10 @@ def _is_missing(value: object) -> bool:
         # np.isnan() rejects Decimal. is_nan() is true for quiet and signaling
         # NaNs, and unlike a comparison it does not raise for either.
         return value.is_nan()
+    if type(value).__module__.startswith("pandas."):
+        # Only pandas creates these values, so it is already imported.
+        missing = sys.modules["pandas"].isna(value)
+        return isinstance(missing, (bool, np.bool_)) and bool(missing)
     try:
         missing = np.isnan(cast(Any, value))
     except (TypeError, ValueError):

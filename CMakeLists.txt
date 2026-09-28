@@ -587,7 +587,7 @@ if(BUILD_TESTING)
             python-api
             PROPERTIES
                 ENVIRONMENT
-                    "PYTHONPATH=${CMAKE_CURRENT_BINARY_DIR}/python"
+                    "PYTHONPATH=${CMAKE_CURRENT_BINARY_DIR}/python;SCIPY_ARRAY_API=1"
         )
         if(NOT C50_ENABLE_SANITIZERS AND NOT C50_ENABLE_THREAD_SANITIZER)
             add_test(

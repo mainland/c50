@@ -43,14 +43,14 @@ exactly one column: a name that labels several raises `ValueError` and lists
 their positions, so select such a column by index. When an explicit sequence is
 present, every unlisted column is continuous.
 
-`None` and numeric NaN values represent missing feature values. A `Decimal`
-NaN, quiet or signaling, is missing like any other numeric NaN. Infinite
-continuous values, and finite values beyond the single-precision range of about
-3.4e38, are rejected with a `ValueError` that names the feature and, for
-numeric columns, the first row. C5.0 stores continuous values as
-single-precision floats. An unseen prediction-time category raises `ValueError`
-by default. Set `unknown_categories="missing"` to pass unseen categories to
-C5.0 as missing values.
+`None`, numeric NaN, `pd.NA`, and `pd.NaT` represent missing feature values.
+A `Decimal` NaN, quiet or signaling, is missing like any other numeric NaN.
+Infinite continuous values, and finite values beyond the single-precision
+range of about 3.4e38, are rejected with a `ValueError` that names the feature
+and, for numeric columns, the first row. C5.0 stores continuous values as
+single-precision floats. An unseen prediction-time category raises
+`ValueError` by default. Set `unknown_categories="missing"` to pass
+unseen categories to C5.0 as missing values.
 
 Real numbers match by value, and other values match only equal values of
 their own type. An integer category matches an equal float, so a model fitted
@@ -148,6 +148,13 @@ input. Set `prediction_batch_size` to a different positive integer, or to
 float64 matrix and native case data while the classifier is built. See
 {doc}`large-datasets` for the scale target, limitations, and benchmark.
 
+## pandas and Array API support
+
+DataFrames with string column names preserve `feature_names_in_`. Numeric,
+Boolean, string, and categorical columns use the same encoding rules as NumPy
+arrays. Prediction requires the fitted column names in their original order.
+Nullable pandas columns need no conversion because `pd.NA` is a missing value.
+
 The order in which categories are declared to C5.0 can change the classifier.
 The estimator therefore derives the order from the training values, not from
 the order of the rows. Categorical values are grouped by type, with types
@@ -158,6 +165,16 @@ durations in the scalar group sort by unit, from `Y` to `as`, then by step,
 then by count. Values of any other type that cannot be sorted keep their order
 of first occurrence. On the OpenML adult data, four random permutations of the
 training rows each trained the same classifier as the original order.
+
+pandas is a test dependency, not a runtime requirement. The estimator uses CPU
+NumPy arrays and returns NumPy arrays. It declares `array_api_support=False`.
+It does not promise preservation of another array namespace, device, or dtype.
+GPU and device-preserving Array API execution are unsupported. Convert inputs
+to CPU NumPy arrays explicitly before using this estimator. See the
+[scikit-learn Array API contract](https://scikit-learn.org/stable/modules/array_api.html).
+
+CI installs pandas and sets `SCIPY_ARRAY_API=1` before importing SciPy or
+scikit-learn so the available NumPy Array API estimator checks run as well.
 
 ## Native options and costs
 
