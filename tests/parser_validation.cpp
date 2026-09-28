@@ -153,7 +153,8 @@ static void structure(c50::context &context)
 }
 
 // A condition's outcome must be one that its type has. Release 2.07 accepts
-// the rejected texts, and its matcher never fires a rule that holds one.
+// the rejected texts, and its matcher never fires a rule that holds one. The
+// inspection of such a rule named a value that does not exist.
 static void condition_outcomes(c50::context &context)
 {
     const auto rules = c50::model_kind::rules;
@@ -190,7 +191,8 @@ static void condition_outcomes(c50::context &context)
         "type=\"1\" att=\"target\" val=\"yes\" result=\">\"\n"); });
     rejects([&] { c50::model::load(context, rules, multi_names, two); });
 
-    // The same conditions without the outcome that their types lack load.
+    // The same conditions without the outcome that their types lack load,
+    // and inspection names each one.
     for (const auto &good : {
         "type=\"1\" att=\"d\" val=\"N/A\"\n",
         "type=\"1\" att=\"e\" val=\"b\"\n",
@@ -198,7 +200,10 @@ static void condition_outcomes(c50::context &context)
         "type=\"2\" att=\"x\" val=\"N/A\"\n",
         "type=\"2\" att=\"x\" cut=\"1\" result=\">\"\n",
         "type=\"2\" result=\"<\" att=\"x\" cut=\"1\"\n"}) {
-        c50::model::load(context, rules, multi_names, one + good);
+        const auto model = c50::model::load(context, rules, multi_names, one + good);
+        const auto inspection = model.inspect(context);
+        if (inspection.rulesets.size() != 1)
+            throw std::runtime_error("well-formed condition did not inspect");
     }
 }
 

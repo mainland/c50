@@ -151,8 +151,9 @@ both. A discrete condition names a declared value, and a subset condition has
 a single outcome. `model::load` rejects any other text with
 `error_code::parse_error`. Release 2.07's loader accepts such text, such as a
 discrete condition with `result=">"` or a subset condition with a `result`,
-and never fires the rule that holds it. The rulesets that the learner writes
-are unchanged and load with the same predictions.
+and never fires the rule that holds it. Inspection of such a rule named a value
+that does not exist. The rulesets that the learner writes are unchanged and
+load with the same predictions.
 
 The loader accepts split thresholds (`cut`, `low`, `mid`, and `high`) and rule
 statistics (`cover`, `ok`, and `lift`) that round to a finite `float` and satisfy
