@@ -334,12 +334,13 @@ environments before publishing them. Read the installed package version with:
 ## Sort and worker-equivalence tests
 
 The default CTest run includes two tests of training internals.
-`sort-properties` checks that the continuous-value sort orders and preserves
-records. It checks the RuleQuest tie order exhaustively for short inputs and
-on large random inputs. It also tests floating-point extremes.
-`parallel-workload-equivalence` trains a deterministic dense workload with one,
-two, four, and eight split workers. It requires the same serialized classifier
-at 9,999, 10,000, and 20,000 rows and checks subset splits at 20,000 rows.
+`sort-properties` checks that the continuous-value sorts order and preserve
+records. It requires the RuleQuest tie order from the reference sort and the
+case order from the stable sort, exhaustively for short inputs and on large
+random and floating-point-extreme inputs. `parallel-workload-equivalence`
+trains a deterministic dense workload with one, two, four, and eight split
+workers. It requires the same serialized classifier at 9,999, 10,000, and
+20,000 rows, with subset splits, and with the stable tie order on tied values.
 
 ## Class-count index check
 

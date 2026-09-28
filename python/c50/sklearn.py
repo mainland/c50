@@ -27,6 +27,7 @@ from ._c50 import (
     Model,
     ModelKind,
     Options,
+    TieOrder,
 )
 from ._data import (
     Schema,
@@ -39,6 +40,7 @@ from ._data import (
 )
 
 ModelKindName: TypeAlias = Literal["tree", "rules"]
+TieOrderName: TypeAlias = Literal["reference", "stable"]
 UnknownCategoryPolicy: TypeAlias = Literal["error", "missing"]
 
 _BOOLEAN_PARAMETERS = (
@@ -83,6 +85,12 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
             positive. An integer or ``numpy.random.RandomState`` draws the
             native seed from 0 through 4095. ``None`` uses NumPy's global
             random state.
+        ties: Order of equal continuous values when evaluating splits.
+            ``"stable"``, the default, is faster and deterministic on every
+            platform, but may build a classifier that differs from the
+            reference learner. ``"reference"`` reproduces the reference C5.0
+            learner. The low-level ``c50.train`` and ``c5.0`` default to the
+            reference order.
         n_jobs: Number of native split-evaluation workers. ``None`` means one
             unless a ``joblib.parallel_config`` context sets another value, and
             ``-1`` means all processors. At most 8 workers are used. The worker
@@ -139,6 +147,7 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
         confidence_factor: float = 0.25,
         sample_fraction: float = 0.0,
         random_state: int | np.random.RandomState | None = None,
+        ties: TieOrderName = "stable",
         n_jobs: int | None = None,
         categorical_features: Sequence[int | str] | None = None,
         unknown_categories: UnknownCategoryPolicy = "error",
@@ -157,6 +166,7 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
         self.confidence_factor = confidence_factor
         self.sample_fraction = sample_fraction
         self.random_state = random_state
+        self.ties = ties
         self.n_jobs = n_jobs
         self.categorical_features = categorical_features
         self.unknown_categories = unknown_categories
@@ -396,6 +406,8 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
                 ) from error
         if self.model_kind not in ("tree", "rules"):
             raise ValueError("model_kind must be 'tree' or 'rules'")
+        if self.ties not in ("reference", "stable"):
+            raise ValueError("ties must be 'reference' or 'stable'")
         self._n_jobs()
         self._validate_prediction_configuration()
 
@@ -460,6 +472,9 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
         # supplied RandomState unchanged.
         if self.sample_fraction:
             options.random_seed = int(random_state.randint(_SEED_COUNT))
+        options.ties = (
+            TieOrder.STABLE if self.ties == "stable" else TieOrder.REFERENCE
+        )
         return options
 
 

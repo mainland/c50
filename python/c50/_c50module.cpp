@@ -1046,6 +1046,17 @@ GIL while training, loading, or predicting.
                "A ruleset or boosted ruleset ensemble.")
         .finalize();
 
+    py::native_enum<c50::tie_order>(
+        module, "TieOrder", "enum.IntEnum",
+        "Order of equal continuous values when evaluating splits.")
+        .value("REFERENCE", c50::tie_order::reference,
+               "Reproduce the tie order of the reference C5.0 learner.")
+        .value("STABLE", c50::tie_order::stable,
+               "Keep equal values in case order with a faster sort. "
+               "Classifiers are deterministic on every platform but may "
+               "differ from the reference learner.")
+        .finalize();
+
     module.def(
         "_count_index",
         [](const py::object &value, const std::string &name) {
@@ -1132,7 +1143,10 @@ GIL while training, loading, or predicting.
             [](c50::options &options, const py::object &value) {
                 options.random_seed = checked_unsigned(value, "options.random_seed");
             },
-            "Sampling seed in the range 0 through 4095.");
+            "Sampling seed in the range 0 through 4095.")
+        .def_readwrite(
+            "ties", &c50::options::ties,
+            "Order of equal continuous values when evaluating splits.");
 
     py::class_<c50::predictions>(
         module, "Predictions",
