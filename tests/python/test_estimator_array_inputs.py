@@ -347,6 +347,50 @@ def test_nullable_series_uses_the_feature_shape_check() -> None:
         C50Classifier().fit(values, [0] * 4 + [1] * 4)
 
 
+def test_mixed_sparse_frame_preserves_ordered_categories() -> None:
+    pd = pytest.importorskip("pandas")
+    levels = list("fedcba")
+    labels = np.concatenate(
+        [np.arange(8) < positives for positives in (4, 4, 6, 1, 5, 4)]
+    )
+    frame = pd.DataFrame(
+        {
+            "constant": np.zeros(len(labels)),
+            "level": pd.Categorical(
+                np.repeat(levels, 8),
+                categories=[*levels, "unused"],
+                ordered=True,
+            ),
+            "nullable": pd.array([pd.NA] * len(labels), dtype="Int64"),
+        }
+    )
+    mixed = frame.assign(constant=pd.arrays.SparseArray(frame["constant"]))
+    prediction = pd.DataFrame(
+        {
+            "constant": np.zeros(8),
+            "level": pd.Categorical(
+                [*levels, levels[0], None],
+                categories=["unused", *reversed(levels)],
+            ),
+            "nullable": pd.array([pd.NA] * 8, dtype="Int64"),
+        }
+    )
+    mixed_prediction = prediction.assign(
+        constant=pd.arrays.SparseArray(prediction["constant"])
+    )
+    dense = C50Classifier().fit(frame, labels)
+    with pytest.warns(UserWarning, match="sparse columns"):
+        fitted = C50Classifier().fit(mixed, labels)
+
+    assert fitted.model_.names_data == dense.model_.names_data
+    np.testing.assert_array_equal(fitted.categories_[1], levels)
+    expected = dense.predict_proba(prediction)
+    with pytest.warns(UserWarning, match="sparse columns"):
+        np.testing.assert_array_equal(
+            fitted.predict_proba(mixed_prediction), expected
+        )
+
+
 def test_mixed_sparse_frame_keeps_nullable_integer_categories_exact() -> None:
     pd = pytest.importorskip("pandas")
     levels = [2**53, 2**53 + 1]

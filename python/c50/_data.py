@@ -17,6 +17,138 @@ from numpy.typing import NDArray
 type Array = NDArray[Any]
 type CategoryKey = tuple[type[object], object]
 type UnknownCategoryPolicy = Literal["error", "missing"]
+type RowSelection = slice | NDArray[np.bool_]
+
+
+@dataclass(frozen=True)
+class CodedColumn:
+    """A column stored as integer codes into its distinct values.
+
+    Code -1 marks a missing value. pandas categorical and string columns use
+    this form so that encoding examines each distinct value once instead of
+    every row.
+
+    Attributes:
+        codes: Integer code per row, with -1 for a missing value.
+        values: Distinct values indexed by the nonnegative codes.
+    """
+
+    codes: NDArray[np.intp]
+    values: Any
+
+    def __len__(self) -> int:
+        """Return the number of rows.
+
+        Returns:
+            Number of observations in this column.
+        """
+        return len(self.codes)
+
+    def __getitem__(self, rows: RowSelection) -> CodedColumn:
+        """Return the selected rows with the same distinct values.
+
+        Args:
+            rows: Slice or mask selecting the rows to keep.
+
+        Returns:
+            Column retaining the original lookup table and category ordering.
+        """
+        return CodedColumn(self.codes[rows], self.values)
+
+    def present_codes(self) -> NDArray[np.intp]:
+        """Return the codes that occur, in order of first occurrence.
+
+        Returns:
+            Codes ordered by their first row in the input.
+        """
+        codes, first = np.unique(
+            self.codes[self.codes >= 0], return_index=True
+        )
+        ordered: NDArray[np.intp] = codes[np.argsort(first, kind="stable")]
+        return ordered
+
+    def value(self, code: int | np.integer[Any]) -> object:
+        """Return the normalized value for a code.
+
+        Args:
+            code: Code indexing the distinct values.
+
+        Returns:
+            Category value corresponding to the supplied code.
+        """
+        return _normalize_scalar(self.values[int(code)])
+
+    def objects(self) -> Array:
+        """Return an object array with ``None`` for missing values.
+
+        Returns:
+            Decoded array with missing codes mapped to None.
+        """
+        result = np.full(len(self.codes), None, dtype=object)
+        present = self.codes >= 0
+        result[present] = np.asarray(self.values, dtype=object)[
+            self.codes[present]
+        ]
+        return result
+
+
+@dataclass(frozen=True)
+class NullableNumbers:
+    """A pandas numeric extension array, converted once its use is known.
+
+    Continuous features use float64 values with NaN for missing values.
+    Categorical features use the Python values, so integer categories remain
+    integers.
+
+    Attributes:
+        array: Underlying pandas extension array.
+    """
+
+    array: Any
+
+    def __len__(self) -> int:
+        """Return the number of rows.
+
+        Returns:
+            Number of observations in this column.
+        """
+        return len(self.array)
+
+    def __getitem__(self, rows: RowSelection) -> NullableNumbers:
+        """Return the selected rows.
+
+        Args:
+            rows: Slice or mask selecting the rows to keep.
+
+        Returns:
+            Nullable column restricted to the selected rows.
+        """
+        return NullableNumbers(self.array[rows])
+
+    def floats(self) -> NDArray[np.float64]:
+        """Return float64 values with NaN for missing values.
+
+        Returns:
+            Float64 array with missing entries represented by NaN.
+        """
+        # Widening a signaling NaN may quiet it. It still marks a missing
+        # value, even if the extension array did not mask it.
+        with np.errstate(invalid="ignore"):
+            return np.asarray(
+                self.array.to_numpy(dtype=np.float64, na_value=np.nan),
+                dtype=np.float64,
+            )
+
+    def objects(self) -> Array:
+        """Return the object array that pandas produces for the column.
+
+        Returns:
+            Pandas object representation in the original row order.
+        """
+        return np.asarray(self.array.to_numpy(dtype=object), dtype=object)
+
+
+type Column = Array | CodedColumn | NullableNumbers
 
 
 @dataclass(frozen=True)
@@ -31,7 +163,7 @@ class Columns:
         rows: Number of observations.
     """
 
-    arrays: tuple[Array, ...]
+    arrays: tuple[Column, ...]
     rows: int
 
     @property
@@ -39,7 +171,7 @@ class Columns:
         """Return the number of rows and features."""
         return self.rows, len(self.arrays)
 
-    def __getitem__(self, rows: slice | NDArray[np.bool_]) -> Self:
+    def __getitem__(self, rows: RowSelection) -> Self:
         """Return a range of rows, or the rows selected by a mask.
 
         Args:
@@ -58,8 +190,10 @@ class Columns:
 def dataframe_columns(frame: Any) -> Columns:
     """Convert pandas DataFrame columns without a common dtype.
 
-    NumPy numeric and Boolean columns keep their dtype. Other columns become
-    object arrays, as they would in a conversion of the whole frame.
+    NumPy numeric and Boolean columns keep their dtype. Categorical and string
+    columns become codes into their distinct values, and nullable numeric
+    columns are converted when the schema determines their use. Other columns
+    become object arrays, as they would in a conversion of the whole frame.
     Sparse columns are densified before encoding.
 
     Args:
@@ -68,8 +202,9 @@ def dataframe_columns(frame: Any) -> Columns:
     Returns:
         Feature columns in their original order.
     """
+    # Only pandas creates DataFrames, so it is already imported.
     pandas = sys.modules["pandas"]
-    arrays = []
+    arrays: list[Column] = []
     if any(isinstance(dtype, pandas.SparseDtype) for dtype in frame.dtypes):
         warnings.warn(
             "pandas.DataFrame with sparse columns found. Sparse columns will "
@@ -81,8 +216,27 @@ def dataframe_columns(frame: Any) -> Columns:
         column = frame.iloc[:, position]
         if isinstance(column.dtype, pandas.SparseDtype):
             column = column.sparse.to_dense()
-        if isinstance(column.dtype, np.dtype) and column.dtype.kind in "iufb":
-            arrays.append(column.to_numpy())
+        dtype = column.dtype
+        if isinstance(dtype, np.dtype):
+            if dtype.kind in "iufb":
+                arrays.append(column.to_numpy())
+            else:
+                arrays.append(column.to_numpy(dtype=object))
+        elif isinstance(dtype, pandas.CategoricalDtype):
+            arrays.append(
+                CodedColumn(
+                    column.cat.codes.to_numpy(dtype=np.intp), dtype.categories
+                )
+            )
+        elif isinstance(dtype, pandas.StringDtype):
+            # Every value is a str, so equal values have equal category keys
+            # and factorize() cannot merge distinct categories.
+            codes, uniques = pandas.factorize(column)
+            arrays.append(
+                CodedColumn(np.asarray(codes, dtype=np.intp), uniques)
+            )
+        elif dtype.kind in "iuf":
+            arrays.append(NullableNumbers(column.array))
         else:
             arrays.append(column.to_numpy(dtype=object))
     return Columns(tuple(arrays), frame.shape[0])
@@ -212,7 +366,16 @@ class Schema:
         if self.case_weight:
             encoded[:, -1] = math.nan if case_weights is None else case_weights
         for feature_index, feature in enumerate(self.features):
-            column = columns.arrays[feature_index]
+            stored = columns.arrays[feature_index]
+            if isinstance(stored, CodedColumn) and feature.categorical:
+                encoded[:, feature_index] = _encode_coded(
+                    feature, stored, feature_index, unknown_categories
+                )
+                continue
+            if isinstance(stored, NullableNumbers) and not feature.categorical:
+                column = stored.floats()
+            else:
+                column = _object_values(stored)
             if not feature.categorical and column.dtype.kind in "iuf":
                 encoded[:, feature_index] = _continuous_array(
                     column, feature_index, first_row
@@ -259,7 +422,26 @@ def fit_schema(
     )
 
     features = []
-    for index, column in enumerate(columns.arrays):
+    for index, stored in enumerate(columns.arrays):
+        if isinstance(stored, CodedColumn):
+            categorical = (
+                _infer_coded_categorical(stored)
+                if selected is None
+                else index in selected
+            )
+            if categorical:
+                features.append(_fit_coded(stored, index))
+                continue
+            column = stored.objects()
+        elif isinstance(stored, NullableNumbers):
+            # Every value is a number, so inference selects a continuous
+            # feature, and a selected categorical feature keeps integers.
+            if selected is not None and index in selected:
+                column = stored.objects()
+            else:
+                column = stored.floats()
+        else:
+            column = stored
         categorical = (
             _infer_categorical(column)
             if selected is None
@@ -358,6 +540,55 @@ def encode_costs(class_count: int, cost_matrix: object | None) -> str:
     return "\n".join(lines) + ("\n" if lines else "")
 
 
+def _object_values(column: Column) -> Array:
+    return column if isinstance(column, np.ndarray) else column.objects()
+
+
+def _infer_present_categorical(values: Sequence[object]) -> bool:
+    return any(not _is_number(value) for value in values)
+
+
+def _infer_coded_categorical(column: CodedColumn) -> bool:
+    values = [column.value(code) for code in column.present_codes()]
+    return _infer_present_categorical(values)
+
+
+def _fit_coded(column: CodedColumn, feature_index: int) -> FeatureSchema:
+    categories: list[object] = []
+    lookup: dict[CategoryKey, int] = {}
+    for code in column.present_codes():
+        _add_category(categories, lookup, column.value(code), feature_index)
+    return FeatureSchema(True, tuple(categories), lookup)
+
+
+def _encode_coded(
+    feature: FeatureSchema,
+    column: CodedColumn,
+    feature_index: int,
+    unknown_categories: UnknownCategoryPolicy,
+) -> NDArray[np.float64]:
+    # Map each code that occurs to its fitted index, or -1 if unseen.
+    mapping = np.full(len(column.values), -1, dtype=np.intp)
+    for code in np.unique(column.codes[column.codes >= 0]):
+        index = feature.lookup.get(
+            _category_key(column.value(code), feature_index)
+        )
+        if index is not None:
+            mapping[code] = index
+
+    encoded = np.full(len(column), math.nan)
+    rows = np.flatnonzero(column.codes >= 0)
+    indices = mapping[column.codes[rows]]
+    unseen = indices < 0
+    if unknown_categories == "error" and np.any(unseen):
+        value = column.value(column.codes[rows[np.argmax(unseen)]])
+        raise ValueError(
+            f"X contains unseen category {value!r} in feature {feature_index}"
+        )
+    encoded[rows[~unseen]] = indices[~unseen]
+    return encoded
+
+
 def _as_columns(X: Array | Columns) -> Columns:
     if isinstance(X, Columns):
         return X
@@ -448,7 +679,7 @@ def _infer_categorical(column: Array) -> bool:
     values = [
         _normalize_scalar(value) for value in column if not _is_missing(value)
     ]
-    return bool(values) and not all(_is_number(value) for value in values)
+    return _infer_present_categorical(values)
 
 
 def _fit_categories(

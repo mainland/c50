@@ -107,9 +107,14 @@ Nullable pandas columns need no conversion because `pd.NA` is a missing value.
 
 The estimator converts a DataFrame one column at a time. Numeric and Boolean
 columns with NumPy dtypes keep those dtypes, so numeric columns are encoded as
-quickly as a numeric NumPy array. Other columns, including nullable and
-categorical pandas columns, become object arrays and are encoded one value at a
-time. Empty and all-sparse DataFrames use the whole-array conversion. When a
+quickly as a numeric NumPy array. Nullable numeric columns, such as `Int64`
+and `Float64`, are encoded the same way when their features are continuous.
+`category` and `string` columns are encoded from their codes, so each distinct
+value is examined once. Categories are still fitted in order of first
+occurrence, and prediction matches values rather than codes, so a prediction
+frame may order or extend its categories differently. Other columns, including
+object columns, become object arrays and are encoded one value at a time.
+Empty and all-sparse DataFrames use the whole-array conversion. When a
 DataFrame mixes sparse and other columns, the estimator warns once and
 converts each sparse column to a dense array. It encodes the columns
 separately during fit and prediction.
