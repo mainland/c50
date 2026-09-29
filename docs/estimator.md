@@ -50,7 +50,12 @@ range of about 3.4e38, are rejected with a `ValueError` that names the feature
 and, for numeric columns, the first row. C5.0 stores continuous values as
 single-precision floats. An unseen prediction-time category raises
 `ValueError` by default. Set `unknown_categories="missing"` to pass
-unseen categories to C5.0 as missing values.
+unseen categories to C5.0 as missing values. A category that a pandas
+`category` dtype declared during fitting, but that no training row used, is
+always passed as a missing value, as in `HistGradientBoostingClassifier`.
+Such categories are not in `categories_` and do not change the classifier, so
+a filtered DataFrame that keeps unused categories trains the same classifier
+as one without them.
 
 Real numbers match by value, and other values match only equal values of
 their own type. An integer category matches an equal float, so a model fitted
@@ -153,8 +158,12 @@ Nullable pandas columns need no conversion because `pd.NA` is a missing value.
 
 The estimator converts a DataFrame one column at a time. Numeric and Boolean
 columns with NumPy dtypes keep those dtypes, so numeric columns are encoded as
-quickly as a numeric NumPy array. Other columns, including nullable and
-categorical pandas columns, become object arrays and are encoded one value at a
+quickly as a numeric NumPy array. Nullable numeric columns, such as `Int64` and
+`Float64`, are encoded the same way when their features are continuous.
+`category` and `string` columns are encoded from their codes, so each distinct
+value is examined once. Prediction matches values rather than codes, so a
+prediction frame may order or extend its categories differently. Other columns,
+including object columns, become object arrays and are encoded one value at a
 time. Empty and all-sparse DataFrames are converted as whole arrays. A
 DataFrame without rows raises `ValueError` from the scikit-learn input check,
 which requires at least one sample. A DataFrame without columns raises
@@ -166,9 +175,10 @@ other columns keep their dtypes. `fit` and `predict` raise the same exceptions.
 
 The order in which categories are declared to C5.0 can change the classifier.
 The estimator therefore derives the order from the training values, not from
-the order of the rows. Categorical values are grouped by type, with types
-ordered by module and name, and sorted within each type. All real numbers other
-than `bool` form one group, so `int` and `float` values sort together.
+the order of the rows. A pandas `category` column keeps its dtype's order,
+without unused categories. Other categorical values are grouped by type, with
+types ordered by module and name, and sorted within each type. All real numbers
+other than `bool` form one group, so `int` and `float` values sort together.
 `categories_` lists each feature's categories in this order. NumPy dates and
 durations in the scalar group sort by unit, from `Y` to `as`, then by step,
 then by count. Values of any other type that cannot be sorted keep their order
