@@ -39,8 +39,8 @@ class Columns:
         """Return the number of rows and features."""
         return self.rows, len(self.arrays)
 
-    def __getitem__(self, rows: slice) -> Self:
-        """Return a range of rows from every column.
+    def __getitem__(self, rows: slice | NDArray[np.bool_]) -> Self:
+        """Return a range of rows, or the rows selected by a mask.
 
         Args:
             rows: Slice or mask selecting the rows to keep.
@@ -48,11 +48,11 @@ class Columns:
         Returns:
             Table with the same features and the selected observations.
         """
-        start, stop, step = rows.indices(self.rows)
-        return type(self)(
-            tuple(array[rows] for array in self.arrays),
-            len(range(start, stop, step)),
-        )
+        if isinstance(rows, slice):
+            count = len(range(*rows.indices(self.rows)))
+        else:
+            count = int(np.count_nonzero(rows))
+        return type(self)(tuple(array[rows] for array in self.arrays), count)
 
 
 def dataframe_columns(frame: Any) -> Columns:
@@ -107,11 +107,16 @@ class FeatureSchema:
 class Schema:
     """Fitted conversion between array values and C5.0 case fields.
 
+    With ``case_weight``, the C5.0 schema ends with a ``case weight``
+    attribute after the features. C5.0 does not use it in classifiers.
+
     Attributes:
         features: Fitted column encodings in feature order.
+        case_weight: Whether the schema includes a case-weight attribute.
     """
 
     features: tuple[FeatureSchema, ...]
+    case_weight: bool = False
 
     @property
     def categorical_indices(self) -> tuple[int, ...]:
@@ -159,23 +164,29 @@ class Schema:
                 lines.append(f"feature_{index}: {values}.")
             else:
                 lines.append(f"feature_{index}: continuous.")
+        if self.case_weight:
+            lines.append("case weight: continuous.")
         return "\n".join(lines) + "\n"
 
     def dense_data(
         self,
         X: Array | Columns,
         unknown_categories: UnknownCategoryPolicy,
+        case_weights: NDArray[np.float64] | None = None,
         first_row: int = 0,
     ) -> NDArray[np.float64]:
         """Encode features as the native dense matrix representation.
 
-        ``first_row`` is the position of the first row of ``X`` in the caller's
-        data, so that a range error names the row there.
+        A schema with a case-weight attribute encodes ``case_weights`` after
+        the features, or missing values when none are given. ``first_row`` is
+        the position of the first row of ``X`` in the caller's data, so that a
+        range error names the row there.
 
         Args:
             X: Input features in sample-by-feature order.
             unknown_categories: Policy for categories absent from the fitted
                 schema.
+            case_weights: Optional per-row weights to encode.
             first_row: Original index of the first row in this batch.
 
         Returns:
@@ -183,9 +194,9 @@ class Schema:
 
         Raises:
             TypeError: A feature value has an unsupported type.
-            ValueError: The input shape disagrees with the fitted schema, a
-                continuous value is out of range, or the category policy
-                rejects an unseen value.
+            ValueError: The feature count or case weights disagree with the
+                schema, a continuous value is out of range, or the category
+                policy rejects an unseen value.
         """  # noqa: DOC503
         columns = _as_columns(X)
         if len(columns.arrays) != len(self.features):
@@ -193,8 +204,13 @@ class Schema:
                 f"X has {len(columns.arrays)} features, but the fitted schema "
                 f"expects {len(self.features)}"
             )
+        if case_weights is not None and not self.case_weight:
+            raise ValueError("the fitted schema has no case-weight attribute")
 
-        encoded = np.empty(columns.shape, dtype=np.float64, order="C")
+        width = len(self.features) + self.case_weight
+        encoded = np.empty((columns.rows, width), dtype=np.float64, order="C")
+        if self.case_weight:
+            encoded[:, -1] = math.nan if case_weights is None else case_weights
         for feature_index, feature in enumerate(self.features):
             column = columns.arrays[feature_index]
             if not feature.categorical and column.dtype.kind in "iuf":
@@ -219,13 +235,18 @@ def fit_schema(
     X: Array | Columns,
     categorical_features: Sequence[int | str] | None,
     feature_names: Sequence[str] | None = None,
+    *,
+    input_rows: NDArray[np.intp] | None = None,
 ) -> Schema:
     """Infer or apply categorical feature selection and fit value mappings.
+
+    ``input_rows`` holds the original positions when the caller filtered rows.
 
     Args:
         X: Input features in sample-by-feature order.
         categorical_features: Categorical feature selection.
         feature_names: Names of the input columns, in feature order.
+        input_rows: Original row indices used to identify invalid values.
 
     Returns:
         Schema describing how to encode each fitted feature.
@@ -248,7 +269,7 @@ def fit_schema(
             categories, lookup = _fit_categories(column, index)
             features.append(FeatureSchema(True, categories, lookup))
         else:
-            _validate_continuous(column, index)
+            _validate_continuous(column, index, input_rows)
             features.append(FeatureSchema(False, (), {}))
     return Schema(tuple(features))
 
@@ -473,19 +494,23 @@ def _continuous_array(
     column: Array,
     feature_index: int,
     first_row: int = 0,
+    *,
+    input_rows: NDArray[np.intp] | None = None,
 ) -> NDArray[np.float64]:
     """Convert a numeric column to the native dense input dtype.
 
     Test the native float64-to-float32 rounding for overflow, then inspect the
     original value to distinguish an infinity from a finite value that
     overflowed in either cast. Underflow is allowed and NaNs represent missing
-    values, including signaling NaNs that a cast may quiet. Prediction
-    supplies the first row of each batch.
+    values, including signaling NaNs that a cast may quiet. Fit supplies
+    ``input_rows`` for filtered input. Prediction supplies ``first_row`` for
+    batches. These two row mappings are mutually exclusive.
 
     Args:
         column: Input column to encode.
         feature_index: Column index used in diagnostics.
         first_row: Original index of the first row in this batch.
+        input_rows: Original row indices used to identify invalid values.
 
     Returns:
         Dense floating-point values in input order.
@@ -503,6 +528,7 @@ def _continuous_array(
             feature_index,
             first_row + position,
             nonfinite=bool(np.isinf(column[position])),
+            input_rows=input_rows,
         )
     return values
 
@@ -512,23 +538,27 @@ def _continuous_range_error(
     position: int,
     *,
     nonfinite: bool = False,
+    input_rows: NDArray[np.intp] | None = None,
 ) -> ValueError:
+    row = position if input_rows is None else int(input_rows[position])
     description = (
         "a non-finite value"
         if nonfinite
         else "a value outside the single-precision range"
     )
     return ValueError(
-        f"feature {feature_index} contains {description} in row {position}"
+        f"feature {feature_index} contains {description} in row {row}"
     )
 
 
-def _validate_continuous(column: Array, feature_index: int) -> None:
+def _validate_continuous(
+    column: Array, feature_index: int, input_rows: NDArray[np.intp] | None
+) -> None:
     if column.dtype.kind in "iuf":
-        _continuous_array(column, feature_index)
+        _continuous_array(column, feature_index, input_rows=input_rows)
         return
     for position, value in enumerate(column):
-        _continuous_value(value, feature_index, position)
+        _continuous_value(value, feature_index, position, input_rows)
 
 
 def _encode_category(
@@ -555,6 +585,7 @@ def _continuous_value(
     value: object,
     feature_index: int,
     position: int,
+    input_rows: NDArray[np.intp] | None = None,
 ) -> float:
     if _is_missing(value):
         return math.nan
@@ -566,17 +597,21 @@ def _continuous_value(
     try:
         result = float(cast(Real, value))
     except OverflowError:
-        raise _continuous_range_error(feature_index, position) from None
+        raise _continuous_range_error(
+            feature_index, position, input_rows=input_rows
+        ) from None
     if not math.isfinite(result):
         # A wide NumPy scalar can round to infinity during float().
         nonfinite = not (isinstance(value, np.floating) and np.isfinite(value))
         raise _continuous_range_error(
-            feature_index, position, nonfinite=nonfinite
+            feature_index, position, nonfinite=nonfinite, input_rows=input_rows
         )
     with np.errstate(over="ignore", under="ignore"):
         beyond_single = bool(np.isinf(np.float32(result)))
     if beyond_single:
-        raise _continuous_range_error(feature_index, position)
+        raise _continuous_range_error(
+            feature_index, position, input_rows=input_rows
+        )
     return result
 
 

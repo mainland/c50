@@ -248,11 +248,34 @@ def test_tuple_categories_keep_their_fitted_form() -> None:
     np.testing.assert_array_equal(fitted.predict(X), y)
 
 
+@pytest.mark.parametrize("container", ["array", "frame"])
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        (np.inf, "non-finite value"),
+        (1e40, "outside the single-precision range"),
+    ],
+)
+def test_weighted_fit_reports_original_row(
+    container: str, value: float, message: str
+) -> None:
+    from c50.sklearn import C50Classifier
+
+    values = [np.inf, 0.0, value, 1.0]
+    if container == "array":
+        X = np.asarray(values).reshape(-1, 1)
+    else:
+        X = pd.DataFrame({"value": values})
+
+    with pytest.raises(ValueError, match=rf"feature 0.*{message} in row 2"):
+        C50Classifier().fit(X, [0, 0, 1, 1], sample_weight=[0, 1, 1, 1])
+
+
 @pytest.mark.filterwarnings("error")
 @pytest.mark.parametrize("operation", ["fit", "predict"])
 @pytest.mark.parametrize("overflow", ["warn", "raise"])
 @pytest.mark.parametrize("object_column", [False, True])
-def test_extended_continuous_overflow_reports_input_rows(
+def test_extended_continuous_overflow_reports_original_rows(
     object_column: bool, overflow: str, operation: str
 ) -> None:
     from c50.sklearn import C50Classifier
@@ -266,12 +289,13 @@ def test_extended_continuous_overflow_reports_input_rows(
     y = np.repeat([0, 1], 4)
     classifier = C50Classifier(prediction_batch_size=2).fit(X, y)
     X[5, 0] = np.longdouble(np.finfo(np.float64).max) * 2
+    weights = np.asarray([1, 0, 1, 0, 1, 1, 1, 1])
 
     message = r"feature 0 .*single-precision range in row 5$"
     with np.errstate(over=overflow):
         if operation == "fit":
             with pytest.raises(ValueError, match=message):
-                classifier.fit(X, y)
+                classifier.fit(X, y, sample_weight=weights)
         else:
             with pytest.raises(ValueError, match=message):
                 classifier.predict(X)
