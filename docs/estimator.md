@@ -270,6 +270,38 @@ scores.
 
 ## Sample weights
 
+`fit` accepts `sample_weight`, either one finite, nonnegative weight per sample
+or a scalar. A weight is a `bool`, `int`, or `float`, a NumPy boolean, integer,
+or floating-point number (including `numpy.longdouble`), a `decimal.Decimal`,
+a `fractions.Fraction`, or a string or bytes that parses as a number. The
+estimator checks the type before it converts any weight to `float64`:
+
+- Arrays of boolean, integer, unsigned, and floating-point kinds are accepted,
+  as are objects of the types above in lists, object arrays, and pandas
+  columns.
+- A string that parses as a number is accepted, and one that does not raises
+  `ValueError`.
+- The type of each element must be exactly one of those above. A subclass, such
+  as an `enum.IntEnum` member or a user subclass of `int`, `float`, `str`, or
+  `numpy.float64`, raises `TypeError`. Convert it with `int`, `float`, or `str`
+  first. NumPy's own scalar types, such as `numpy.float64`, `numpy.str_`, and
+  `numpy.bool_`, are accepted.
+- Anything else raises `TypeError`: arrays of datetime, timedelta, complex, and
+  structured kinds, and in an object array `None`, `pandas.NA`, `pandas.NaT`,
+  dates, times, timedeltas, complex numbers, and any other object.
+- A weight element that is a 0-d array is judged by its dtype. The element
+  check comes first, before the shape check. Sequence or array elements of one
+  common length whose items are of accepted types make a weight array with more
+  than one dimension, which raises `ValueError`. Items of any other type, such
+  as `None`, raise `TypeError`. A list, tuple, range, `pandas.Series`, or array
+  with one or more dimensions as an element also raises `TypeError`, in a
+  ragged list or in an object array.
+- A NaN or infinite number, including a `decimal.Decimal`, raises `ValueError`.
+  A missing value in an array from another library raises the error for the
+  value that the conversion produces. A null in a polars or pyarrow numeric
+  array becomes NaN and raises `ValueError`. A null in a string or Boolean
+  array becomes `None` and raises `TypeError`.
+
 The estimator passes the weights to C5.0 as its case-weight attribute. C5.0
 uses case weights when it counts cases but never tests them in a classifier.
 Without `sample_weight`, the names buffer has no case-weight attribute, and the

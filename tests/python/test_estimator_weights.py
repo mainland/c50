@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+import datetime as dt
+import decimal
+import enum
+import fractions
+import numbers
 import pickle
+import warnings
 
 import c50
 import numpy as np
@@ -182,3 +188,390 @@ def test_invalid_weights_are_rejected(
 
     with pytest.raises(ValueError, match=message):
         C50Classifier().fit(X, y, sample_weight=sample_weight)
+
+
+def _object_weights(element: object) -> np.ndarray:
+    values = np.asarray(weighted_problem()[2], dtype=object)
+    values[3] = element
+    return values
+
+
+REJECTED_WEIGHTS = {
+    "datetime64 array": lambda: np.full(120, "2020-01-01", dtype="M8[D]"),
+    "NaT array": lambda: np.full(120, "NaT", dtype="M8[D]"),
+    "timedelta64 array": lambda: np.ones(120).astype("m8[s]"),
+    "complex array": lambda: np.ones(120, dtype=complex),
+    "complex64 array": lambda: np.ones(120, dtype=np.complex64),
+    "structured array": lambda: np.ones(120, dtype=[("w", "f8")]),
+    "None": lambda: _object_weights(None),
+    "pandas.NA": lambda: _object_weights(pd.NA),
+    "pandas.NaT": lambda: _object_weights(pd.NaT),
+    "date": lambda: _object_weights(dt.date(2020, 1, 1)),
+    "datetime": lambda: _object_weights(dt.datetime(2020, 1, 1)),
+    "time": lambda: _object_weights(dt.time(1)),
+    "timedelta": lambda: _object_weights(dt.timedelta(1)),
+    "numpy datetime64": lambda: _object_weights(np.datetime64("2020-01-01")),
+    "numpy timedelta64": lambda: _object_weights(np.timedelta64(1, "s")),
+    "complex": lambda: _object_weights(1 + 0j),
+    "list in an array": lambda: _object_weights([1.0]),
+    "list with None": lambda: [None, *weighted_problem()[2][1:]],
+    "scalar None": lambda: np.asarray(None),
+    "scalar date": lambda: dt.date(2020, 1, 1),
+    "scalar complex": lambda: 2 + 0j,
+    "scalar numpy timedelta64": lambda: np.timedelta64(5, "s"),
+    "datetime Series": lambda: pd.Series(pd.to_datetime(["2020-01-01"] * 120)),
+    "timedelta Series": lambda: pd.Series(pd.to_timedelta(np.ones(120), "s")),
+    "Int64 Series with NA": lambda: pd.Series(
+        [1, None, *[1] * 118], dtype="Int64"
+    ),
+    "Float64 Series with NA": lambda: pd.Series(
+        [1, None, *[1] * 118], dtype="Float64"
+    ),
+    "boolean Series with NA": lambda: pd.Series(
+        [True, None, *[True] * 118], dtype="boolean"
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(REJECTED_WEIGHTS))
+def test_weights_that_are_not_numbers_or_strings_raise_type_error(
+    name: str,
+) -> None:
+    # The rule is applied before any conversion to float64, which would turn
+    # dates into numbers, None into NaN, and complex numbers into their real
+    # parts.
+    X, y, _ = weighted_problem()
+    classifier = C50Classifier()
+
+    with pytest.raises(TypeError, match="numbers or strings"):
+        classifier.fit(X, y, sample_weight=REJECTED_WEIGHTS[name]())
+    assert not hasattr(classifier, "model_")
+
+
+def _accepted_weights() -> dict[str, tuple[object, np.ndarray]]:
+    """Map a label to a weight input and the float64 weights it denotes.
+
+    Returns:
+        Weight inputs and their expected float64 arrays by case.
+    """
+    weights = np.where(np.arange(120) % 3 == 0, 1.0, 2.0)
+    ints = np.where(np.arange(120) % 3 == 0, 1, 2)
+    return {
+        "float64 list": (weights.tolist(), weights),
+        "int tuple": (tuple(ints.tolist()), weights),
+        "bool list": ([True] * 120, np.ones(120)),
+        "float32 array": (weights.astype(np.float32), weights),
+        "float16 array": (weights.astype(np.float16), weights),
+        "int8 array": (ints.astype(np.int8), weights),
+        "uint64 array": (ints.astype(np.uint64), weights),
+        "bool array": (np.ones(120, dtype=bool), np.ones(120)),
+        "string list": ([str(v) for v in ints], weights),
+        "bytes array": (ints.astype("S1"), weights),
+        "object array": (weights.astype(object), weights),
+        "object array of numpy scalars": (
+            np.asarray([np.float32(v) for v in weights], dtype=object),
+            weights,
+        ),
+        "object array of Fractions": (
+            np.asarray(
+                [fractions.Fraction(int(v)) for v in ints], dtype=object
+            ),
+            weights,
+        ),
+        "object array of numpy bool": (
+            np.asarray([np.bool_(True)] * 120, dtype=object),
+            np.ones(120),
+        ),
+        "object array of Decimals": (
+            np.asarray([decimal.Decimal(int(v)) for v in ints], dtype=object),
+            weights,
+        ),
+        "Decimal list": ([decimal.Decimal(int(v)) for v in ints], weights),
+        "scalar Decimal": (decimal.Decimal("2.5"), np.ones(120)),
+        "scalar int": (3, np.ones(120)),
+        "scalar float": (2.5, np.ones(120)),
+        "scalar numpy float32": (np.float32(2), np.ones(120)),
+        "scalar string": ("2", np.ones(120)),
+        "int64 Series": (pd.Series(ints), weights),
+        "float64 Series": (pd.Series(weights), weights),
+        "Int64 Series": (pd.Series(ints, dtype="Int64"), weights),
+        "Float64 Series": (pd.Series(weights, dtype="Float64"), weights),
+        "boolean Series": (
+            pd.Series([True] * 120, dtype="boolean"),
+            np.ones(120),
+        ),
+        "string Series": (pd.Series([str(v) for v in ints]), weights),
+    }
+
+
+@pytest.mark.parametrize("name", sorted(_accepted_weights()))
+def test_numeric_and_string_weights_train_the_float64_classifier(
+    name: str,
+) -> None:
+    X, y, _ = weighted_problem()
+    weights, expected = _accepted_weights()[name]
+
+    fitted = C50Classifier().fit(X, y, sample_weight=weights)
+    reference = C50Classifier().fit(X, y, sample_weight=expected)
+
+    # The id line holds the local date of each fit.
+    assert without_date(fitted.model_.serialized_data) == without_date(
+        reference.model_.serialized_data
+    )
+
+
+@pytest.mark.parametrize(
+    "weights",
+    [
+        pd.Series([np.nan, *[1.0] * 119]),
+        pd.Series([np.inf, *[1.0] * 119]),
+        np.asarray([np.nan, *[1.0] * 119], dtype=object),
+        ["inf", *["1"] * 119],
+        np.asarray(
+            [decimal.Decimal("NaN"), *[decimal.Decimal(1)] * 119], dtype=object
+        ),
+        np.asarray(
+            [decimal.Decimal("Infinity"), *[decimal.Decimal(1)] * 119],
+            dtype=object,
+        ),
+        decimal.Decimal("Infinity"),
+    ],
+)
+def test_nonfinite_numeric_weights_remain_value_errors(
+    weights: object,
+) -> None:
+    X, y, _ = weighted_problem()
+
+    with pytest.raises(ValueError, match="finite"):
+        C50Classifier().fit(X, y, sample_weight=weights)
+
+
+def _mixed_weights() -> dict[str, tuple[list[object], np.ndarray]]:
+    """Map a label to a mixed list and the object array of its elements.
+
+    Returns:
+        Input lists and corresponding object arrays by case.
+    """
+    cases: dict[str, list[object]] = {
+        "numpy complex128 and strings": [np.complex128(1 + 2j), "1", "1", "1"],
+        "numpy complex64 and bytes": [np.complex64(1 + 2j), b"1", b"1", b"1"],
+        "python complex and strings": [1 + 2j, "1", "1", "1"],
+        "numpy datetime64 and strings": [np.datetime64("1970-01-02")]
+        + ["1"] * 3,
+        "date and strings": [dt.date(1970, 1, 2), "1", "1", "1"],
+        "None and strings": [None, "1", "1", "1"],
+        "complex and floats": [1 + 2j, 1.0, 1.0, 1.0],
+    }
+    result = {}
+    for name, elements in cases.items():
+        array = np.empty(len(elements), dtype=object)
+        for index, element in enumerate(elements):
+            array[index] = element
+        result[name] = (elements, array)
+    return result
+
+
+@pytest.mark.parametrize("name", sorted(_mixed_weights()))
+def test_mixed_lists_and_object_arrays_raise_the_same_type_error(
+    name: str,
+) -> None:
+    # NumPy infers a string array from a list of strings and a complex number
+    # or a date. The estimator must judge and convert the original elements.
+    elements, array = _mixed_weights()[name]
+    X = [[0], [1], [2], [3]]
+    y = [0, 0, 1, 1]
+    messages = []
+    for weights in (elements, array):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            with pytest.raises(TypeError, match="numbers or strings") as info:
+                C50Classifier().fit(X, y, sample_weight=weights)
+        messages.append(str(info.value))
+    assert messages[0] == messages[1]
+
+
+class _ForeignReal:
+    """A registered real number that is not in the closed list of types.
+
+    Its zero does not equal 0, and NumPy cannot pass it to ``isfinite``, like
+    the real numbers of arbitrary-precision libraries.
+
+    Args:
+        value: Value to convert or inspect.
+    """
+
+    def __init__(self, value: float) -> None:
+        self.value = value
+
+    def __eq__(self, other: object) -> bool:
+        return False
+
+    __hash__ = object.__hash__
+
+    def __float__(self) -> float:
+        return self.value
+
+
+numbers.Real.register(_ForeignReal)
+
+
+def _foreign_real_weights() -> dict[str, object]:
+    def array(values: list[object]) -> np.ndarray:
+        result = np.empty(len(values), dtype=object)
+        for index, value in enumerate(values):
+            result[index] = value
+        return result
+
+    result: dict[str, object] = {}
+    for label, value in (
+        ("zero", 0.0),
+        ("in range", 2.0),
+        ("beyond float64", float("inf")),
+    ):
+        foreign = _ForeignReal(value)
+        elements = [foreign, *[1.0] * 7]
+        result[f"{label} in a list"] = elements
+        result[f"{label} in an object array"] = array(elements)
+        result[f"{label} as a scalar"] = foreign
+    return result
+
+
+@pytest.mark.parametrize("name", sorted(_foreign_real_weights()))
+def test_real_numbers_outside_the_accepted_types_raise_type_error(
+    name: str,
+) -> None:
+    classifier = C50Classifier()
+
+    with pytest.raises(TypeError, match="numbers or strings"):
+        classifier.fit(
+            [[0], [1], [2], [3]] * 2,
+            [0, 0, 1, 1] * 2,
+            sample_weight=_foreign_real_weights()[name],
+        )
+    assert not hasattr(classifier, "model_")
+
+
+class _Count(int):
+    """An int whose float conversion disagrees with its value."""
+
+    def __float__(self) -> float:
+        return 0.0
+
+
+class _Reading(float):
+    """A float whose float conversion disagrees with its value."""
+
+    def __float__(self) -> float:
+        return 0.0
+
+
+class _Amount(decimal.Decimal):
+    """A Decimal that claims to equal zero."""
+
+    def __eq__(self, other: object) -> bool:
+        return True
+
+    __hash__ = decimal.Decimal.__hash__
+
+
+class _Text(str):
+    """A str whose float conversion disagrees with its value."""
+
+    def __float__(self) -> float:
+        return 0.0
+
+
+class _Level(enum.IntEnum):
+    NONE = 0
+    LOW = 1
+    HIGH = 2
+
+
+class _Double(np.float64):
+    """A user subclass of a NumPy scalar type."""
+
+    def __float__(self) -> float:
+        return 0.0
+
+
+class _Single(np.float32):
+    """A user subclass of a NumPy scalar type that is not a Python float."""
+
+    def __float__(self) -> float:
+        return 0.0
+
+
+_SUBCLASS_ELEMENTS: dict[str, tuple[object, object]] = {
+    "int subclass": (_Count(5), 1),
+    "float subclass": (_Reading(5.0), 1.0),
+    "Decimal subclass": (_Amount(5), decimal.Decimal(1)),
+    "str subclass": (_Text("5"), "1"),
+    "IntEnum": (_Level.HIGH, 1),
+    "numpy float64 subclass": (_Double(5.0), np.float64(1.0)),
+    "numpy float32 subclass": (_Single(5.0), np.float32(1.0)),
+}
+
+
+@pytest.mark.parametrize("name", sorted(_SUBCLASS_ELEMENTS))
+@pytest.mark.parametrize("container", ["list", "object array", "scalar"])
+def test_subclasses_of_accepted_weight_types_raise_type_error(
+    name: str, container: str
+) -> None:
+    # NumPy converts an object through its own __float__, which a subclass can
+    # make disagree with the value that the range checks read.
+    element, one = _SUBCLASS_ELEMENTS[name]
+    X = [[0], [1], [2], [3]] * 2
+    y = [0, 0, 1, 1] * 2
+    weights: object = [element, *[one] * 7]
+    if container == "object array":
+        weights = np.asarray(weights, dtype=object)
+    elif container == "scalar":
+        weights = element
+    classifier = C50Classifier()
+
+    with pytest.raises(TypeError, match="numbers or strings"):
+        classifier.fit(X, y, sample_weight=weights)
+    assert not hasattr(classifier, "model_")
+
+
+# Every scalar type that NumPy names with a dtype code. A sized alias such as
+# `np.int64` names only one of the types that share a width, so a platform that
+# has `np.longlong` beside `np.int_`, or `np.intc` beside `np.int32`, reaches a
+# type that no alias spells.
+_NUMPY_SCALAR_TYPES = sorted(
+    {np.dtype(code).type for code in "?" + np.typecodes["AllInteger"] + "efdg"}
+    | {np.str_, np.bytes_},
+    key=lambda make: (make.__name__, make.__qualname__),
+)
+
+
+def _numpy_scalar(make: type, value: int) -> object:
+    if make is np.bytes_:
+        return np.bytes_(str(value).encode())
+    return make(value)  # type: ignore[call-arg]
+
+
+@pytest.mark.parametrize("container", ["list", "scalar"])
+@pytest.mark.parametrize(
+    "make", _NUMPY_SCALAR_TYPES, ids=lambda make: make.__name__
+)
+def test_numpy_scalar_types_stay_accepted(make: type, container: str) -> None:
+    X = [[0], [1], [2], [3]] * 2
+    y = [0, 0, 1, 1] * 2
+    ones = [1, 2, 1, 2, 1, 2, 1, 1]
+    if make is np.bool_:
+        ones = [1] * 8
+    if container == "scalar":
+        reference = C50Classifier().fit(X, y, sample_weight=float(ones[0]))
+        weights = _numpy_scalar(make, ones[0])
+    else:
+        reference = C50Classifier().fit(
+            X, y, sample_weight=[float(v) for v in ones]
+        )
+        weights = [_numpy_scalar(make, v) for v in ones]
+
+    fitted = C50Classifier().fit(X, y, sample_weight=weights)
+
+    assert without_date(fitted.model_.serialized_data) == without_date(
+        reference.model_.serialized_data
+    )
