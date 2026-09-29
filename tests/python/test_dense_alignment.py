@@ -82,7 +82,7 @@ def test_model_train_dense_accepts_unaligned_arrays() -> None:
     assert stable(model) == stable(expected)
 
 
-def test_prediction_accepts_unaligned_values() -> None:
+def test_prediction_and_usage_accept_unaligned_values() -> None:
     model = c50.train_dense(NAMES, VALUES, CLASSES)
     queries = np.array([[0.0], [2.5], [5.0], [np.nan]])
     odd = unaligned(queries, np.float64)
@@ -95,6 +95,9 @@ def test_prediction_accepts_unaligned_values() -> None:
         assert actual.class_indices == expected.class_indices
         assert actual.confidences == expected.confidences
         assert actual.scores == expected.scores
+    assert model.attribute_usage_dense(odd) == model.attribute_usage_dense(
+        queries
+    )
 
 
 def test_one_row_unaligned_values() -> None:
