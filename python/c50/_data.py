@@ -31,10 +31,12 @@ class CodedColumn:
     Attributes:
         codes: Integer code per row, with -1 for a missing value.
         values: Distinct values indexed by the nonnegative codes.
+        categorical_dtype: Whether the column has a pandas categorical dtype.
     """
 
     codes: NDArray[np.intp]
     values: Any
+    categorical_dtype: bool
 
     def __len__(self) -> int:
         """Return the number of rows.
@@ -53,7 +55,9 @@ class CodedColumn:
         Returns:
             Column retaining the original lookup table and category ordering.
         """
-        return CodedColumn(self.codes[rows], self.values)
+        return CodedColumn(
+            self.codes[rows], self.values, self.categorical_dtype
+        )
 
     def present_codes(self) -> NDArray[np.intp]:
         """Return the codes that occur, in order of first occurrence.
@@ -225,7 +229,9 @@ def dataframe_columns(frame: Any) -> Columns:
         elif isinstance(dtype, pandas.CategoricalDtype):
             arrays.append(
                 CodedColumn(
-                    column.cat.codes.to_numpy(dtype=np.intp), dtype.categories
+                    column.cat.codes.to_numpy(dtype=np.intp),
+                    dtype.categories,
+                    categorical_dtype=True,
                 )
             )
         elif isinstance(dtype, pandas.StringDtype):
@@ -233,7 +239,11 @@ def dataframe_columns(frame: Any) -> Columns:
             # and factorize() cannot merge distinct categories.
             codes, uniques = pandas.factorize(column)
             arrays.append(
-                CodedColumn(np.asarray(codes, dtype=np.intp), uniques)
+                CodedColumn(
+                    np.asarray(codes, dtype=np.intp),
+                    uniques,
+                    categorical_dtype=False,
+                )
             )
         elif dtype.kind in "iuf":
             arrays.append(NullableNumbers(column.array))
@@ -396,13 +406,14 @@ class Schema:
 
 def fit_schema(
     X: Array | Columns,
-    categorical_features: Sequence[int | str] | None,
+    categorical_features: Sequence[int | str] | Literal["from_dtype"] | None,
     feature_names: Sequence[str] | None = None,
     *,
     input_rows: NDArray[np.intp] | None = None,
 ) -> Schema:
     """Infer or apply categorical feature selection and fit value mappings.
 
+    ``"from_dtype"`` selects exactly the pandas categorical columns.
     ``input_rows`` holds the original positions when the caller filtered rows.
 
     Args:
@@ -415,11 +426,21 @@ def fit_schema(
         Schema describing how to encode each fitted feature.
     """
     columns = _as_columns(X)
-    selected = _resolve_categorical_features(
-        categorical_features,
-        len(columns.arrays),
-        feature_names,
-    )
+    if (
+        isinstance(categorical_features, str)
+        and categorical_features == "from_dtype"
+    ):
+        selected: set[int] | None = {
+            index
+            for index, column in enumerate(columns.arrays)
+            if isinstance(column, CodedColumn) and column.categorical_dtype
+        }
+    else:
+        selected = _resolve_categorical_features(
+            categorical_features,
+            len(columns.arrays),
+            feature_names,
+        )
 
     features = []
     for index, stored in enumerate(columns.arrays):

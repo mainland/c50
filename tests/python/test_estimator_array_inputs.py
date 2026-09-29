@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import datetime
 import warnings
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import pytest
@@ -347,7 +347,10 @@ def test_nullable_series_uses_the_feature_shape_check() -> None:
         C50Classifier().fit(values, [0] * 4 + [1] * 4)
 
 
-def test_mixed_sparse_frame_preserves_ordered_categories() -> None:
+@pytest.mark.parametrize("selection", [None, "from_dtype"])
+def test_mixed_sparse_frame_preserves_ordered_categories(
+    selection: Literal["from_dtype"] | None,
+) -> None:
     pd = pytest.importorskip("pandas")
     levels = list("fedcba")
     labels = np.concatenate(
@@ -378,9 +381,11 @@ def test_mixed_sparse_frame_preserves_ordered_categories() -> None:
     mixed_prediction = prediction.assign(
         constant=pd.arrays.SparseArray(prediction["constant"])
     )
-    dense = C50Classifier().fit(frame, labels)
+    dense = C50Classifier(categorical_features=selection).fit(frame, labels)
     with pytest.warns(UserWarning, match="sparse columns"):
-        fitted = C50Classifier().fit(mixed, labels)
+        fitted = C50Classifier(categorical_features=selection).fit(
+            mixed, labels
+        )
 
     assert fitted.model_.names_data == dense.model_.names_data
     np.testing.assert_array_equal(fitted.categories_[1], levels)
@@ -389,6 +394,25 @@ def test_mixed_sparse_frame_preserves_ordered_categories() -> None:
         np.testing.assert_array_equal(
             fitted.predict_proba(mixed_prediction), expected
         )
+
+
+def test_mixed_sparse_frame_preserves_categorical_integer_dtype() -> None:
+    pd = pytest.importorskip("pandas")
+    levels = [2**24, 2**24 + 1]
+    labels = np.tile([0, 1], 8)
+    frame = pd.DataFrame(
+        {
+            "constant": pd.arrays.SparseArray(np.zeros(len(labels))),
+            "category": pd.Categorical(np.tile(levels, 8)),
+            "nullable": pd.array([pd.NA] * len(labels), dtype="Float64"),
+        }
+    )
+    with pytest.warns(UserWarning, match="sparse columns"):
+        fitted = C50Classifier(categorical_features="from_dtype").fit(
+            frame, labels
+        )
+    with pytest.warns(UserWarning, match="sparse columns"):
+        np.testing.assert_array_equal(fitted.predict(frame), labels)
 
 
 def test_mixed_sparse_frame_keeps_nullable_integer_categories_exact() -> None:
