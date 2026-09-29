@@ -330,8 +330,8 @@ estimator checks the type before it converts any weight to `float64`:
 
 The estimator passes the weights to C5.0 as its case-weight attribute. C5.0
 uses case weights when it counts cases but never tests them in a classifier.
-Without `sample_weight`, the names buffer has no case-weight attribute, and the
-classifier is unchanged.
+The native names buffer includes the case-weight attribute when either
+`sample_weight` or `class_weight` supplies weights.
 
 C5.0 divides each case weight by the mean weight, so only the ratios between
 weights matter. Multiplying every weight by a constant does not change the
@@ -349,6 +349,24 @@ C5.0 counts a zero or negative case weight as a weight of one. The estimator
 instead follows scikit-learn and removes samples with zero weight before
 fitting, so their labels and categories do not appear in `classes_` or
 `categories_`. Negative weights are rejected.
+
+`class_weight` weights samples by class. It accepts a mapping from class label
+to weight, in which unlisted classes have weight one, or `"balanced"`, which
+gives each class the weight `n_samples / (n_classes * n_class_samples)`. As in
+scikit-learn, a mapping may name a label that is not a class of `y` only if it
+lists every class, and otherwise `fit` raises `ValueError` and names the
+unlisted classes. The estimator checks each mapping value by the sample-weight
+rules before expanding the weights with scikit-learn's `compute_sample_weight`
+and multiplies them by `sample_weight`, so the rules above apply to the
+products. Only the ratios between class weights matter, and the samples of a
+class with weight zero are removed. Class weights change the training
+distribution, while `cost_matrix` changes the cost of each error. Both may be
+used together.
+
+Cloning and grid search require constructor parameters that can be deep
+copied, and pickling requires serializable parameters. Pass
+`class_weight=dict(weights)` to use a read-only mapping such as
+`types.MappingProxyType` with those workflows.
 
 ## Split selection and evaluation scoring
 
