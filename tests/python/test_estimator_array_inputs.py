@@ -347,6 +347,26 @@ def test_nullable_series_uses_the_feature_shape_check() -> None:
         C50Classifier().fit(values, [0] * 4 + [1] * 4)
 
 
+def test_mixed_sparse_frame_keeps_nullable_integer_categories_exact() -> None:
+    pd = pytest.importorskip("pandas")
+    levels = [2**53, 2**53 + 1]
+    labels = np.tile([0, 1], 8)
+    frame = pd.DataFrame(
+        {
+            "constant": pd.arrays.SparseArray(np.zeros(len(labels))),
+            "level": pd.array(np.tile(levels, 8), dtype="Int64"),
+        }
+    )
+    with pytest.warns(UserWarning, match="sparse columns"):
+        fitted = C50Classifier(categorical_features=["level"]).fit(
+            frame, labels
+        )
+
+    assert fitted.categories_[1].tolist() == levels
+    with pytest.warns(UserWarning, match="sparse columns"):
+        np.testing.assert_array_equal(fitted.predict(frame), labels)
+
+
 def test_cost_matrix_with_a_nullable_pandas_value_raises_value_error() -> None:
     pd = pytest.importorskip("pandas")
     matrix = pd.DataFrame([[0, pd.NA], [1, 0]], dtype="Int64")

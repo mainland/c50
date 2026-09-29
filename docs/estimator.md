@@ -85,10 +85,6 @@ with `numpy.asarray` to find out whether it holds dates or durations. An
 `Exception` from that conversion raises `ValueError`, and a `MemoryError`
 propagates, even when a second conversion would succeed.
 
-When a pandas DataFrame mixes sparse and other columns, fit and prediction
-emit scikit-learn's warning about sparse columns. Scikit-learn converts the
-whole frame to a dense array before C5.0 encodes the features.
-
 The adapter maps class labels and categorical values to internal tokens before
 constructing the C5.0 names buffer and dense feature matrix. Delimiters and
 punctuation in Python values therefore cannot change the generated input
@@ -108,6 +104,15 @@ DataFrames with string column names preserve `feature_names_in_`. Numeric,
 Boolean, string, and categorical columns use the same encoding rules as NumPy
 arrays. Prediction requires the fitted column names in their original order.
 Nullable pandas columns need no conversion because `pd.NA` is a missing value.
+
+The estimator converts a DataFrame one column at a time. Numeric and Boolean
+columns with NumPy dtypes keep those dtypes, so numeric columns are encoded as
+quickly as a numeric NumPy array. Other columns, including nullable and
+categorical pandas columns, become object arrays and are encoded one value at a
+time. Empty and all-sparse DataFrames use the whole-array conversion. When a
+DataFrame mixes sparse and other columns, the estimator warns once and
+converts each sparse column to a dense array. It encodes the columns
+separately during fit and prediction.
 
 pandas is a test dependency, not a runtime requirement. The estimator uses CPU
 NumPy arrays and returns NumPy arrays. It declares `array_api_support=False`.
