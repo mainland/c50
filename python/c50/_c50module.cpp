@@ -457,6 +457,49 @@ Raises:
     MemoryError: If memory is exhausted.
 )doc";
 
+const char attribute_usage_doc[] = R"doc(
+Count the cases whose classification tests each attribute.
+
+A case counts for an attribute when classifying it tests that attribute and
+the case's value is known. The result has one count per attribute of
+``names_data``, in declaration order. These are the counts behind C5.0's
+"Attribute usage" report, which divides them by the number of cases.
+
+Args:
+    cases: Case rows in C5.0 data-file syntax. Each row includes a final
+        class field, which may be ``?``.
+
+Returns:
+    One count per attribute.
+
+Raises:
+    ValueError: If a case row is malformed.
+    MemoryError: If memory is exhausted.
+)doc";
+
+const char attribute_usage_dense_doc[] = R"doc(
+Count attribute usage for a dense NumPy feature matrix.
+
+The matrix uses the same encoding as ``predict_details_dense``. The result
+matches ``attribute_usage`` for the equivalent data-file contents.
+
+Args:
+    values: A two-dimensional matrix with one column per feature and one row
+        per case.
+
+Returns:
+    One count per attribute.
+
+Raises:
+    ValueError: If the array is not two-dimensional, has the wrong number of
+        columns, or holds a value that is out of range for its feature.
+    C50Error: If the model's schema has an implicit, ignored, label, date,
+        time, or timestamp attribute, a class attribute, or a discrete
+        attribute without explicit values, which the dense interface does not
+        support. The number of columns does not matter. Use the text methods
+        for such a model.
+    MemoryError: If memory is exhausted.
+)doc";
 
 template<class T>
 std::vector<std::size_t> copy_checked_classes(const dense_values<T> &classes)
@@ -756,6 +799,31 @@ public:
         c50::context context;
         py::gil_scoped_release release;
         return model_.predict(context, dataset);
+    }
+
+    std::vector<std::size_t> attribute_usage(const std::string &cases) const
+    {
+        c50::context context;
+        py::gil_scoped_release release;
+        return model_.attribute_usage(context, cases);
+    }
+
+    std::vector<std::size_t> attribute_usage_dense(
+        const dense_values<double> &values) const
+    {
+        if ( values.ndim() != 2 )
+        {
+            throw py::value_error("values must be a two-dimensional array");
+        }
+
+        std::vector<double> value_copy(static_cast<std::size_t>(values.size()));
+        std::copy_n(values.data(), value_copy.size(), value_copy.data());
+        const c50::dense_dataset dataset(
+            value_copy.data(), static_cast<std::size_t>(values.shape(0)),
+            static_cast<std::size_t>(values.shape(1)));
+        c50::context context;
+        py::gil_scoped_release release;
+        return model_.attribute_usage(context, dataset);
     }
 
     std::vector<std::string> predict(const std::string &cases) const
@@ -1224,6 +1292,10 @@ GIL while training, loading, or predicting.
              predict_details_doc, py::arg("cases"))
         .def("predict_details_dense", &python_model::predict_details_dense,
              predict_details_dense_doc, py::arg("values"))
+        .def("attribute_usage", &python_model::attribute_usage,
+             attribute_usage_doc, py::arg("cases"))
+        .def("attribute_usage_dense", &python_model::attribute_usage_dense,
+             attribute_usage_dense_doc, py::arg("values"))
         .def("predict", &python_model::predict,
              predict_doc, py::arg("cases"))
         .def("predict_scores", &python_model::predict_scores,
