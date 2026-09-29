@@ -389,6 +389,12 @@ def test_numpy_batch_size_matches_unbatched_results(
     )
 
     np.testing.assert_array_equal(
+        batched.attribute_usage_, unbatched.attribute_usage_
+    )
+    np.testing.assert_array_equal(
+        batched.feature_importances_, unbatched.feature_importances_
+    )
+    np.testing.assert_array_equal(
         batched.predict(values), unbatched.predict(values)
     )
     np.testing.assert_array_equal(
