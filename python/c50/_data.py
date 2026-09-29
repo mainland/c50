@@ -415,13 +415,14 @@ class Schema:
 
 def fit_schema(
     X: Array | Columns,
-    categorical_features: Sequence[int | str] | None,
+    categorical_features: Sequence[int | str] | Literal["from_dtype"] | None,
     feature_names: Sequence[str] | None = None,
     *,
     input_rows: NDArray[np.intp] | None = None,
 ) -> Schema:
     """Infer or apply categorical feature selection and fit value mappings.
 
+    ``"from_dtype"`` selects exactly the pandas categorical columns.
     ``input_rows`` holds the original positions when the caller filtered rows.
 
     Args:
@@ -434,11 +435,21 @@ def fit_schema(
         Schema describing how to encode each fitted feature.
     """
     columns = _as_columns(X)
-    selected = _resolve_categorical_features(
-        categorical_features,
-        len(columns.arrays),
-        feature_names,
-    )
+    if (
+        isinstance(categorical_features, str)
+        and categorical_features == "from_dtype"
+    ):
+        selected: set[int] | None = {
+            index
+            for index, column in enumerate(columns.arrays)
+            if isinstance(column, CodedColumn) and column.categorical_dtype
+        }
+    else:
+        selected = _resolve_categorical_features(
+            categorical_features,
+            len(columns.arrays),
+            feature_names,
+        )
 
     features = []
     for index, stored in enumerate(columns.arrays):

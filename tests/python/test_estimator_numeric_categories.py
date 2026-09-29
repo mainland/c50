@@ -29,6 +29,12 @@ def make_frame(dtype: type) -> pd.DataFrame:
     return pd.DataFrame({"code": np.asarray(CODES, dtype=dtype)})
 
 
+def make_categorical_frame(dtype: type) -> pd.DataFrame:
+    return pd.DataFrame(
+        {"code": pd.Categorical(np.asarray(CODES, dtype=dtype))}
+    )
+
+
 def make_classifier(policy: Policy, **options: Any) -> C50Classifier:
     return C50Classifier(minimum_cases=1, unknown_categories=policy, **options)
 
@@ -89,6 +95,25 @@ def test_pandas_categories_match_across_int_and_float(
     assert model.predict(query).tolist() == ["yes", "no", "no"]
     with_missing = pd.DataFrame({"code": [1.0, np.nan, 0.0]})
     assert model.predict(with_missing)[0] == "yes"
+
+
+@pytest.mark.parametrize("policy", POLICIES)
+@pytest.mark.parametrize(
+    ("fit_type", "predict_type"), [(int, float), (float, int)]
+)
+def test_from_dtype_categories_match_across_int_and_float(
+    policy: Policy, fit_type: type, predict_type: type
+) -> None:
+    model = make_classifier(policy, categorical_features="from_dtype")
+    model.fit(make_categorical_frame(fit_type), LABELS)
+
+    query = make_categorical_frame(predict_type).iloc[:3]
+    assert model.predict(query).tolist() == ["no", "yes", "no"]
+    # An object column carries no dtype, but must match as well.
+    as_object = pd.DataFrame({"code": pd.Series([1, 0, 2], dtype=object)})
+    assert model.predict(as_object).tolist() == ["yes", "no", "no"]
+    as_float = pd.DataFrame({"code": pd.Series([1.0, 0.0, 2.0], dtype=object)})
+    assert model.predict(as_float).tolist() == ["yes", "no", "no"]
 
 
 def test_object_column_merges_equal_int_and_float() -> None:

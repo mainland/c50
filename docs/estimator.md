@@ -41,7 +41,14 @@ sequence of zero-based indices to override inference. String column names may
 also be used when the input exposes string feature names. A name must label
 exactly one column: a name that labels several raises `ValueError` and lists
 their positions, so select such a column by index. When an explicit sequence is
-present, every unlisted column is continuous.
+present, every unlisted column is continuous. Set
+`categorical_features="from_dtype"` to treat exactly the DataFrame columns with
+a pandas `category` dtype as categorical, as `HistGradientBoostingClassifier`
+does. Every other column, and every column of non-DataFrame input, is then
+continuous. `categorical_features` raises `TypeError` when it is a string other
+than `"from_dtype"` or another value that is not a sequence, and when an entry
+is neither a name nor an integer index, and `ValueError` for an unknown name, an
+index outside the columns, or a repeated column.
 
 `None`, numeric NaN, `pd.NA`, and `pd.NaT` represent missing feature values.
 A `Decimal` NaN, quiet or signaling, is missing like any other numeric NaN.
