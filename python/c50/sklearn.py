@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import sys
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from decimal import Decimal
 from fractions import Fraction
 from numbers import Integral, Real
@@ -16,6 +16,7 @@ from numpy.typing import ArrayLike, NDArray
 from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.preprocessing import LabelEncoder
 from sklearn.utils import Tags, check_random_state
+from sklearn.utils.class_weight import compute_sample_weight
 from sklearn.utils.multiclass import check_classification_targets
 from sklearn.utils.validation import (
     check_array,
@@ -53,6 +54,7 @@ type _WeightFactor = (
     | _NumpyWeightScalar
     | NDArray[Any]
 )
+type ClassWeight = Mapping[Any, _WeightFactor] | Literal["balanced"]
 type _SampleWeight = ArrayLike | _WeightFactor | Sequence[_WeightFactor]
 
 # Native limits on the sampling seed and split-evaluation workers.
@@ -107,6 +109,12 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
             matrix. Its shape must be ``(n_classes, n_classes)``. It must hold
             real numbers. A complex, datetime, or timedelta matrix raises
             ``ValueError``.
+        class_weight: Optional weights for classes, as a mapping from class
+            label to weight or ``"balanced"``, which weights each class by
+            ``n_samples / (n_classes * n_class_samples)``. Class weights
+            multiply ``sample_weight``, and C5.0 uses the products relative
+            to their mean. Mapping values follow the type and conversion
+            rules for sample weights.
 
     Attributes:
         classes_: Original class labels in probability-column order.
@@ -157,6 +165,7 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
         unknown_categories: UnknownCategoryPolicy = "error",
         prediction_batch_size: int | None = 65536,
         cost_matrix: ArrayLike | None = None,
+        class_weight: ClassWeight | None = None,
     ) -> None:
         """Store the parameters documented on the class."""  # noqa: DOC301
         self.model_kind = model_kind
@@ -176,6 +185,7 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
         self.unknown_categories = unknown_categories
         self.prediction_batch_size = prediction_batch_size
         self.cost_matrix = cost_matrix
+        self.class_weight = class_weight
 
     def fit(
         self,
@@ -205,8 +215,9 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
         Raises:
             TypeError: If a continuous feature contains a non-numeric value, or
                 if ``sample_weight`` is an array of datetime, timedelta,
-                complex, or structured kind or holds an object other than a
-                real number, ``decimal.Decimal``, or a string.
+                complex, or structured kind, or if a sample or class weight
+                holds an object other than a real number, ``decimal.Decimal``,
+                or a string.
             ValueError: If the data, schema, options, or cost matrix is
                 invalid, if the first conversion of a data frame fails, or if
                 ``sample_weight`` contains a string that does not parse as a
@@ -240,7 +251,9 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
             check_classification_targets(y_checked)
 
             weights = _relative_sample_weight(
-                sample_weight, y_checked.shape[0]
+                sample_weight,
+                _class_sample_weight(self.class_weight, y_checked),
+                y_checked.shape[0],
             )
             input_rows = None
             if weights is not None and not np.all(weights > 0):
@@ -541,6 +554,43 @@ def _category_array(categories: tuple[object, ...]) -> NDArray[np.object_]:
     return array
 
 
+def _class_sample_weight(
+    class_weight: ClassWeight | None,
+    y: NDArray[Any],
+) -> NDArray[np.float64] | None:
+    """Return the class weight of each sample, or ``None`` without weights.
+
+    Args:
+        class_weight: Class-weight setting supplied to the estimator.
+        y: Class labels in training-row order.
+
+    Returns:
+        Per-sample weights derived from the classes, or None for no weighting.
+
+    Raises:
+        ValueError: A class has a negative or nonfinite weight.
+    """
+    if class_weight is None:
+        return None
+    if isinstance(class_weight, Mapping):
+        labels = tuple(class_weight)
+        values = np.fromiter(
+            (class_weight[label] for label in labels),
+            dtype=object,
+            count=len(labels),
+        )
+        factors = np.asarray(
+            _checked_weight_values(values, "class_weight"), dtype=np.float64
+        )
+        if not np.all(np.isfinite(factors)) or np.any(factors < 0):
+            raise ValueError(
+                "class_weight values must be finite and nonnegative"
+            )
+        # Scikit-learn accepts only dicts for per-class weights.
+        class_weight = dict(zip(labels, factors.tolist(), strict=True))
+    return np.asarray(compute_sample_weight(class_weight, y), dtype=np.float64)
+
+
 def _is_weight_type(kind: type) -> bool:
     """Return whether objects of a type are acceptable weights.
 
@@ -571,7 +621,7 @@ def _is_weight_number(element: object) -> bool:
     return _is_weight_type(type(element))
 
 
-def _checked_weight_objects(values: NDArray[Any]) -> NDArray[Any]:
+def _checked_weight_objects(values: NDArray[Any], name: str) -> NDArray[Any]:
     """Return an object array of weights after checking each element.
 
     Checking each distinct type once keeps the check fast for a long list of
@@ -579,6 +629,7 @@ def _checked_weight_objects(values: NDArray[Any]) -> NDArray[Any]:
 
     Args:
         values: Input values in row order.
+        name: Name used in diagnostics.
 
     Returns:
         The input array after successful validation.
@@ -592,7 +643,7 @@ def _checked_weight_objects(values: NDArray[Any]) -> NDArray[Any]:
     for element in flat:
         if not _is_weight_number(element):
             raise TypeError(
-                "sample_weight must hold numbers or strings, not "
+                f"{name} must hold numbers or strings, not "
                 f"{type(element).__name__}"
             )
     return values
@@ -621,7 +672,9 @@ def _unwrap_zero_dimensional_elements(values: NDArray[Any]) -> NDArray[Any]:
     return unwrapped.reshape(values.shape)
 
 
-def _checked_weight_values(sample_weight: _SampleWeight) -> NDArray[Any]:
+def _checked_weight_values(
+    raw_weights: _SampleWeight, name: str
+) -> NDArray[Any]:
     """Return the weights as an array, or raise unless they are numbers.
 
     The check runs before any conversion to ``float64``, which would turn
@@ -646,7 +699,8 @@ def _checked_weight_values(sample_weight: _SampleWeight) -> NDArray[Any]:
     strings and complex numbers into strings.
 
     Args:
-        sample_weight: Optional weight for each training row.
+        raw_weights: Weight input before conversion to an array.
+        name: Name used in diagnostics.
 
     Returns:
         Validated numeric, string, or object representation.
@@ -656,9 +710,9 @@ def _checked_weight_values(sample_weight: _SampleWeight) -> NDArray[Any]:
     """
     pandas = sys.modules.get("pandas")
     dtype = (
-        getattr(sample_weight, "dtype", None)
-        if isinstance(sample_weight, (np.ndarray, np.generic))
-        or _is_pandas_object(sample_weight)
+        getattr(raw_weights, "dtype", None)
+        if isinstance(raw_weights, (np.ndarray, np.generic))
+        or _is_pandas_object(raw_weights)
         else None
     )
     values: NDArray[Any]
@@ -666,11 +720,11 @@ def _checked_weight_values(sample_weight: _SampleWeight) -> NDArray[Any]:
         dtype, pandas.api.extensions.ExtensionDtype
     ):
         # An extension dtype belongs to a pandas object, which has `to_numpy`.
-        values = np.asarray(cast(Any, sample_weight).to_numpy(dtype=object))
+        values = np.asarray(cast(Any, raw_weights).to_numpy(dtype=object))
     elif isinstance(dtype, np.dtype):
-        values = np.asarray(sample_weight)
+        values = np.asarray(raw_weights)
     else:
-        values = np.asarray(sample_weight, dtype=object)
+        values = np.asarray(raw_weights, dtype=object)
     kind = values.dtype.kind
     if kind == "T":
         values = values.astype(object)
@@ -679,24 +733,26 @@ def _checked_weight_values(sample_weight: _SampleWeight) -> NDArray[Any]:
         return values
     if kind == "O":
         return _checked_weight_objects(
-            _unwrap_zero_dimensional_elements(values)
+            _unwrap_zero_dimensional_elements(values), name
         )
     raise TypeError(
-        f"sample_weight must hold numbers or strings, not dtype {values.dtype}"
+        f"{name} must hold numbers or strings, not dtype {values.dtype}"
     )
 
 
 def _relative_sample_weight(
     sample_weight: _SampleWeight | None,
+    class_weights: NDArray[np.float64] | None,
     sample_count: int,
 ) -> NDArray[np.float64] | None:
-    """Validate sample weights and divide them by their mean.
+    """Validate sample weights, apply class weights, and divide by the mean.
 
     C5.0 stores case weights in single precision and uses only their ratios.
     Scaling first keeps uniform large or small weights representable.
 
     Args:
         sample_weight: Optional weight for each training row.
+        class_weights: Optional class-derived weights in training-row order.
         sample_count: Number of training samples.
 
     Returns:
@@ -707,28 +763,54 @@ def _relative_sample_weight(
             invalid.
     """
     if sample_weight is None:
-        return None
-    weights = np.asarray(
-        _checked_weight_values(sample_weight), dtype=np.float64
-    )
-    if weights.ndim == 0:
-        weights = np.full(sample_count, weights)
-    if weights.shape != (sample_count,):
-        raise ValueError(
-            f"sample_weight has shape {weights.shape}, "
-            f"expected ({sample_count},)"
+        if class_weights is None:
+            return None
+        weights = class_weights
+    else:
+        weights = np.asarray(
+            _checked_weight_values(sample_weight, "sample_weight"),
+            dtype=np.float64,
         )
-    if not np.all(np.isfinite(weights)):
-        raise ValueError("sample_weight must contain only finite values")
-    if np.any(weights < 0):
-        raise ValueError("sample_weight must be nonnegative")
-    positive = weights[weights > 0]
-    if positive.size == 0:
+        if weights.ndim == 0:
+            weights = np.full(sample_count, weights)
+        if weights.shape != (sample_count,):
+            raise ValueError(
+                f"sample_weight has shape {weights.shape}, "
+                f"expected ({sample_count},)"
+            )
+        if not np.all(np.isfinite(weights)):
+            raise ValueError("sample_weight must contain only finite values")
+        if np.any(weights < 0):
+            raise ValueError("sample_weight must be nonnegative")
+    nonzero = weights > 0
+    factors = class_weights if sample_weight is not None else None
+    if factors is not None:
+        nonzero &= factors > 0
+    if not np.any(nonzero):
         raise ValueError("sample_weight cannot be zero for every sample")
 
-    relative: NDArray[np.float64] = weights / positive.mean()
+    # Keep ordinary arithmetic unchanged. Rescale mantissas and exponents
+    # only when the product or mean becomes subnormal or overflows.
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+        combined = weights if factors is None else weights * factors
+        mean = combined[nonzero].mean()
+    if not np.isfinite(mean) or np.any(
+        combined[nonzero] < np.finfo(np.float64).tiny
+    ):
+        mantissas, exponents = np.frexp(weights[nonzero])
+        if factors is not None:
+            factor_mantissas, factor_exponents = np.frexp(factors[nonzero])
+            mantissas *= factor_mantissas
+            exponents += factor_exponents
+        with np.errstate(under="ignore"):
+            scaled = np.ldexp(mantissas, exponents - exponents.max())
+        combined = np.zeros(sample_count, dtype=np.float64)
+        combined[nonzero] = scaled
+        mean = scaled.mean()
+    with np.errstate(under="ignore"):
+        relative: NDArray[np.float64] = combined / mean
     limits = np.finfo(np.float32)
-    positive = relative[relative > 0]
+    positive = relative[nonzero]
     if positive.min() < limits.tiny or positive.max() > limits.max:
         raise ValueError(
             "sample_weight ratios exceed the single-precision range of C5.0 "
