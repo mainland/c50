@@ -53,22 +53,27 @@ def stable(model: c50.Model) -> str:
     return without_date(model.serialized_data)
 
 
+@pytest.mark.parametrize("copy", [True, False])
 @pytest.mark.parametrize("class_dtype", [np.int64, np.uint64])
 def test_train_dense_accepts_unaligned_arrays(
-    class_dtype: type[np.generic],
+    copy: bool, class_dtype: type[np.generic]
 ) -> None:
     expected = c50.train_dense(NAMES, VALUES, CLASSES.astype(class_dtype))
     model = c50.train_dense(
         NAMES,
         unaligned(VALUES, np.float64),
         unaligned(CLASSES, class_dtype),
+        copy=copy,
     )
     assert stable(model) == stable(expected)
 
 
-def test_train_dense_class_indices_alone_may_be_unaligned() -> None:
+@pytest.mark.parametrize("copy", [True, False])
+def test_train_dense_class_indices_alone_may_be_unaligned(copy: bool) -> None:
     expected = c50.train_dense(NAMES, VALUES, CLASSES)
-    model = c50.train_dense(NAMES, VALUES, unaligned(CLASSES, np.int64))
+    model = c50.train_dense(
+        NAMES, VALUES, unaligned(CLASSES, np.int64), copy=copy
+    )
     assert stable(model) == stable(expected)
 
 
@@ -78,6 +83,7 @@ def test_model_train_dense_accepts_unaligned_arrays() -> None:
         NAMES,
         unaligned(VALUES, np.float64),
         unaligned(CLASSES, np.int64),
+        copy=False,
     )
     assert stable(model) == stable(expected)
 
