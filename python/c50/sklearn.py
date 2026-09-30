@@ -437,6 +437,23 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
             )
         return _normalize_scores(scores, predicted)
 
+    def predict_log_proba(self, X: ArrayLike) -> NDArray[np.float64]:
+        """Return the logarithms of :meth:`predict_proba`.
+
+        Args:
+            X: Dense two-dimensional prediction data.
+
+        Returns:
+            An array with the shape of :meth:`predict_proba`. A zero score
+            becomes ``-inf``.
+
+        Raises:
+            ValueError: If the input shape or a feature value is invalid.
+        """  # noqa: DOC502
+        probabilities = self.predict_proba(X)
+        with np.errstate(divide="ignore"):
+            return np.log(probabilities)
+
     def export_text(
         self,
         *,
