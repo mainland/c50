@@ -364,7 +364,7 @@ differ from the one that `classes_[predict_proba(X).argmax(axis=1)]` selects,
 because `argmax` always returns the first tied class. A case with no score at
 all receives probability one for its predicted class. The low-level
 `Model.predict_details` and `predict_details_dense` methods return the native
-scores.
+scores. See {doc}`algorithm` for how C5.0 computes them.
 
 ## Feature importances
 
