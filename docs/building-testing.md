@@ -30,6 +30,9 @@ they link with `-Wl,--wrap`, and `writable-global-inventory` reads ELF symbols
 with GNU `nm`. The macOS and Windows jobs omit them, so the no-file guarantee,
 the allocation-failure behavior, and the parallel-failure guarantees are tested
 only on Linux. The portable contract and installed-consumer tests still run.
+The Windows job treats level-4 warnings as errors, except C4244, C4267, and
+C4305, which report the implicit narrowing conversions that the imported
+sources use to store values as float.
 The `locale-independence` test exits with status 77, which CTest reports as
 skipped, on Windows, so the Windows branch of its locale scope has no C++ test.
 It also builds the Python extension with Visual Studio, a multi-configuration
