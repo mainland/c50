@@ -18,6 +18,7 @@ their current results.
 | Linux x86-64 | AFL++ `afl-clang-lto` | `sanitizers.yml`, `afl-seed-replay` | Replay of the checked-in fuzz seeds |
 | Linux ARM64 | GCC on `ubuntu-24.04-arm` | `validation.yml`, `native` | Native build, CTest, and installed consumers |
 | macOS ARM64 | AppleClang on `macos-15` | `validation.yml`, `native` | Native build, CTest, and installed consumers |
+| Windows x86-64 | MSVC on `windows-2022`, Python 3.12 | `validation.yml`, `windows` | Native build with the Python extension, CTest, installed consumers, and Python tests |
 | Linux x86-64 | Python 3.12 and the pinned checkers | `validation.yml`, `lint` | The pre-commit hooks: ruff, ruff format, mypy, pydoclint, zizmor on the workflows, codespell, rumdl, and file hygiene checks |
 | Python 3.11 | joblib 1.3.0, NumPy 1.26.4, pandas 2.2.3, scikit-learn 1.6.1 | `validation.yml`, `python-and-docs` | Python tests, mypy, and stubtest |
 | Python 3.11 through 3.14 | Latest releases | `validation.yml`, `python-and-docs` | As for the minimum versions. Python 3.12 also runs the tutorial test and builds the documentation. |
@@ -26,13 +27,47 @@ Free-threaded Python, GPU arrays, and other compiler or platform combinations
 are not tested. Four tests run only on Linux. `in-memory-without-files`,
 `allocation-failure`, and `parallel-failure` need GNU or Clang on Linux because
 they link with `-Wl,--wrap`, and `writable-global-inventory` reads ELF symbols
-with GNU `nm`. The macOS job omits them, so the no-file guarantee, the
-allocation-failure behavior, and the parallel-failure guarantees are tested
+with GNU `nm`. The macOS and Windows jobs omit them, so the no-file guarantee,
+the allocation-failure behavior, and the parallel-failure guarantees are tested
 only on Linux. The portable contract and installed-consumer tests still run.
+The `locale-independence` test exits with status 77, which CTest reports as
+skipped, on Windows, so the Windows branch of its locale scope has no C++ test.
+It also builds the Python extension with Visual Studio, a multi-configuration
+generator, so its CTest run checks that the build tree places the extension
+next to its package.
 
 Native CI configures a C++14 project default to verify that each target
 declares its own C++17 requirement. The platform labels follow the
 [GitHub-hosted runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
+
+## Windows
+
+Build with Visual Studio 2022 or newer and CMake. The shell regression tests
+run under the POSIX `sh` from [Git for Windows](https://gitforwindows.org),
+which CMake finds in its default installation directory or on `PATH`:
+
+```sh
+cmake -S . -B build
+cmake --build build --config Release
+ctest --test-dir build --build-config Release --output-on-failure
+cmake --install build --config Release --prefix <prefix>
+```
+
+With Visual Studio, the build defaults to Debug. The `cmake --install` command
+defaults to Release when that configuration is available. Select the same
+configuration explicitly when building, testing, and installing.
+Single-configuration generators build Release when no build type is set.
+Set one explicitly, such as `-DCMAKE_BUILD_TYPE=Debug`, to override that
+default. CMake 3.22 and newer also read a non-empty `CMAKE_BUILD_TYPE`
+environment variable. Older versions and an empty variable leave the Release
+default in place.
+
+`.gitattributes` checks out text files with LF line endings on every platform,
+so the fixtures compare byte for byte. The programs write model files in
+binary mode, so `.tree` and `.rules` files are identical to those written on
+other platforms. Console output and `-o` output files use Windows CRLF line
+endings, and the shell tests remove carriage returns before comparing them.
+The root `Makefile` and the `xval` script are not supported on Windows.
 
 ## Legacy Make build
 

@@ -47,9 +47,9 @@
 #include <new>
 #include <type_traits>
 
-#include <sys/unistd.h>
-#include <sys/time.h>
+#if !defined(_WIN32)
 #include <sys/resource.h>
+#endif
 
 // The command line reduces a seed to the sampling seeds by masking, which is
 // exact only when their number is a power of two.
@@ -170,6 +170,7 @@ void Run(c50_context *Context, void *UserData)
     CaseNo		SaveMaxCase;
     Attribute		Att;
 
+#if !defined(_WIN32)
     struct rlimit RL;
 
     /*  Make sure there is a largish runtime stack  */
@@ -184,6 +185,7 @@ void Run(c50_context *Context, void *UserData)
     }
 
     setrlimit(RLIMIT_STACK, &RL);
+#endif
 
 
     /*  Check for output to be saved to a file  */

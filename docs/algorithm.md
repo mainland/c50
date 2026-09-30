@@ -457,7 +457,8 @@ from `KRandom` in `src/utility.cpp`, a subtractive lagged-Fibonacci generator
 after Knuth. `ResetKR` seeds it by discarding $1000 + s$ values, where the
 command line uses only the low 12 bits of the seed $s$ given with `-I`. The
 command line then evaluates the classifier on the cases that were not
-sampled.
+sampled. Below 50%, it evaluates a random subset of them. See
+{doc}`compatibility` for how this project draws that subset.
 
 The command line's `-X` option performs cross-validation. Before forming
 folds, C5.0 normalizes binary misclassification costs and winnows attributes
