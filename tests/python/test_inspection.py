@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import gc
 import json
+import math
+import re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import numpy as np
 import pytest
 from c50 import (
     ConditionKind,
@@ -49,6 +52,58 @@ def test_snapshot_lifetime_and_readonly_metadata() -> None:
     assert snapshot.feature_names == ["signal"]
     with pytest.raises(AttributeError):
         root.case_weight = 99
+
+
+def test_text_shows_single_precision_values_without_widening_digits() -> None:
+    names = "low, high.\n\nvalue: continuous.\n"
+    data = "42.0, low\n42.2, low\n42.3, high\n42.5, high\n"
+    options = Options()
+    options.minimum_cases = 1
+    tree = Model.train(names, data, options=options).inspect()
+    assert "'value' <= 42.2 ->" in export_text(tree)
+    rules = Model.train(
+        names, data, ModelKind.RULES, options=options
+    ).inspect()
+    text = export_text(rules)
+    assert "<= 42.2 ->" in text
+    assert "prior=0.5," in text
+
+
+def test_text_uses_a_shorter_decimal_neighbor_for_a_stored_cut() -> None:
+    cut = math.ldexp(1.0, 87)
+    examples = (
+        (cut / 2, "low"),
+        (cut * 0.75, "low"),
+        (cut, "low"),
+        (cut * 1.25, "high"),
+        (cut * 1.5, "high"),
+        (cut * 1.75, "high"),
+    )
+    model = Model.train(
+        NAMES,
+        "".join(f"{value:.17g},{label}\n" for value, label in examples),
+    )
+    serialized = re.sub(
+        r'cut="[^"]+"',
+        'cut="1.5474251e+26"',
+        model.serialized_data,
+        count=1,
+    )
+    loaded = Model.load(model.names_data, serialized)
+    assert "<= 1.5474251e+26 ->" in export_text(loaded.inspect())
+
+
+def test_text_uses_shortest_stored_soft_bounds() -> None:
+    from c50.sklearn import C50Classifier
+
+    rng = np.random.default_rng(4)
+    values = np.round(rng.uniform(0, 1, (140, 1)), 3)
+    classes = (values[:, 0] > 0.5).astype(np.intp)
+    classes[np.abs(values[:, 0] - 0.5) < 0.1] ^= 1
+    classifier = C50Classifier(probabilistic_thresholds=True).fit(
+        values, classes
+    )
+    assert "soft=(0.597, 0.602, 0.607)" in classifier.export_text()
 
 
 def test_json_and_text_preserve_structure_and_escape_display_names() -> None:

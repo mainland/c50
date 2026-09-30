@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import math
+import struct
 from collections.abc import Mapping, Sequence
+from decimal import ROUND_HALF_EVEN, Decimal, localcontext
 from typing import cast
 
 from ._c50 import ConditionKind, ModelInspection, NodeKind, SplitCondition
@@ -170,6 +173,52 @@ def export_json(
     )
 
 
+def _single(value: float) -> str:
+    """Return the shortest text that reads back as the same float32 value.
+
+    C5.0 stores thresholds and priors in single precision, so printing the
+    widened double would show digits that the model does not hold.
+
+    Args:
+        value: Value to convert or inspect.
+
+    Returns:
+        Decimal representation for a single-precision round trip.
+    """
+    bits = struct.pack("f", value)
+    stored = struct.unpack("f", bits)[0]
+    if not math.isfinite(stored):
+        return str(stored)
+
+    # Decimal neighbors at a given precision can straddle an asymmetric
+    # binary32 rounding interval. The nearest decimal alone may miss a shorter
+    # spelling that still reads back to the stored value.
+    with localcontext() as context:
+        context.prec = 200
+        exact = Decimal.from_float(stored)
+        exponent = exact.adjusted()
+        for digits in range(1, 10):
+            shift = exponent - digits + 1
+            nearest = exact.scaleb(-shift).to_integral_value(
+                rounding=ROUND_HALF_EVEN
+            )
+            matches: list[tuple[Decimal, int, str]] = []
+            for offset in (-1, 0, 1):
+                candidate = (nearest + offset).scaleb(shift)
+                text = format(candidate.normalize(), "g").lower()
+                try:
+                    same = struct.pack("f", float(text)) == bits
+                except OverflowError:
+                    same = False
+                if same:
+                    matches.append((abs(candidate - exact), len(text), text))
+            if matches:
+                return min(matches)[2]
+
+    # Nine significant digits identify every finite binary32 value.
+    return f"{stored:.9g}"
+
+
 def _condition_text(
     condition: SplitCondition,
     names: list[str],
@@ -187,7 +236,7 @@ def _condition_text(
             values.insert(0, "N/A")
         return f"{feature} in {{{', '.join(values)}}}"
     comparison = "<=" if condition.kind == ConditionKind.LESS_EQUAL else ">"
-    return f"{feature} {comparison} {condition.cut:.9g}"
+    return f"{feature} {comparison} {_single(condition.cut)}"
 
 
 def export_text(
@@ -257,8 +306,8 @@ def export_text(
                 t = node.threshold
                 if t.lower != t.upper:
                     description += (
-                        f", soft=({t.lower:.9g}, {t.midpoint:.9g}, "
-                        f"{t.upper:.9g})"
+                        f", soft=({_single(t.lower)}, {_single(t.midpoint)}, "
+                        f"{_single(t.upper)})"
                     )
             lines.append(prefix + description)
             if max_depth is not None and depth >= max_depth:
@@ -290,6 +339,6 @@ def export_text(
                 f"  rule {index}: {conditions} -> "
                 f"{classes[rule.predicted_class]!r} "
                 f"(cover={rule.cover:g}, correct={rule.correct:g}, "
-                f"prior={rule.prior:.9g}, vote={rule.vote}/1000)"
+                f"prior={_single(rule.prior)}, vote={rule.vote}/1000)"
             )
     return "\n".join(lines) + "\n"
