@@ -130,6 +130,11 @@ void GetDataInput(c50_context *Context, c50_input *Input, Boolean Train,
 	Sample = StartTrainSample(Context);
 	WantTrain = Sample.Want;
 
+	if ( ! Train )
+	{
+	    ResetDrand48(&Context->held_out_random);
+	}
+
 	WantTest  = ( Context->options.sample_fraction < 0.5 ? WantTrain :
 		      Context->sample_from - WantTrain );
 	LeftTest  = Context->sample_from - WantTrain;
@@ -150,7 +155,7 @@ void GetDataInput(c50_context *Context, c50_input *Input, Boolean Train,
 		sub-selection since cannot disturb random number sequence  */
 
 	    if ( SelectTrain != Train ||
-		 ( ! Train && AltRandom >= WantTest / (float) LeftTest-- ) )
+		 ( ! Train && Drand48(&Context->held_out_random) >= WantTest / (float) LeftTest-- ) )
 	    {
 		FreeLastCase(Context, DVec);
 		continue;
