@@ -31,9 +31,20 @@ and pickling.
 ## Input contract
 
 `X` must be a dense, two-dimensional array-like object. Sparse matrices are not
-supported. `y` must be a one-dimensional classification target containing at
-least two classes. `classes_` records the original labels in the same order as
-the columns returned by `predict_proba`.
+supported: a SciPy sparse matrix or array as `X` or `y`, and a `numpy.matrix`,
+raise `TypeError`, as does a categorical value that cannot be hashed, such as a
+list, a dict, or a set. `y` must be a one-dimensional classification target
+containing at least two classes. `classes_` lists the labels in the same order
+as the columns returned by `predict_proba`. It holds the labels as
+scikit-learn's input check returns them. NumPy, polars, pyarrow, and PyTorch
+labels keep their type, while scikit-learn converts the labels of a pandas
+nullable or Arrow-backed dtype, such as `boolean`, `Int64`, `UInt8`,
+`bool[pyarrow]`, or `int64[pyarrow]`, to `float64`. As with
+`DecisionTreeClassifier`, `classes_` and `predict` then hold floats. Distinct
+large integer labels can round to the same float. To preserve all nonmissing
+integer labels, convert a nullable `Series` to the corresponding NumPy
+integer dtype with `y.to_numpy(dtype=np.int64)` or
+`y.to_numpy(dtype=np.uint64)` before fitting.
 
 With `categorical_features=None`, numeric columns are continuous, and Boolean
 or non-numeric columns are categorical. Set `categorical_features` to a
@@ -240,6 +251,17 @@ gives the `ValueError` too, and a `MemoryError` propagates, even when a second
 conversion would succeed. Move an array to CPU memory, detach it, or convert
 its dtype first. See the
 [scikit-learn Array API contract](https://scikit-learn.org/stable/modules/array_api.html).
+
+With `array_api_dispatch=True`, scikit-learn checks that its inputs belong to
+one supported namespace, and that check applies to what step 4 does not
+convert: inputs that reach scikit-learn unchanged, and the `y` and
+`sample_weight` of `score`, which scikit-learn reads itself. It raises
+`TypeError` for them, as it does for `DecisionTreeClassifier`. scikit-learn
+1.6 raises it for lists, pandas `Series`, `Index`, and extension arrays, and
+polars and pyarrow tables, and for an Array API `y` or `sample_weight` in
+`score`. scikit-learn 1.9 raises it for a pandas extension array or `Index` as
+`y` and for an xarray `DataArray` as the `y` of `score`. Leave the setting off
+for such inputs, or convert them to NumPy arrays first.
 
 CI installs pandas and sets `SCIPY_ARRAY_API=1` before importing SciPy or
 scikit-learn so the available NumPy Array API estimator checks run as well.

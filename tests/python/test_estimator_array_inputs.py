@@ -16,6 +16,9 @@ from __future__ import annotations
 
 import array
 import datetime
+import mmap
+import os
+import sys
 import warnings
 from collections.abc import Callable
 from typing import Any, Literal
@@ -23,8 +26,10 @@ from typing import Any, Literal
 import numpy as np
 import pandas as pd
 import pytest
-from c50.sklearn import C50Classifier
+import sklearn
+from c50.sklearn import C50Classifier, _host_array
 from model_text import without_date
+from scipy import sparse
 
 _rng = np.random.default_rng(5)
 X = _rng.normal(size=(60, 3))
@@ -286,6 +291,267 @@ def test_refused_conversion_raises_value_error(role: str) -> None:
     assert isinstance(caught.value.__cause__, RuntimeError)
 
 
+def test_other_array_inputs_keep_a_clear_error_when_unreadable() -> None:
+    class OnlyNamespace:
+        def __array_namespace__(self, api_version: str | None = None) -> Any:
+            return np
+
+    messages = {"fit_X": "Expected 2D array", "y": "y should be a 1d array"}
+    for role, message in messages.items():
+        with pytest.raises(ValueError, match=message):
+            _call(role, OnlyNamespace())
+
+
+def test_pandas_missing_weight_still_raises_type_error() -> None:
+    weights = pd.array(np.arange(60) % 3 + 1, dtype="Int64")
+    weights[3] = pd.NA
+    with pytest.raises(TypeError, match="numbers or strings"):
+        _fit(sample_weight=weights)
+    with pytest.raises(TypeError, match="numbers or strings"):
+        _fit(sample_weight=pd.Series(weights))
+
+
+def test_sparse_frame_can_have_a_column_named_dtype() -> None:
+    frame = pd.DataFrame(
+        {
+            "dtype": pd.Series(range(8), dtype="Int64"),
+            "sparse": pd.arrays.SparseArray([0, 0, 0, 1, 2, 0, 0, 0]),
+        }
+    )
+    labels = [0] * 4 + [1] * 4
+
+    with pytest.warns(UserWarning, match="sparse columns"):
+        estimator = C50Classifier().fit(frame, labels)
+    with pytest.warns(UserWarning, match="sparse columns"):
+        np.testing.assert_array_equal(estimator.predict(frame), labels)
+
+
+@pytest.mark.parametrize("selection", [None, "from_dtype"])
+def test_mixed_sparse_frame_preserves_ordered_categories(
+    selection: Literal["from_dtype"] | None,
+) -> None:
+    levels = list("fedcba")
+    labels = np.concatenate(
+        [np.arange(8) < positives for positives in (4, 4, 6, 1, 5, 4)]
+    )
+    frame = pd.DataFrame(
+        {
+            "constant": np.zeros(len(labels)),
+            "level": pd.Categorical(
+                np.repeat(levels, 8),
+                categories=[*levels, "unused"],
+                ordered=True,
+            ),
+            "nullable": pd.array([pd.NA] * len(labels), dtype="Int64"),
+        }
+    )
+    mixed = frame.assign(constant=pd.arrays.SparseArray(frame["constant"]))
+    prediction = pd.DataFrame(
+        {
+            "constant": np.zeros(8),
+            "level": pd.Categorical(
+                [*levels, "unused", None],
+                categories=["unused", *reversed(levels)],
+            ),
+            "nullable": pd.array([pd.NA] * 8, dtype="Int64"),
+        }
+    )
+    mixed_prediction = prediction.assign(
+        constant=pd.arrays.SparseArray(prediction["constant"])
+    )
+    dense = C50Classifier(categorical_features=selection).fit(frame, labels)
+    with pytest.warns(UserWarning, match="sparse columns"):
+        fitted = C50Classifier(categorical_features=selection).fit(
+            mixed, labels
+        )
+
+    assert fitted.model_.names_data == dense.model_.names_data
+    np.testing.assert_array_equal(fitted.categories_[1], levels)
+    expected = dense.predict_proba(prediction)
+    np.testing.assert_array_equal(expected[-2], expected[-1])
+    with pytest.warns(UserWarning, match="sparse columns"):
+        np.testing.assert_array_equal(
+            fitted.predict_proba(mixed_prediction), expected
+        )
+
+
+def test_mixed_sparse_frame_preserves_categorical_integer_dtype() -> None:
+    levels = [2**24, 2**24 + 1]
+    labels = np.tile([0, 1], 8)
+    frame = pd.DataFrame(
+        {
+            "constant": pd.arrays.SparseArray(np.zeros(len(labels))),
+            "category": pd.Categorical(np.tile(levels, 8)),
+            "nullable": pd.array([pd.NA] * len(labels), dtype="Float64"),
+        }
+    )
+    with pytest.warns(UserWarning, match="sparse columns"):
+        fitted = C50Classifier(categorical_features="from_dtype").fit(
+            frame, labels
+        )
+    with pytest.warns(UserWarning, match="sparse columns"):
+        np.testing.assert_array_equal(fitted.predict(frame), labels)
+
+
+def test_mixed_sparse_frame_keeps_nullable_integer_categories_exact() -> None:
+    levels = [2**53, 2**53 + 1]
+    labels = np.tile([0, 1], 8)
+    frame = pd.DataFrame(
+        {
+            "constant": pd.arrays.SparseArray(np.zeros(len(labels))),
+            "level": pd.array(np.tile(levels, 8), dtype="Int64"),
+        }
+    )
+    with pytest.warns(UserWarning, match="sparse columns"):
+        fitted = C50Classifier(categorical_features=["level"]).fit(
+            frame, labels
+        )
+
+    assert fitted.categories_[1].tolist() == levels
+    with pytest.warns(UserWarning, match="sparse columns"):
+        np.testing.assert_array_equal(fitted.predict(frame), labels)
+
+
+def test_nullable_series_uses_the_feature_shape_check() -> None:
+    values = pd.Series(range(8), dtype="Int64")
+    with pytest.raises(ValueError, match=r"2D|2-dimensional"):
+        C50Classifier().fit(values, [0] * 4 + [1] * 4)
+
+
+def test_other_array_weights_hold_their_own_elements() -> None:
+    # A tensor-like weight is read as objects, so a bad element is still judged
+    # by its type and not by a rounded copy.
+    weights = np.asarray(W, dtype=object)
+    weights[0] = 1j
+    with pytest.raises(TypeError, match="numbers or strings"):
+        _fit(sample_weight=_TensorLike(weights))
+
+
+def test_frames_and_unreadable_objects_pass_the_boundary_unchanged() -> None:
+    class InterchangeFrame(_TensorLike):
+        def __dataframe__(self) -> None:
+            return None
+
+    class Plain:
+        dtype = np.dtype(float)
+
+    kept = [
+        InterchangeFrame(X),
+        _ColumnFrame(X),
+        pd.DataFrame(X),
+        pd.Series(W),
+        pd.Index(W),
+        pd.array(W, dtype="Float64"),
+        sparse.csr_matrix(X),
+        Plain(),
+        {"a": 1},
+        range(3),
+    ]
+    for value in kept:
+        assert _host_array(value, "X") is value
+    assert isinstance(_host_array(_TensorLike(X), "X"), np.ndarray)
+
+
+@pytest.mark.parametrize("dispatch", [False, True])
+def test_dispatch_setting_does_not_change_conversion(dispatch: bool) -> None:
+    if dispatch and os.environ.get("SCIPY_ARRAY_API") != "1":
+        pytest.skip("array_api_dispatch requires SCIPY_ARRAY_API=1")
+    with sklearn.config_context(array_api_dispatch=dispatch):
+        _same_classifier(
+            _fit(
+                X=_TensorLike(X),
+                y=_TensorLike(Y),
+                sample_weight=_TensorLike(W),
+            ),
+            _reference,
+        )
+
+
+def test_torch_cpu_tensors_work_as_x_y_and_weights() -> None:
+    torch = pytest.importorskip("torch")
+    candidate = _fit(
+        X=torch.tensor(X), y=torch.tensor(Y), sample_weight=torch.tensor(W)
+    )
+    _same_classifier(candidate, _reference)
+    probabilities = candidate.predict_proba(torch.tensor(X))
+    assert isinstance(probabilities, np.ndarray)
+    np.testing.assert_array_equal(probabilities, _reference.predict_proba(X))
+    assert candidate.score(torch.tensor(X), torch.tensor(Y)) == (
+        _reference.score(X, Y)
+    )
+    flags = _fit(X=torch.tensor(X > 0), y=torch.tensor(Y > 0))
+    assert flags.predict(torch.tensor(X > 0)).shape == (60,)
+
+
+def test_torch_tensors_that_cannot_convert_raise_value_error() -> None:
+    torch = pytest.importorskip("torch")
+    cases = {
+        "meta": torch.empty((60, 3), device="meta"),
+        "gradient": torch.tensor(X, requires_grad=True),
+        "bfloat16": torch.tensor(X, dtype=torch.bfloat16),
+    }
+    for tensor in cases.values():
+        with pytest.raises(ValueError, match="X cannot be converted"):
+            _fit(X=tensor)
+        with pytest.raises(ValueError, match="X cannot be converted"):
+            _reference.predict(tensor)
+    with pytest.raises(ValueError, match="sample_weight cannot be converted"):
+        _fit(sample_weight=torch.tensor(W, requires_grad=True))
+    with pytest.raises(ValueError, match="finite"):
+        _fit(sample_weight=torch.tensor(np.where(W > 1, np.inf, W)))
+
+
+_STAMPS = np.datetime64("2020-01-01", "ns") + np.arange(60).astype(
+    "timedelta64[ns]"
+)
+
+
+@pytest.mark.parametrize("kind", ["datetime64[ns]", "timedelta64[ns]"])
+def test_interface_only_nanosecond_weights_raise_type_error(kind: str) -> None:
+    # The stub has no `dtype` attribute, so the conversion alone decides what
+    # the weight check sees.
+    weights = _STAMPS.astype(kind)
+    with pytest.raises(TypeError, match="numbers or strings"):
+        _fit(sample_weight=_InterfaceOnly(weights))
+    with pytest.raises(TypeError, match="numbers or strings"):
+        _fit(sample_weight=weights)
+
+
+class _LibraryError(Exception):
+    """An exception type of a library, as polars raises its own."""
+
+
+class _RaisesOwnError(_TensorLike):
+    """Refuses its conversion with an exception of its own kind."""
+
+    def __array__(
+        self, dtype: Any = None, copy: bool | None = None
+    ) -> np.ndarray:
+        raise _LibraryError("the library cannot convert this array")
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_any_exception_of_a_conversion_raises_value_error(role: str) -> None:
+    values = X if _DIMENSIONS.get(role, 2) == 2 else Y.astype(float)
+    with pytest.raises(ValueError, match=_NAMES[role]) as caught:
+        _call(role, _RaisesOwnError(values))
+    assert "cannot be converted to a NumPy array" in str(caught.value)
+    assert isinstance(caught.value.__cause__, _LibraryError)
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_exhausted_memory_propagates_from_a_conversion(role: str) -> None:
+    class OutOfMemory(_TensorLike):
+        def __array__(
+            self, dtype: Any = None, copy: bool | None = None
+        ) -> np.ndarray:
+            raise MemoryError("the array does not fit")
+
+    values = X if _DIMENSIONS.get(role, 2) == 2 else Y.astype(float)
+    with pytest.raises(MemoryError, match="does not fit"):
+        _call(role, OutOfMemory(values))
+
+
 class _FailsOnce:
     """A table whose first conversion raises and whose later ones succeed.
 
@@ -348,6 +614,65 @@ def test_a_base_exception_propagates_from_a_table_conversion(
     assert table.calls == 1
 
 
+def test_an_exception_that_is_not_an_exception_propagates() -> None:
+    class Panic(BaseException):
+        pass
+
+    class Panicking(_TensorLike):
+        def __array__(
+            self, dtype: Any = None, copy: bool | None = None
+        ) -> np.ndarray:
+            raise Panic
+
+    with pytest.raises(Panic):
+        _fit(X=Panicking(X))
+
+
+def _raising_probes() -> dict[str, Any]:
+    class ColumnsRaise(_TensorLike):
+        @property
+        def columns(self) -> list[str]:
+            raise RuntimeError("columns not available")
+
+    closed = mmap.mmap(-1, 64)
+    closed.close()
+    released = memoryview(np.ones(60))
+    released.release()
+    cases: dict[str, Any] = {
+        "columns": ColumnsRaise(X),
+        "closed-mmap": closed,
+        "released-memoryview": released,
+    }
+    if sys.version_info >= (3, 12):
+
+        class Locked:
+            def __buffer__(self, flags: int) -> memoryview:
+                raise BufferError("buffer is locked")
+
+        cases["buffer"] = Locked()
+    return cases
+
+
+@pytest.mark.parametrize("role", ["fit_X", "y", "sample_weight", "predict_X"])
+def test_failing_probes_of_an_input_raise_value_error(role: str) -> None:
+    for value in _raising_probes().values():
+        with pytest.raises(ValueError, match=_NAMES[role]) as caught:
+            _call(role, value)
+        assert "cannot be converted to a NumPy array" in str(caught.value)
+        assert caught.value.__cause__ is not None
+
+
+def test_buffer_objects_keep_their_results() -> None:
+    weights = np.arange(60) % 3 + 1
+    expected = _fit(sample_weight=weights.astype(np.uint8))
+    for buffer in (
+        bytearray(weights.astype(np.uint8).tobytes()),
+        memoryview(weights.astype(np.uint8)),
+        array.array("B", weights.astype(np.uint8).tobytes()),
+    ):
+        _same_classifier(_fit(sample_weight=buffer), expected)
+
+
 COSTS = np.array([[0.0, 2.5], [1.5, 0.0]])
 _two_classes = (X[:, 0] > 0).astype(np.int64)
 
@@ -389,6 +714,18 @@ def test_fitted_cost_matrix_does_not_alias_the_callers_array() -> None:
     assert not np.shares_memory(fitted.cost_matrix_, matrix)
     matrix[0, 1] = 7.0
     assert fitted.cost_matrix_[0, 1] == 2.5
+
+
+def test_a_masked_x_is_read_by_its_data_values() -> None:
+    # The mask does not make a cell missing, as the guide states.
+    masked = _masked(X)
+    masked[:20, 0] = np.ma.masked
+    reference = _fit()
+    candidate = _fit(X=masked)
+    _same_classifier(candidate, reference)
+    np.testing.assert_array_equal(
+        candidate.predict_proba(masked), reference.predict_proba(X)
+    )
 
 
 def test_cost_matrix_containers_give_the_numpy_result() -> None:
@@ -790,150 +1127,67 @@ def test_cost_matrix_that_exhausts_memory_propagates_memory_error() -> None:
     assert isinstance(excinfo.value.__cause__, ValueError)
 
 
-def test_sparse_frame_can_have_a_column_named_dtype() -> None:
+@pytest.mark.parametrize(
+    "name",
+    [
+        name
+        for name, (_, dims) in CONTAINERS.items()
+        # scikit-learn's own parameter check refuses objects that are only
+        # buffers or only expose `__array_interface__`, as the `y` of `score`.
+        if 1 in dims and name not in {"interface-only", "memoryview"}
+    ],
+)
+def test_score_reads_y_and_weights_of_every_container(name: str) -> None:
+    make = CONTAINERS[name][0]
+    expected = _reference.score(X, Y, sample_weight=W)
+    assert _reference.score(X, make(Y)) == _reference.score(X, Y)
+    assert _reference.score(X, make(Y), sample_weight=make(W)) == expected
+
+
+@pytest.mark.parametrize(
+    "dtype", ["UInt8", "UInt64", "Int32", "int64[pyarrow]", "uint8[pyarrow]"]
+)
+def test_pandas_nullable_and_arrow_integer_columns_work(dtype: str) -> None:
+    if "pyarrow" in dtype:
+        pytest.importorskip("pyarrow")
+    integers = np.arange(60) % 4
+    columns = {"a": integers, "b": (integers * 7) % 5}
     frame = pd.DataFrame(
-        {
-            "dtype": pd.Series(range(8), dtype="Int64"),
-            "sparse": pd.arrays.SparseArray([0, 0, 0, 1, 2, 0, 0, 0]),
-        }
+        {k: pd.array(v, dtype=dtype) for k, v in columns.items()}
     )
-    labels = [0] * 4 + [1] * 4
-
-    with pytest.warns(UserWarning, match="sparse columns"):
-        estimator = C50Classifier().fit(frame, labels)
-    with pytest.warns(UserWarning, match="sparse columns"):
-        np.testing.assert_array_equal(estimator.predict(frame), labels)
-
-
-@pytest.mark.parametrize("selection", [None, "from_dtype"])
-def test_mixed_sparse_frame_preserves_ordered_categories(
-    selection: Literal["from_dtype"] | None,
-) -> None:
-    levels = list("fedcba")
-    labels = np.concatenate(
-        [np.arange(8) < positives for positives in (4, 4, 6, 1, 5, 4)]
+    expected = C50Classifier(minimum_cases=1).fit(pd.DataFrame(columns), Y)
+    candidate = C50Classifier(minimum_cases=1).fit(frame, Y)
+    assert without_date(candidate.model_.serialized_data) == without_date(
+        expected.model_.serialized_data
     )
-    frame = pd.DataFrame(
-        {
-            "constant": np.zeros(len(labels)),
-            "level": pd.Categorical(
-                np.repeat(levels, 8),
-                categories=[*levels, "unused"],
-                ordered=True,
-            ),
-            "nullable": pd.array([pd.NA] * len(labels), dtype="Int64"),
-        }
-    )
-    mixed = frame.assign(constant=pd.arrays.SparseArray(frame["constant"]))
-    prediction = pd.DataFrame(
-        {
-            "constant": np.zeros(8),
-            "level": pd.Categorical(
-                [*levels, "unused", None],
-                categories=["unused", *reversed(levels)],
-            ),
-            "nullable": pd.array([pd.NA] * 8, dtype="Int64"),
-        }
-    )
-    mixed_prediction = prediction.assign(
-        constant=pd.arrays.SparseArray(prediction["constant"])
-    )
-    dense = C50Classifier(categorical_features=selection).fit(frame, labels)
-    with pytest.warns(UserWarning, match="sparse columns"):
-        fitted = C50Classifier(categorical_features=selection).fit(
-            mixed, labels
-        )
-
-    assert fitted.model_.names_data == dense.model_.names_data
-    np.testing.assert_array_equal(fitted.categories_[1], levels)
-    expected = dense.predict_proba(prediction)
-    np.testing.assert_array_equal(expected[-2], expected[-1])
-    with pytest.warns(UserWarning, match="sparse columns"):
-        np.testing.assert_array_equal(
-            fitted.predict_proba(mixed_prediction), expected
-        )
-
-
-def test_mixed_sparse_frame_preserves_categorical_integer_dtype() -> None:
-    levels = [2**24, 2**24 + 1]
-    labels = np.tile([0, 1], 8)
-    frame = pd.DataFrame(
-        {
-            "constant": pd.arrays.SparseArray(np.zeros(len(labels))),
-            "category": pd.Categorical(np.tile(levels, 8)),
-            "nullable": pd.array([pd.NA] * len(labels), dtype="Float64"),
-        }
-    )
-    with pytest.warns(UserWarning, match="sparse columns"):
-        fitted = C50Classifier(categorical_features="from_dtype").fit(
-            frame, labels
-        )
-    with pytest.warns(UserWarning, match="sparse columns"):
-        np.testing.assert_array_equal(fitted.predict(frame), labels)
-
-
-def test_mixed_sparse_frame_keeps_nullable_integer_categories_exact() -> None:
-    levels = [2**53, 2**53 + 1]
-    labels = np.tile([0, 1], 8)
-    frame = pd.DataFrame(
-        {
-            "constant": pd.arrays.SparseArray(np.zeros(len(labels))),
-            "level": pd.array(np.tile(levels, 8), dtype="Int64"),
-        }
-    )
-    with pytest.warns(UserWarning, match="sparse columns"):
-        fitted = C50Classifier(categorical_features=["level"]).fit(
-            frame, labels
-        )
-
-    assert fitted.categories_[1].tolist() == levels
-    with pytest.warns(UserWarning, match="sparse columns"):
-        np.testing.assert_array_equal(fitted.predict(frame), labels)
-
-
-# Weight conversion must use the foreign array protocol. Its to_numpy method
-# does not accept the keyword used for a pandas extension dtype.
-def test_polars_like_weights_do_not_use_the_pandas_conversion() -> None:
-    W = np.linspace(0.5, 2.0, 60)
-    _same_weighted_classifier(_PolarsLike(W), W)
-
-
-def _fit_with_weights(weights: Any) -> C50Classifier:
-    return C50Classifier(minimum_cases=1).fit(X, Y, sample_weight=weights)
-
-
-def _same_weighted_classifier(weights: Any, expected: np.ndarray) -> None:
-    fitted = _fit_with_weights(weights)
-    reference = _fit_with_weights(expected)
-    assert without_date(fitted.model_.serialized_data) == without_date(
-        reference.model_.serialized_data
-    )
-    np.testing.assert_array_equal(fitted.predict(X), reference.predict(X))
     np.testing.assert_array_equal(
-        fitted.predict_proba(X), reference.predict_proba(X)
+        candidate.predict(frame), expected.predict(pd.DataFrame(columns))
     )
 
 
-def test_polars_series_weights_train() -> None:
-    pl = pytest.importorskip("polars")
-    W = np.linspace(0.5, 2.0, 60)
-    for make in (pl.Series, lambda w: pl.DataFrame({"w": w})["w"]):
-        _same_weighted_classifier(make(W), W)
-    ints = np.arange(60) % 3 + 1
-    _same_weighted_classifier(pl.Series(ints), ints)
-    _same_weighted_classifier(pl.Series(ints % 2 == 0), ints % 2 == 0)
+def test_nested_sequences_of_arrays_work_as_x() -> None:
+    rows = list(X)
+    for nested in (rows, tuple(rows), [row.tolist() for row in X]):
+        _same_classifier(_fit(X=nested), _reference)
+        np.testing.assert_array_equal(
+            _reference.predict(nested), _reference.predict(X)
+        )
+    torch = pytest.importorskip("torch")
+    tensors = [torch.tensor(row) for row in X]
+    _same_classifier(_fit(X=tensors), _reference)
+    np.testing.assert_array_equal(
+        _reference.predict(tensors), _reference.predict(X)
+    )
 
 
-def test_polars_and_pyarrow_missing_weights_raise_value_error() -> None:
-    pl = pytest.importorskip("polars")
-    pa = pytest.importorskip("pyarrow")
-    W = np.linspace(0.5, 2.0, 60)
-    nulls = [None if i == 3 else float(w) for i, w in enumerate(W)]
-    for weights in (
-        pl.Series(nulls),
-        pl.Series([np.nan, *W[1:]]),
-        pa.array(nulls),
-        pa.chunked_array([nulls]),
-    ):
-        with pytest.raises(ValueError, match="finite"):
-            _fit_with_weights(weights)
+def test_masked_x_is_read_without_its_mask_and_checked_for_infinity() -> None:
+    masked = _masked(X)
+    masked.mask[2, 1] = True
+    _same_classifier(_fit(X=masked), _reference)
+    infinite = _masked(X)
+    infinite[2, 1] = np.inf
+    infinite.mask[2, 1] = True
+    for value in (infinite, _masked(np.where(X > 5, np.inf, X))):
+        value[2, 1] = np.inf
+        with pytest.raises(ValueError, match="non-finite"):
+            _fit(X=value)
