@@ -20,7 +20,7 @@ their current results.
 | macOS ARM64 | AppleClang on `macos-15` | `validation.yml`, `native` | Native build, CTest, and installed consumers |
 | Linux x86-64 | Python 3.12 and the pinned checkers | `validation.yml`, `lint` | The pre-commit hooks: ruff, ruff format, mypy, pydoclint, zizmor on the workflows, codespell, rumdl, and file hygiene checks |
 | Python 3.11 | joblib 1.3.0, NumPy 1.26.4, pandas 2.2.3, scikit-learn 1.6.1 | `validation.yml`, `python-and-docs` | Python tests, mypy, and stubtest |
-| Python 3.11 through 3.14 | Latest releases | `validation.yml`, `python-and-docs` | As for the minimum versions. |
+| Python 3.11 through 3.14 | Latest releases | `validation.yml`, `python-and-docs` | As for the minimum versions. Python 3.12 also runs the tutorial test and builds the documentation. |
 
 Free-threaded Python, GPU arrays, and other compiler or platform combinations
 are not tested. Four tests run only on Linux. `in-memory-without-files`,
@@ -222,6 +222,14 @@ Hypothesis version. The default profile need not draw an example that
 Hypothesis upgrades, unlike a draw sequence. Keep a failing example as an
 `@example` of the test.
 
+The tutorial test runs the code in {doc}`tutorial` and checks the results that
+its text reports. It downloads two datasets from OpenML on first use, so it is
+skipped unless `C50_NETWORK_TESTS=1` is set:
+
+```sh
+C50_NETWORK_TESTS=1 .venv/bin/python -m pytest tests/python/test_tutorial.py
+```
+
 The package includes the PEP 561 `py.typed` marker, inline annotations for the
 estimator, and a stub for the compiled extension. Run the strict source and
 public-API type checks with:
@@ -398,7 +406,8 @@ ASAN_OPTIONS=detect_leaks=1 \
 including the optional native correctness workloads and installed C++17/C++20
 consumers. The GCC job also exercises production and verbose Make builds. A
 separate job installs the Python package, runs the estimator and typing checks,
-and builds warning-strict Doxygen and Sphinx documentation.
+and builds warning-strict Doxygen and Sphinx documentation. Its Python 3.12 job
+also runs the tutorial test, with the OpenML data cached between runs.
 
 The `lint` job runs the pre-commit hooks over the whole tree with the checkers
 that `pyproject.toml` pins: ruff, ruff format, mypy, pydoclint, the license
