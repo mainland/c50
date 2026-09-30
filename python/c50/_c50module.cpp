@@ -46,13 +46,34 @@ public:
     using array_type = dense_values<double>;
 
     training_matrix() = default;
-    explicit training_matrix(array_type array) : array_(std::move(array)) {}
+    training_matrix(array_type array, bool temporary)
+        : array_(std::move(array)), temporary_(temporary)
+    {
+    }
 
     const array_type &array() const noexcept { return array_; }
 
+    // Whether the conversion made the array, so that no other code holds it
+    // and the array owns its data. The native call can then read it without
+    // a further copy, because no other thread can modify it.
+    bool temporary() const noexcept { return temporary_; }
+
 private:
     array_type array_;
+    bool temporary_ = false;
 };
+
+// Whether an array that a conversion returned is a temporary: a new array
+// that owns its data and that only the caller of this function references,
+// holding the given number of references. NumPy can return a view of a
+// caller's buffer, or an array that the caller's object keeps and returns
+// again, and neither is private.
+bool is_temporary(const py::array &converted, const py::handle &source,
+                  py::ssize_t owners)
+{
+    return !converted.is(source) && converted.owndata() &&
+           converted.ref_count() == owners;
+}
 
 // The worker count of a training call. The converter accepts a count, as the
 // c50 package documents, and rejects anything else with TypeError. A number
@@ -290,6 +311,7 @@ struct type_caster<training_matrix>
     bool load(handle source, bool convert)
     {
         make_caster<training_matrix::array_type> array;
+        bool temporary = false;
         if ( !array.load(source, false) )
         {
             if ( !convert )
@@ -302,9 +324,14 @@ struct type_caster<training_matrix>
                 throw py::value_error(
                     "values cannot be converted to a float64 array");
             }
+            // The local and the caster each hold one reference.
+            temporary = is_temporary(
+                cast_op<const training_matrix::array_type &>(array),
+                source, 2);
         }
         value = training_matrix(
-            cast_op<training_matrix::array_type &&>(std::move(array)));
+            cast_op<training_matrix::array_type &&>(std::move(array)),
+            temporary);
         return true;
     }
 };
@@ -401,6 +428,16 @@ Continuous columns contain their numeric values. Categorical columns contain
 zero-based indices into the explicit values declared by ``names``. NaN denotes
 a missing feature.
 
+Training runs without the global interpreter lock, so by default it never
+reads memory that another thread can modify. It copies a ``values`` array that
+the caller holds, and reads directly a ``values`` temporary that the conversion
+made. With ``copy=False``, training reads a float64, C-contiguous, aligned
+``values`` array directly, which avoids holding a second copy of the matrix.
+The caller must then ensure that no thread modifies ``values`` until the call
+returns. An array with another dtype or layout, and a ``values`` array that is
+not aligned, are always converted into a temporary array that no other code
+can modify.
+
 Args:
     names: Contents of a C5.0 names file.
     values: A two-dimensional matrix with one column per feature and one row
@@ -413,6 +450,7 @@ Args:
     costs: Contents of a C5.0 costs file, or an empty string.
     split_workers: Number of native split-evaluation workers, from 1
         through 8.
+    copy: Whether to copy ``values`` before training.
 
 Returns:
     The trained model.
@@ -423,7 +461,8 @@ Raises:
         counts differ, a class index or a value is out of range, or an option,
         the schema, or the costs are invalid, or ``split_workers`` does not fit
         an unsigned integer.
-    TypeError: If ``split_workers`` is not an integer or is a bool.
+    TypeError: If ``split_workers`` is not an integer or is a bool, or
+        ``copy`` is not a bool.
     C50Error: If the schema has an implicit, ignored, label, date, time, or
         timestamp attribute, a class attribute, or a discrete attribute
         without explicit values, which dense data does not support. The
@@ -718,7 +757,8 @@ public:
                                     c50::model_kind kind,
                                     c50::options options,
                                     const std::string &costs,
-                                    const worker_count_argument &split_workers)
+                                    const worker_count_argument &split_workers,
+                                    bool copy)
     {
         const dense_values<double> &values = matrix.array();
         if ( values.ndim() != 2 )
@@ -736,10 +776,18 @@ public:
         }
 
         const auto indices = checked_classes(class_indices);
-        std::vector<double> value_copy(static_cast<std::size_t>(values.size()));
-        std::copy_n(values.data(), value_copy.size(), value_copy.data());
+        // The argument keeps values alive while the GIL is released. Without
+        // a copy, the caller guarantees that no thread modifies it. An array
+        // that the conversion made is not the caller's, so it needs no copy.
+        std::vector<double> value_copy;
+        const double *data = values.data();
+        if ( copy && !matrix.temporary() )
+        {
+            value_copy.assign(data, data + values.size());
+            data = value_copy.data();
+        }
         const c50::dense_dataset dataset(
-            value_copy.data(), static_cast<std::size_t>(values.shape(0)),
+            data, static_cast<std::size_t>(values.shape(0)),
             static_cast<std::size_t>(values.shape(1)), indices.data());
         c50::context context;
         context.split_workers(split_workers.count());
@@ -1263,7 +1311,8 @@ GIL while training, loading, or predicting.
                     py::arg("kind") = c50::model_kind::tree,
                     py::arg("options") = c50::options(),
                     py::arg("costs") = "",
-                    py::arg("split_workers") = 1)
+                    py::arg("split_workers") = 1,
+                    py::arg("copy").noconvert() = true)
         .def_static("load", &python_model::load,
                     load_doc,
                     py::arg("names"), py::arg("serialized_data"),
@@ -1331,7 +1380,8 @@ GIL while training, loading, or predicting.
                py::arg("kind") = c50::model_kind::tree,
                py::arg("options") = c50::options(),
                py::arg("costs") = "",
-               py::arg("split_workers") = 1);
+               py::arg("split_workers") = 1,
+               py::arg("copy").noconvert() = true);
     module.def("load", &python_model::load,
                load_doc,
                py::arg("names"), py::arg("serialized_data"),

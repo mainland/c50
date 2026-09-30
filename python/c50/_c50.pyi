@@ -234,6 +234,7 @@ class Model:
         options: Options = ...,
         costs: str = "",
         split_workers: SupportsIndex = 1,
+        copy: bool = True,
     ) -> Model: ...
     @staticmethod
     def load(
@@ -319,6 +320,7 @@ def train_dense(
     options: Options = ...,
     costs: str = "",
     split_workers: SupportsIndex = 1,
+    copy: bool = True,
 ) -> Model: ...
 def load(
     names: str,
