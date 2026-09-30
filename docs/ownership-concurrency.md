@@ -84,6 +84,13 @@ native context. Native work releases the Python GIL. Independent operations can
 therefore execute concurrently, and the binding does not depend on hidden
 process-global classifier state.
 
+`train_dense` copies `values` before releasing the GIL. With `copy=False`, it
+reads an aligned, C-contiguous float64 array directly, and the caller must
+ensure that no thread modifies the array until training returns. An unaligned
+array or an array with another dtype or layout is converted into a temporary
+array. The scikit-learn estimator uses `copy=False` for its private encoded
+matrix.
+
 Python `Model` objects expose immutable classifier data. `Options` remains a
 mutable value object. `train` and `train_dense` copy it when the call begins,
 so changing an `Options` instance while training runs, from another thread,

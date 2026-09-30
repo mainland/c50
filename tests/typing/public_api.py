@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from decimal import Decimal
+from fractions import Fraction
 from typing import Any, assert_type
 
 import c50
 import numpy as np
-from c50.sklearn import C50Classifier
-from numpy.typing import NDArray
+from c50.sklearn import C50Classifier, ClassWeight
+from numpy.typing import ArrayLike, NDArray
 
 options = c50.Options()
 assert_type(options.trials, int)
@@ -26,6 +29,32 @@ X: NDArray[np.float64] = np.asarray([[0.0], [1.0], [2.0], [3.0]])
 y: NDArray[np.str_] = np.asarray(["no", "no", "yes", "yes"])
 classifier = C50Classifier(minimum_cases=1).fit(X, y)
 assert_type(classifier, C50Classifier)
+assert_type(classifier.fit(X, y, sample_weight=Decimal("2.5")), C50Classifier)
+assert_type(classifier.fit(X, y, sample_weight=Fraction(1, 3)), C50Classifier)
+assert_type(
+    classifier.fit(X, y, sample_weight=[Decimal("2.5")] * len(y)),
+    C50Classifier,
+)
+assert_type(
+    classifier.fit(X, y, sample_weight=[Fraction(1, 3)] * len(y)),
+    C50Classifier,
+)
+assert_type(
+    classifier.fit(
+        X, y, sample_weight=(Decimal("2.5"), np.float64(1), 1, np.array(2))
+    ),
+    C50Classifier,
+)
+
+assert_type(
+    C50Classifier(class_weight={"no": Decimal("2.5"), "yes": "0.5"}),
+    C50Classifier,
+)
+
+
+def _check_array_like_sample_weight(weights: ArrayLike) -> None:
+    assert_type(classifier.fit(X, y, sample_weight=weights), C50Classifier)
+
 
 labels: NDArray[Any] = classifier.predict(X)
 probabilities: NDArray[np.float64] = classifier.predict_proba(X)
@@ -51,3 +80,31 @@ for _member in c50.ModelKind:  # type: ignore[attr-defined]
 
 def _lookup(enumeration: type[c50.TieOrder]) -> None:
     enumeration["STABLE"]  # type: ignore[index]
+
+
+def _check_class_weights(
+    decimal_weights: Mapping[str, Decimal],
+    numpy_weights: Mapping[str, np.float32],
+) -> None:
+    assert_type(C50Classifier(class_weight=decimal_weights), C50Classifier)
+    assert_type(C50Classifier(class_weight=numpy_weights), C50Classifier)
+    object_factor: NDArray[np.object_] = np.asarray(
+        Decimal("0.25"), dtype=object
+    )
+    weights: ClassWeight = {
+        "a": Fraction(1, 2),
+        "b": b"1.5",
+        "c": np.bool_(True),
+        "d": np.uint64(2),
+        "e": np.longdouble(3),
+        "f": np.str_("0.25"),
+        "g": np.bytes_(b"0.75"),
+        "h": np.asarray(1.5, dtype=np.float32),
+        "i": object_factor,
+    }
+    assert_type(C50Classifier(class_weight=weights), C50Classifier)
+    if hasattr(np.dtypes, "StringDType"):
+        string_factor = np.full((), "2.5", dtype=np.dtypes.StringDType())
+        assert_type(
+            C50Classifier(class_weight={"a": string_factor}), C50Classifier
+        )

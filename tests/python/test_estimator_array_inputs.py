@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import datetime
 import warnings
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import pytest
@@ -347,9 +347,145 @@ def test_nullable_series_uses_the_feature_shape_check() -> None:
         C50Classifier().fit(values, [0] * 4 + [1] * 4)
 
 
+@pytest.mark.parametrize("selection", [None, "from_dtype"])
+def test_mixed_sparse_frame_preserves_ordered_categories(
+    selection: Literal["from_dtype"] | None,
+) -> None:
+    pd = pytest.importorskip("pandas")
+    levels = list("fedcba")
+    labels = np.concatenate(
+        [np.arange(8) < positives for positives in (4, 4, 6, 1, 5, 4)]
+    )
+    frame = pd.DataFrame(
+        {
+            "constant": np.zeros(len(labels)),
+            "level": pd.Categorical(
+                np.repeat(levels, 8),
+                categories=[*levels, "unused"],
+                ordered=True,
+            ),
+            "nullable": pd.array([pd.NA] * len(labels), dtype="Int64"),
+        }
+    )
+    mixed = frame.assign(constant=pd.arrays.SparseArray(frame["constant"]))
+    prediction = pd.DataFrame(
+        {
+            "constant": np.zeros(8),
+            "level": pd.Categorical(
+                [*levels, levels[0], None],
+                categories=["unused", *reversed(levels)],
+            ),
+            "nullable": pd.array([pd.NA] * 8, dtype="Int64"),
+        }
+    )
+    mixed_prediction = prediction.assign(
+        constant=pd.arrays.SparseArray(prediction["constant"])
+    )
+    dense = C50Classifier(categorical_features=selection).fit(frame, labels)
+    with pytest.warns(UserWarning, match="sparse columns"):
+        fitted = C50Classifier(categorical_features=selection).fit(
+            mixed, labels
+        )
+
+    assert fitted.model_.names_data == dense.model_.names_data
+    np.testing.assert_array_equal(fitted.categories_[1], levels)
+    expected = dense.predict_proba(prediction)
+    with pytest.warns(UserWarning, match="sparse columns"):
+        np.testing.assert_array_equal(
+            fitted.predict_proba(mixed_prediction), expected
+        )
+
+
+def test_mixed_sparse_frame_preserves_categorical_integer_dtype() -> None:
+    pd = pytest.importorskip("pandas")
+    levels = [2**24, 2**24 + 1]
+    labels = np.tile([0, 1], 8)
+    frame = pd.DataFrame(
+        {
+            "constant": pd.arrays.SparseArray(np.zeros(len(labels))),
+            "category": pd.Categorical(np.tile(levels, 8)),
+            "nullable": pd.array([pd.NA] * len(labels), dtype="Float64"),
+        }
+    )
+    with pytest.warns(UserWarning, match="sparse columns"):
+        fitted = C50Classifier(categorical_features="from_dtype").fit(
+            frame, labels
+        )
+    with pytest.warns(UserWarning, match="sparse columns"):
+        np.testing.assert_array_equal(fitted.predict(frame), labels)
+
+
+def test_mixed_sparse_frame_keeps_nullable_integer_categories_exact() -> None:
+    pd = pytest.importorskip("pandas")
+    levels = [2**53, 2**53 + 1]
+    labels = np.tile([0, 1], 8)
+    frame = pd.DataFrame(
+        {
+            "constant": pd.arrays.SparseArray(np.zeros(len(labels))),
+            "level": pd.array(np.tile(levels, 8), dtype="Int64"),
+        }
+    )
+    with pytest.warns(UserWarning, match="sparse columns"):
+        fitted = C50Classifier(categorical_features=["level"]).fit(
+            frame, labels
+        )
+
+    assert fitted.categories_[1].tolist() == levels
+    with pytest.warns(UserWarning, match="sparse columns"):
+        np.testing.assert_array_equal(fitted.predict(frame), labels)
+
+
 def test_cost_matrix_with_a_nullable_pandas_value_raises_value_error() -> None:
     pd = pytest.importorskip("pandas")
     matrix = pd.DataFrame([[0, pd.NA], [1, 0]], dtype="Int64")
     with pytest.raises(ValueError, match=_CONVERSION_MESSAGE) as excinfo:
         _fit_costs(matrix)
     assert excinfo.value.__cause__ is not None
+
+
+# Weight conversion must use the foreign array protocol. Its to_numpy method
+# does not accept the keyword used for a pandas extension dtype.
+def test_polars_like_weights_do_not_use_the_pandas_conversion() -> None:
+    W = np.linspace(0.5, 2.0, 60)
+    _same_weighted_classifier(_PolarsLike(W), W)
+
+
+def _fit_with_weights(weights: Any) -> C50Classifier:
+    return C50Classifier(minimum_cases=1).fit(X, Y, sample_weight=weights)
+
+
+def _same_weighted_classifier(weights: Any, expected: np.ndarray) -> None:
+    fitted = _fit_with_weights(weights)
+    reference = _fit_with_weights(expected)
+    assert without_date(fitted.model_.serialized_data) == without_date(
+        reference.model_.serialized_data
+    )
+    np.testing.assert_array_equal(fitted.predict(X), reference.predict(X))
+    np.testing.assert_array_equal(
+        fitted.predict_proba(X), reference.predict_proba(X)
+    )
+
+
+def test_polars_series_weights_train() -> None:
+    pl = pytest.importorskip("polars")
+    W = np.linspace(0.5, 2.0, 60)
+    for make in (pl.Series, lambda w: pl.DataFrame({"w": w})["w"]):
+        _same_weighted_classifier(make(W), W)
+    ints = np.arange(60) % 3 + 1
+    _same_weighted_classifier(pl.Series(ints), ints)
+    _same_weighted_classifier(pl.Series(ints % 2 == 0), ints % 2 == 0)
+
+
+def test_polars_and_pyarrow_missing_weights_raise_value_error() -> None:
+    pl = pytest.importorskip("polars")
+    pa = pytest.importorskip("pyarrow")
+    W = np.linspace(0.5, 2.0, 60)
+    nulls = [None if i == 3 else float(w) for i, w in enumerate(W)]
+    for weights in (
+        pl.Series(nulls),
+        pl.Series([np.nan, *W[1:]]),
+        pa.array(nulls),
+        pa.chunked_array([nulls]),
+    ):
+        with pytest.raises(ValueError, match="finite"):
+            _fit_with_weights(weights)
