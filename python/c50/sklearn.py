@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import dataclasses
+import json
 import sys
-from collections.abc import Iterator, Sequence
-from typing import Any, Literal, TypeAlias, cast
+from collections.abc import Iterator, Mapping, Sequence
+from decimal import Decimal
+from fractions import Fraction
+from typing import Any, Literal, SupportsIndex, TypeAlias, cast
 
 import numpy as np
 from joblib import effective_n_jobs
@@ -12,6 +16,7 @@ from numpy.typing import ArrayLike, NDArray
 from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.preprocessing import LabelEncoder
 from sklearn.utils import Tags, check_random_state
+from sklearn.utils.class_weight import compute_sample_weight
 from sklearn.utils.multiclass import check_classification_targets
 from sklearn.utils.validation import (
     check_array,
@@ -30,19 +35,44 @@ from ._c50 import (
     TieOrder,
 )
 from ._data import (
+    Columns,
     Schema,
     as_integer,
+    category_token,
+    dataframe_columns,
+    declared_value_count,
     encode_costs,
     fit_schema,
     is_integer_time_dtype,
     is_real_number,
     validate_costs,
 )
+from .inspection import export_json as _export_json
+from .inspection import export_text as _export_text
 
 ModelKindName: TypeAlias = Literal["tree", "rules"]
 TieOrderName: TypeAlias = Literal["reference", "stable"]
 UnknownCategoryPolicy: TypeAlias = Literal["error", "missing"]
+_NumpyWeightScalar: TypeAlias = (
+    np.bool_ | np.integer[Any] | np.floating[Any] | np.str_ | np.bytes_
+)
+# For an array factor, the estimator checks its shape and validates the scalar
+# it extracts. This includes dtypes that return Python scalars.
+_WeightFactor: TypeAlias = (
+    int
+    | float
+    | Decimal
+    | Fraction
+    | str
+    | bytes
+    | _NumpyWeightScalar
+    | NDArray[Any]
+)
+ClassWeight: TypeAlias = Mapping[Any, _WeightFactor] | Literal["balanced"]
+_SampleWeight: TypeAlias = ArrayLike | _WeightFactor | Sequence[_WeightFactor]
 
+# Display name of a declared value that no category uses.
+_UNUSED_VALUE = "<unused>"
 _BOOLEAN_PARAMETERS = (
     "subset_splits",
     "winnow",
@@ -99,6 +129,8 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
             ``numpy.timedelta64``, raise ``ValueError`` at ``fit``.
         categorical_features: Categorical column indices or, for inputs with
             string feature names, column names. ``None`` infers feature types.
+            ``"from_dtype"`` selects exactly the DataFrame columns with a
+            pandas ``category`` dtype.
         unknown_categories: Raise an error for an unseen prediction-time
             category or pass it to C5.0 as a missing value.
         prediction_batch_size: Maximum rows converted and predicted in one
@@ -111,6 +143,14 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
             matrix. Its shape must be ``(n_classes, n_classes)``. It must hold
             real numbers. A complex, datetime, or timedelta matrix raises
             ``ValueError``.
+        class_weight: Optional weights for classes, as a mapping from class
+            label to weight or ``"balanced"``, which weights each class by
+            ``n_samples / (n_classes * n_class_samples)``. Class weights
+            multiply ``sample_weight``, and C5.0 uses the products relative to
+            their mean. Mapping values follow the type and conversion rules for
+            sample weights. Unlisted classes have weight one, but as in
+            scikit-learn, a mapping may name a label that is not a class of
+            ``y`` only if it lists every class.
 
     Attributes:
         classes_: Original class labels in probability-column order.
@@ -121,6 +161,12 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
         categories_: A one-dimensional object array of categories for every
             feature. Continuous features have an empty category array.
         cost_matrix_: Validated copy of the fitted cost matrix, or ``None``.
+        attribute_usage_: Fraction of training samples whose classification
+            tests each feature with a known value. These are the values of
+            C5.0's "Attribute usage" report divided by 100. Samples with zero
+            weight are not counted.
+        feature_importances_: ``attribute_usage_`` divided by its sum, or zeros
+            when the classifier tests no feature.
     """
 
     classes_: NDArray[Any]
@@ -130,6 +176,8 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
     categorical_features_: NDArray[np.signedinteger[Any]]
     categories_: tuple[NDArray[Any], ...]
     cost_matrix_: NDArray[np.float64] | None
+    attribute_usage_: NDArray[np.float64]
+    feature_importances_: NDArray[np.float64]
     _label_encoder: LabelEncoder
     _schema: Schema
 
@@ -149,10 +197,13 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
         random_state: int | np.random.RandomState | None = None,
         ties: TieOrderName = "stable",
         n_jobs: int | None = None,
-        categorical_features: Sequence[int | str] | None = None,
+        categorical_features: Sequence[int | str]
+        | Literal["from_dtype"]
+        | None = None,
         unknown_categories: UnknownCategoryPolicy = "error",
         prediction_batch_size: int | None = 65536,
         cost_matrix: ArrayLike | None = None,
+        class_weight: ClassWeight | None = None,
     ) -> None:
         """Store the parameters documented on the class."""  # noqa: DOC301
         self.model_kind = model_kind
@@ -172,8 +223,14 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
         self.unknown_categories = unknown_categories
         self.prediction_batch_size = prediction_batch_size
         self.cost_matrix = cost_matrix
+        self.class_weight = class_weight
 
-    def fit(self, X: ArrayLike, y: ArrayLike) -> C50Classifier:
+    def fit(
+        self,
+        X: ArrayLike,
+        y: ArrayLike,
+        sample_weight: _SampleWeight | None = None,
+    ) -> C50Classifier:
         """Fit a C5.0 classifier.
 
         A failed fit clears all fitted state, including any previous model.
@@ -181,21 +238,41 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
         Args:
             X: Dense two-dimensional training data.
             y: One-dimensional class labels.
+            sample_weight: Optional nonnegative weight for each sample. C5.0
+                uses weights relative to their mean, so multiplying every
+                weight by a constant does not change the classifier. Samples
+                with zero weight are removed before fitting. A weight is a real
+                number, including a ``bool`` or ``decimal.Decimal``, or a
+                string that parses as one. Arrays of other kinds and objects
+                such as ``None``, ``pandas.NA``, dates, times, timedeltas, and
+                complex numbers are rejected.
 
         Returns:
             This fitted estimator.
 
         Raises:
-            TypeError: If a continuous feature contains a non-numeric value.
+            TypeError: If a continuous feature contains a non-numeric value, or
+                if ``sample_weight`` is an array of datetime, timedelta,
+                complex, or structured kind, or if a sample or class weight
+                holds an object other than a real number, ``decimal.Decimal``,
+                or a string.
             ValueError: If the data, schema, options, or cost matrix is
-                invalid, or if the first conversion of a data frame fails.
+                invalid, if the first conversion of a data frame fails, or if
+                ``sample_weight`` contains a string that does not parse as a
+                number.
             MemoryError: If conversion of a data frame exhausts memory.
         """  # noqa: DOC503
         self._clear_fitted_state()
         fitted = False
         try:
             self._validate_configuration()
-            if (stamps := _time_frame(X)) is not None:
+            X_checked: NDArray[Any] | Columns
+            if _is_column_frame(X):
+                y_checked = validate_data(self, y=y, reset=True)
+                validate_data(self, X, reset=True, skip_check_array=True)
+                check_consistent_length(X, y_checked)
+                X_checked = dataframe_columns(X)
+            elif (stamps := _time_frame(X)) is not None:
                 y_checked = validate_data(self, y=y, reset=True)
                 validate_data(self, X, reset=True, skip_check_array=True)
                 X_checked = _check_time_frame(self, stamps)
@@ -211,6 +288,19 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
                 )
             check_classification_targets(y_checked)
 
+            weights = _relative_sample_weight(
+                sample_weight,
+                _class_sample_weight(self.class_weight, y_checked),
+                y_checked.shape[0],
+            )
+            input_rows = None
+            if weights is not None and not np.all(weights > 0):
+                present = weights > 0
+                input_rows = np.flatnonzero(present)
+                X_checked = X_checked[present]
+                y_checked = y_checked[present]
+                weights = weights[present]
+
             label_encoder = LabelEncoder().fit(y_checked)
             classes = label_encoder.classes_
             if classes.shape[0] < 2:
@@ -225,9 +315,12 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
                 X_checked,
                 self.categorical_features,
                 feature_names,
+                input_rows=input_rows,
             )
+            if weights is not None:
+                schema = dataclasses.replace(schema, case_weight=True)
             names_data = schema.names_data(classes.shape[0])
-            training_values = schema.dense_data(X_checked, "error")
+            training_values = schema.dense_data(X_checked, "error", weights)
             native_class_indices = np.asarray(class_indices, dtype=np.uintp)
             costs = validate_costs(classes.shape[0], self.cost_matrix)
             costs_data = encode_costs(costs)
@@ -240,10 +333,22 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
                 options,
                 costs_data,
                 self._native_workers(),
+                # training_values is private to this call, so no thread can
+                # modify it while training runs without the GIL.
+                copy=False,
             )
+
+            usage = self._attribute_usage(model, training_values)[
+                : len(schema.features)
+            ]
+            total = usage.sum()
 
             self.classes_ = classes
             self.model_ = model
+            self.attribute_usage_ = usage / training_values.shape[0]
+            self.feature_importances_ = (
+                usage / total if total else np.zeros_like(usage)
+            )
             self.categorical_features_ = np.asarray(
                 schema.categorical_indices,
                 dtype=np.intp,
@@ -269,6 +374,8 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
             "categorical_features_",
             "categories_",
             "cost_matrix_",
+            "attribute_usage_",
+            "feature_importances_",
             "_label_encoder",
             "_schema",
         ):
@@ -330,6 +437,124 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
             )
         return _normalize_scores(scores, predicted)
 
+    def predict_log_proba(self, X: ArrayLike) -> NDArray[np.float64]:
+        """Return the logarithms of :meth:`predict_proba`.
+
+        Args:
+            X: Dense two-dimensional prediction data.
+
+        Returns:
+            An array with the shape of :meth:`predict_proba`. A zero score
+            becomes ``-inf``.
+
+        Raises:
+            ValueError: If the input shape or a feature value is invalid.
+        """  # noqa: DOC502
+        probabilities = self.predict_proba(X)
+        with np.errstate(divide="ignore"):
+            return np.log(probabilities)
+
+    def export_text(
+        self,
+        *,
+        max_depth: SupportsIndex | None = None,
+        include_empty: bool = True,
+    ) -> str:
+        """Render the fitted classifier with the original names and labels.
+
+        Features use ``feature_names_in_`` when available and otherwise
+        ``feature_<index>``. Classes and categories use the string forms of
+        ``classes_`` and ``categories_``. C5.0 needs two values for every
+        categorical feature, so a feature with fewer than two categories also
+        has branches named ``<unused>``, which no training case reaches.
+
+        Args:
+            max_depth: Maximum displayed tree depth, or ``None`` for all nodes.
+            include_empty: Whether to display tree leaves without training
+                support.
+
+        Returns:
+            The text produced by :func:`c50.export_text`.
+
+        Raises:
+            TypeError: If ``max_depth`` is neither ``None`` nor a count, as
+                :func:`c50.export_text` raises.
+            ValueError: If ``max_depth`` is negative.
+        """  # noqa: DOC502
+        check_is_fitted(self)
+        return _export_text(
+            self.model_.inspect(),
+            **self._display_names(),
+            max_depth=max_depth,
+            include_empty=include_empty,
+        )
+
+    def export_json(self) -> str:
+        """Export the fitted classifier's structure with original names.
+
+        Names, including ``<unused>``, follow :meth:`export_text`. The result
+        is metadata, not a loadable model. Persist the estimator or ``model_``
+        instead. Every per-feature list has ``n_features_in_`` entries, whether
+        or not the fit used sample weights. The case-weight attribute that a
+        weighted fit adds to the native schema does not appear, because no
+        condition tests it.
+
+        Returns:
+            The JSON produced by :func:`c50.export_json`, without the
+            case-weight entry.
+        """
+        check_is_fitted(self)
+        text = _export_json(self.model_.inspect(), **self._display_names())
+        if not self._schema.case_weight:
+            return text
+        # The native schema ends with the case-weight attribute, which no split
+        # tests. Drop its entry from each per-feature list.
+        count = self.n_features_in_
+        document = json.loads(text)
+        document["feature_names"] = document["feature_names"][:count]
+        for group in (*document["trees"], *document["rulesets"]):
+            group["feature_use"] = group["feature_use"][:count]
+        return (
+            json.dumps(document, indent=2, ensure_ascii=True, allow_nan=False)
+            + "\n"
+        )
+
+    def _display_names(self) -> dict[str, Any]:
+        """Map native schema names to the estimator's original names.
+
+        Returns:
+            Feature, class, and value names used in exported output.
+        """
+        feature_names = (
+            [str(name) for name in self.feature_names_in_]
+            if hasattr(self, "feature_names_in_")
+            else [f"feature_{index}" for index in range(self.n_features_in_)]
+        )
+        value_names: list[dict[str, str] | None] = [
+            {
+                **{
+                    category_token(index): str(value)
+                    for index, value in enumerate(categories)
+                },
+                **{
+                    category_token(index): _UNUSED_VALUE
+                    for index in range(
+                        len(categories),
+                        declared_value_count(len(categories)),
+                    )
+                },
+            }
+            for categories in self.categories_
+        ]
+        if self._schema.case_weight:
+            feature_names.append("case weight")
+            value_names.append(None)
+        return {
+            "feature_names": feature_names,
+            "class_names": [str(label) for label in self.classes_],
+            "value_names": value_names,
+        }
+
     def __sklearn_is_fitted__(self) -> bool:
         """Return whether native model state has been fitted.
 
@@ -351,10 +576,15 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
         tags.input_tags.string = True
         return tags
 
-    def _validate_prediction_input(self, X: ArrayLike) -> NDArray[Any]:
+    def _validate_prediction_input(
+        self, X: ArrayLike
+    ) -> NDArray[Any] | Columns:
         check_is_fitted(self)
         # set_params() may change prediction parameters after fitting.
         self._validate_prediction_configuration()
+        if _is_column_frame(X):
+            validate_data(self, X, reset=False, skip_check_array=True)
+            return dataframe_columns(X)
         if (stamps := _time_frame(X)) is not None:
             validate_data(self, X, reset=False, skip_check_array=True)
             return _check_time_frame(self, stamps)
@@ -369,9 +599,31 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
             ),
         )
 
+    def _attribute_usage(
+        self,
+        model: Model,
+        values: NDArray[np.float64],
+    ) -> NDArray[np.float64]:
+        """Count, per C5.0 attribute, the training rows that use it.
+
+        Args:
+            model: Trained native model.
+            values: Input values in row order.
+
+        Returns:
+            Training-row usage counts in C5.0 attribute order.
+        """
+        batch_size = self._batch_size() or max(1, values.shape[0])
+        usage = np.zeros(values.shape[1], dtype=np.float64)
+        for start in range(0, values.shape[0], batch_size):
+            usage += model.attribute_usage_dense(
+                values[start : start + batch_size]
+            )
+        return usage
+
     def _prediction_batches(
         self,
-        X: NDArray[Any],
+        X: NDArray[Any] | Columns,
     ) -> Iterator[tuple[slice, NDArray[np.float64]]]:
         batch_size = self._batch_size() or max(1, X.shape[0])
         for start in range(0, X.shape[0], batch_size):
@@ -513,6 +765,317 @@ def _category_array(categories: tuple[object, ...]) -> NDArray[np.object_]:
     for index, category in enumerate(categories):
         array[index] = category
     return array
+
+
+def _class_sample_weight(
+    class_weight: ClassWeight | None,
+    y: NDArray[Any],
+) -> NDArray[np.float64] | None:
+    """Return the class weight of each sample, or ``None`` without weights.
+
+    Args:
+        class_weight: Class-weight setting supplied to the estimator.
+        y: Class labels in training-row order.
+
+    Returns:
+        Per-sample weights derived from the classes, or None for no weighting.
+
+    Raises:
+        ValueError: A class has a negative or nonfinite weight.
+    """
+    if class_weight is None:
+        return None
+    if isinstance(class_weight, Mapping):
+        labels = tuple(class_weight)
+        values = np.fromiter(
+            (class_weight[label] for label in labels),
+            dtype=object,
+            count=len(labels),
+        )
+        factors = np.asarray(
+            _checked_weight_values(values, "class_weight"), dtype=np.float64
+        )
+        if not np.all(np.isfinite(factors)) or np.any(factors < 0):
+            raise ValueError(
+                "class_weight values must be finite and nonnegative"
+            )
+        # Scikit-learn accepts only dicts for per-class weights.
+        class_weight = dict(zip(labels, factors.tolist(), strict=True))
+    return np.asarray(compute_sample_weight(class_weight, y), dtype=np.float64)
+
+
+_PYTHON_WEIGHT_TYPES: frozenset[type] = frozenset(
+    {bool, int, float, Decimal, Fraction, str, bytes}
+)
+# NumPy's own scalar types: booleans, signed and unsigned integers, and
+# floating-point numbers of every width, and its string and bytes scalars. Some
+# codes name one type on a platform and another elsewhere, so the types come
+# from the dtypes. ``numpy.timedelta64`` is not among them.
+_NUMPY_WEIGHT_TYPES: frozenset[type] = frozenset(
+    {np.dtype(code).type for code in "?" + np.typecodes["AllInteger"] + "efdg"}
+    | {np.str_, np.bytes_}
+)
+
+
+def _is_weight_type(kind: type) -> bool:
+    """Return whether objects of exactly one type are acceptable weights.
+
+    The accepted types are a closed list: ``bool``, ``int``, ``float``,
+    ``decimal.Decimal``, ``fractions.Fraction``, ``str``, and ``bytes``, and
+    NumPy's own scalar types for booleans, integers, floating-point numbers,
+    strings, and bytes. A subclass is not accepted, because NumPy converts an
+    object through its own ``__float__``, which can disagree with the value
+    that the exact checks read. Another real number, even one registered as a
+    ``numbers.Real``, has no finiteness or zero test that the estimator can
+    rely on, so it is not accepted either.
+
+    Args:
+        kind: Python type to check against the accepted weight types.
+
+    Returns:
+        True if the exact type is in the supported set.
+    """
+    return kind in _PYTHON_WEIGHT_TYPES or kind in _NUMPY_WEIGHT_TYPES
+
+
+def _is_weight_number(element: object) -> bool:
+    """Return whether an object element of ``sample_weight`` is acceptable.
+
+    Args:
+        element: Individual value being validated.
+
+    Returns:
+        True if the value meets the estimator's weight-type policy.
+    """
+    return _is_weight_type(type(element))
+
+
+def _checked_weight_objects(values: NDArray[Any], name: str) -> NDArray[Any]:
+    """Return an object array of weights after checking each element.
+
+    Checking each distinct type once keeps the check fast for a long list of
+    one type. A failure reports the first element of an unacceptable type.
+
+    Args:
+        values: Input values in row order.
+        name: Name used in diagnostics.
+
+    Returns:
+        The input array after successful validation.
+
+    Raises:
+        TypeError: An element has an unsupported weight type.
+    """
+    flat = values.ravel()
+    if all(_is_weight_type(kind) for kind in set(map(type, flat))):
+        return values
+    for element in flat:
+        if not _is_weight_number(element):
+            raise TypeError(
+                f"{name} must hold numbers or strings, not "
+                f"{type(element).__name__}"
+            )
+    return values
+
+
+def _unwrap_zero_dimensional_elements(values: NDArray[Any]) -> NDArray[Any]:
+    """Return an object array with each 0-d array element replaced.
+
+    The scalar that a 0-d array holds keeps its dtype, so that the element
+    check judges it like any other element. A sequence or an array with
+    dimensions stays in place, and the element check rejects it.
+
+    Args:
+        values: Input values in row order.
+
+    Returns:
+        Array of the original shape with scalar arrays unwrapped.
+    """
+    flat = values.ravel()
+    if not any(issubclass(kind, np.ndarray) for kind in set(map(type, flat))):
+        return values
+    unwrapped = flat.copy()
+    for index, element in enumerate(flat):
+        if isinstance(element, np.ndarray) and element.ndim == 0:
+            unwrapped[index] = element[()]
+    return unwrapped.reshape(values.shape)
+
+
+def _checked_weight_values(
+    raw_weights: _SampleWeight, name: str
+) -> NDArray[Any]:
+    """Return the weights as an array, or raise unless they are numbers.
+
+    The check runs before any conversion to ``float64``, which would turn
+    dates, ``None``, and other objects into numbers or NaN, and would drop the
+    imaginary part of complex numbers. The caller converts the returned array,
+    never the original object, so that the checked elements are the converted
+    ones.
+
+    Only a NumPy or pandas object has a ``dtype`` that this function reads. A
+    NumPy array keeps its dtype. A NumPy scalar of a type outside NumPy's own
+    scalar types, such as a user subclass of ``numpy.float64``, is an object
+    like any other. Arrays of boolean, integer, unsigned, float, and string
+    kinds pass. A variable-width string array is read as an object array of its
+    elements. In an object array, each element must be of an accepted type. A
+    0-d array element is replaced by the scalar that it holds, so that its
+    dtype decides. Any other sequence or array element has no accepted type.
+
+    A pandas object with an extension dtype, such as ``Int64``, converts its
+    missing values to NaN under a default ``numpy.asarray``. It is converted to
+    an object array instead, so that ``pandas.NA`` is rejected like any other
+    object. A list, a tuple, or a scalar becomes an object array of its
+    original elements, because NumPy's dtype inference turns a mixture of
+    strings and complex numbers into strings.
+
+    Args:
+        raw_weights: Weight input before conversion to an array.
+        name: Name used in diagnostics.
+
+    Returns:
+        Validated numeric, string, or object representation.
+
+    Raises:
+        TypeError: The weights have an unsupported dtype or element type.
+    """
+    pandas = sys.modules.get("pandas")
+    dtype = (
+        getattr(raw_weights, "dtype", None)
+        if isinstance(raw_weights, (np.ndarray, np.generic))
+        or _is_pandas_object(raw_weights)
+        else None
+    )
+    values: NDArray[Any]
+    if pandas is not None and isinstance(
+        dtype, pandas.api.extensions.ExtensionDtype
+    ):
+        # An extension dtype belongs to a pandas object, which has `to_numpy`.
+        values = np.asarray(cast(Any, raw_weights).to_numpy(dtype=object))
+    elif isinstance(raw_weights, np.generic) and (
+        type(raw_weights) not in _NUMPY_WEIGHT_TYPES
+    ):
+        # NumPy would replace the scalar by its base type in an object array.
+        values = np.empty((), dtype=object)
+        values[()] = raw_weights
+    elif isinstance(dtype, np.dtype):
+        values = np.asarray(raw_weights)
+    else:
+        values = np.asarray(raw_weights, dtype=object)
+    kind = values.dtype.kind
+    if kind == "T":
+        values = values.astype(object)
+        kind = "O"
+    if kind in "biufUS":
+        return values
+    if kind == "O":
+        return _checked_weight_objects(
+            _unwrap_zero_dimensional_elements(values), name
+        )
+    raise TypeError(
+        f"{name} must hold numbers or strings, not dtype {values.dtype}"
+    )
+
+
+def _relative_sample_weight(
+    sample_weight: _SampleWeight | None,
+    class_weights: NDArray[np.float64] | None,
+    sample_count: int,
+) -> NDArray[np.float64] | None:
+    """Validate sample weights, apply class weights, and divide by the mean.
+
+    C5.0 stores case weights in single precision and uses only their ratios.
+    Scaling first keeps uniform large or small weights representable.
+
+    Args:
+        sample_weight: Optional weight for each training row.
+        class_weights: Optional class-derived weights in training-row order.
+        sample_count: Number of training samples.
+
+    Returns:
+        Relative case weights, or None if no weights were supplied.
+
+    Raises:
+        ValueError: The weight shape, total, or representable ratios are
+            invalid.
+    """
+    if sample_weight is None:
+        if class_weights is None:
+            return None
+        weights = class_weights
+    else:
+        weights = np.asarray(
+            _checked_weight_values(sample_weight, "sample_weight"),
+            dtype=np.float64,
+        )
+        if weights.ndim == 0:
+            weights = np.full(sample_count, weights)
+        if weights.shape != (sample_count,):
+            raise ValueError(
+                f"sample_weight has shape {weights.shape}, "
+                f"expected ({sample_count},)"
+            )
+        if not np.all(np.isfinite(weights)):
+            raise ValueError("sample_weight must contain only finite values")
+        if np.any(weights < 0):
+            raise ValueError("sample_weight must be nonnegative")
+    nonzero = weights > 0
+    factors = class_weights if sample_weight is not None else None
+    if factors is not None:
+        nonzero &= factors > 0
+    if not np.any(nonzero):
+        raise ValueError("sample_weight cannot be zero for every sample")
+
+    # Keep ordinary arithmetic unchanged. Rescale mantissas and exponents only
+    # when the product or mean becomes subnormal or overflows.
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+        combined = weights if factors is None else weights * factors
+        mean = combined[nonzero].mean()
+    if not np.isfinite(mean) or np.any(
+        combined[nonzero] < np.finfo(np.float64).tiny
+    ):
+        mantissas, exponents = np.frexp(weights[nonzero])
+        if factors is not None:
+            factor_mantissas, factor_exponents = np.frexp(factors[nonzero])
+            mantissas *= factor_mantissas
+            exponents += factor_exponents
+        with np.errstate(under="ignore"):
+            scaled = np.ldexp(mantissas, exponents - exponents.max())
+        combined = np.zeros(sample_count, dtype=np.float64)
+        combined[nonzero] = scaled
+        mean = scaled.mean()
+    with np.errstate(under="ignore"):
+        relative: NDArray[np.float64] = combined / mean
+    limits = np.finfo(np.float32)
+    positive = relative[nonzero]
+    if positive.min() < limits.tiny or positive.max() > limits.max:
+        raise ValueError(
+            "sample_weight ratios exceed the single-precision range of C5.0 "
+            "case weights"
+        )
+    return relative
+
+
+def _is_column_frame(X: object) -> bool:
+    """Return whether ``X`` is a DataFrame to convert column by column.
+
+    Empty and all-sparse frames use the whole-array conversion, which reports
+    their errors.
+
+    Args:
+        X: Input features in sample-by-feature order.
+
+    Returns:
+        True when each feature should retain its own representation.
+    """
+    pandas = sys.modules.get("pandas")
+    return (
+        pandas is not None
+        and isinstance(X, pandas.DataFrame)
+        and 0 not in X.shape
+        and not all(
+            isinstance(dtype, pandas.SparseDtype) for dtype in X.dtypes
+        )
+    )
 
 
 def _is_pandas_object(values: object) -> bool:

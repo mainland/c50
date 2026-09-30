@@ -234,6 +234,7 @@ class Model:
         options: Options = ...,
         costs: str = "",
         split_workers: SupportsIndex = 1,
+        copy: bool = True,
     ) -> Model: ...
     @staticmethod
     def load(
@@ -278,6 +279,28 @@ class Model:
                 matter.
             MemoryError: If memory is exhausted.
         """
+    def attribute_usage(self, cases: str) -> list[int]: ...
+    def attribute_usage_dense(self, values: NDArray[np.float64]) -> list[int]:
+        """Count attribute usage for a dense matrix.
+
+        Args:
+            values: Dense feature matrix in case-by-attribute order.
+
+        Returns:
+            Per-attribute counts of cases that use the attribute in prediction.
+
+        Raises:
+            ValueError: If the array is not two-dimensional, has the wrong
+                number of columns, or holds a value that is out of range for
+                its feature, or if ``not_applicable`` does not have a bool
+                dtype or the shape of ``values``.
+            C50Error: If the model's schema has an implicit, ignored, label,
+                date, time, or timestamp attribute, a class attribute, or a
+                discrete attribute without explicit values, which the dense
+                interface does not support. The number of columns does not
+                matter.
+            MemoryError: If memory is exhausted.
+        """
     def predict(self, cases: str) -> list[str]: ...
     def predict_scores(self, cases: str) -> list[list[float]]: ...
 
@@ -297,6 +320,7 @@ def train_dense(
     options: Options = ...,
     costs: str = "",
     split_workers: SupportsIndex = 1,
+    copy: bool = True,
 ) -> Model: ...
 def load(
     names: str,

@@ -41,7 +41,14 @@ sequence of zero-based indices to override inference. String column names may
 also be used when the input exposes string feature names. A name must label
 exactly one column: a name that labels several raises `ValueError` and lists
 their positions, so select such a column by index. When an explicit sequence is
-present, every unlisted column is continuous.
+present, every unlisted column is continuous. Set
+`categorical_features="from_dtype"` to treat exactly the DataFrame columns with
+a pandas `category` dtype as categorical, as `HistGradientBoostingClassifier`
+does. Every other column, and every column of non-DataFrame input, is then
+continuous. `categorical_features` raises `TypeError` when it is a string other
+than `"from_dtype"` or another value that is not a sequence, and when an entry
+is neither a name nor an integer index, and `ValueError` for an unknown name, an
+index outside the columns, or a repeated column.
 
 `None`, numeric NaN, `pd.NA`, and `pd.NaT` represent missing feature values.
 A `Decimal` NaN, quiet or signaling, is missing like any other numeric NaN.
@@ -50,7 +57,12 @@ range of about 3.4e38, are rejected with a `ValueError` that names the feature
 and, for numeric columns, the first row. C5.0 stores continuous values as
 single-precision floats. An unseen prediction-time category raises
 `ValueError` by default. Set `unknown_categories="missing"` to pass
-unseen categories to C5.0 as missing values.
+unseen categories to C5.0 as missing values. A category that a pandas
+`category` dtype declared during fitting, but that no training row used, is
+always passed as a missing value, as in `HistGradientBoostingClassifier`.
+Such categories are not in `categories_` and do not change the classifier, so
+a filtered DataFrame that keeps unused categories trains the same classifier
+as one without them.
 
 Real numbers match by value, and other values match only equal values of
 their own type. An integer category matches an equal float, so a model fitted
@@ -77,10 +89,10 @@ infinity.
 
 Values of any other type keep the form of their first occurrence in
 `categories_`. Equal aware `datetime` values in different time zones, such as
-12:00 UTC and 14:00 at UTC+2, are one category, and `categories_` shows the
-form that occurs first in the training rows. The same holds for the tuples
-`(1,)` and `(1.0,)`. The classifier and its predictions do not depend on the
-form.
+12:00 UTC and 14:00 at UTC+2, are one category, and `categories_` and the value
+names in `export_text` show the form that occurs first in the training rows.
+The same holds for the tuples `(1,)` and `(1.0,)`. The classifier and its
+predictions do not depend on the form.
 
 Dates and durations are categorical when NumPy converts them to
 `datetime.date`, `datetime.datetime`, or `datetime.timedelta`, or when their
@@ -131,15 +143,14 @@ with `numpy.asarray` to find out whether it holds dates or durations. An
 `Exception` from that conversion raises `ValueError`, and a `MemoryError`
 propagates, even when a second conversion would succeed.
 
-When a pandas DataFrame mixes sparse and other columns, fit and prediction
-emit scikit-learn's warning about sparse columns. Scikit-learn converts the
-whole frame to a dense array before C5.0 encodes the features.
-
 The adapter maps class labels and categorical values to internal tokens before
 constructing the C5.0 names buffer and dense feature matrix. Delimiters and
 punctuation in Python values therefore cannot change the generated input
 grammar. The original labels and categories remain available through
-`classes_` and `categories_`.
+`classes_` and `categories_`. C5.0 rejects a discrete attribute with one
+value, so the buffer declares at least two values for every categorical
+feature. A feature with fewer than two categories therefore has branches named
+`<unused>` in `export_text` and `export_json`, which no training case reaches.
 
 Prediction is processed in batches of 65,536 rows by default so native case
 storage and conversion scratch space do not grow with the complete prediction
@@ -155,11 +166,29 @@ Boolean, string, and categorical columns use the same encoding rules as NumPy
 arrays. Prediction requires the fitted column names in their original order.
 Nullable pandas columns need no conversion because `pd.NA` is a missing value.
 
+The estimator converts a DataFrame one column at a time. Numeric and Boolean
+columns with NumPy dtypes keep those dtypes, so numeric columns are encoded as
+quickly as a numeric NumPy array. Nullable numeric columns, such as `Int64` and
+`Float64`, are encoded the same way when their features are continuous.
+`category` and `string` columns are encoded from their codes, so each distinct
+value is examined once. Prediction matches values rather than codes, so a
+prediction frame may order or extend its categories differently. Other columns,
+including object columns, become object arrays and are encoded one value at a
+time. Empty and all-sparse DataFrames are converted as whole arrays. A
+DataFrame without rows raises `ValueError` from the scikit-learn input check,
+which requires at least one sample. A DataFrame without columns raises
+`ValueError` from NumPy, whose message reads "at least one array or dtype is
+required". A DataFrame whose columns are all sparse raises `TypeError` and asks
+for dense data. When a DataFrame mixes sparse and other columns, the estimator
+warns with `UserWarning` and converts each sparse column to a dense array. The
+other columns keep their dtypes. `fit` and `predict` raise the same exceptions.
+
 The order in which categories are declared to C5.0 can change the classifier.
 The estimator therefore derives the order from the training values, not from
-the order of the rows. Categorical values are grouped by type, with types
-ordered by module and name, and sorted within each type. All real numbers other
-than `bool` form one group, so `int` and `float` values sort together.
+the order of the rows. A pandas `category` column keeps its dtype's order,
+without unused categories. Other categorical values are grouped by type, with
+types ordered by module and name, and sorted within each type. All real numbers
+other than `bool` form one group, so `int` and `float` values sort together.
 `categories_` lists each feature's categories in this order. NumPy dates and
 durations in the scalar group sort by unit, from `Y` to `as`, then by step,
 then by count. Values of any other type that cannot be sorted keep their order
@@ -258,6 +287,114 @@ because `argmax` always returns the first tied class. A case with no score at
 all receives probability one for its predicted class. The low-level
 `Model.predict_details` and `predict_details_dense` methods return the native
 scores.
+
+## Feature importances
+
+After `fit`, `attribute_usage_` holds, for each feature, the fraction of
+training samples whose classification tests that feature with a known value.
+These are the values of C5.0's "Attribute usage" report divided by 100. The
+root attribute of a tree has usage one, and the values need not sum to one.
+Samples with zero weight are not counted.
+
+`feature_importances_` divides `attribute_usage_` by its sum, so it sums to
+one, or is all zeros when the classifier tests no feature. It measures how
+often C5.0 consults a feature, not how much the feature reduces impurity, so
+it is not comparable with the impurity-based importances of scikit-learn
+trees. Tools such as `SelectFromModel` use it for relative ranking. Usage is
+computed after training on the training rows, in batches of
+`prediction_batch_size`.
+
+## Sample weights
+
+`fit` accepts `sample_weight`, either one finite, nonnegative weight per sample
+or a scalar. A weight is a `bool`, `int`, or `float`, a NumPy boolean, integer,
+or floating-point number (including `numpy.longdouble`), a `decimal.Decimal`,
+a `fractions.Fraction`, or a string or bytes that parses as a number. The
+estimator checks the type before it converts any weight to `float64`:
+
+- Arrays of boolean, integer, unsigned, and floating-point kinds are accepted,
+  as are objects of the types above in lists, object arrays, and pandas
+  columns.
+- A string that parses as a number is accepted, and one that does not raises
+  `ValueError`.
+- The type of each element must be exactly one of those above. A subclass, such
+  as an `enum.IntEnum` member or a user subclass of `int`, `float`, `str`, or
+  `numpy.float64`, raises `TypeError`. Convert it with `int`, `float`, or `str`
+  first. NumPy's own scalar types, such as `numpy.float64`, `numpy.str_`, and
+  `numpy.bool_`, are accepted.
+- Anything else raises `TypeError`: arrays of datetime, timedelta, complex, and
+  structured kinds, and in an object array `None`, `pandas.NA`, `pandas.NaT`,
+  dates, times, timedeltas, complex numbers, and any other object.
+- A weight element that is a 0-d array is judged by its dtype. The element
+  check comes first, before the shape check. Sequence or array elements of one
+  common length whose items are of accepted types make a weight array with more
+  than one dimension, which raises `ValueError`. Items of any other type, such
+  as `None`, raise `TypeError`. A list, tuple, range, `pandas.Series`, or array
+  with one or more dimensions as an element also raises `TypeError`, in a
+  ragged list or in an object array.
+- A NaN or infinite number, including a `decimal.Decimal`, raises `ValueError`.
+  A missing value in an array from another library raises the error for the
+  value that the conversion produces. A null in a polars or pyarrow numeric
+  array becomes NaN and raises `ValueError`. A null in a string or Boolean
+  array becomes `None` and raises `TypeError`.
+
+The estimator passes the weights to C5.0 as its case-weight attribute. C5.0
+uses case weights when it counts cases but never tests them in a classifier.
+The native names buffer includes the case-weight attribute when either
+`sample_weight` or `class_weight` supplies weights.
+
+C5.0 divides each case weight by the mean weight, so only the ratios between
+weights matter. Multiplying every weight by a constant does not change the
+classifier. The estimator divides the weights by their mean before training.
+The resulting ratios must fit C5.0's single-precision case weights.
+
+A weight of 2 is therefore not equivalent to repeating a sample. Repetition
+increases the total weight, while C5.0 rescales the weights to the number of
+samples. Case-count thresholds such as `minimum_cases` and pruning estimates
+see different totals. For this reason, scikit-learn's
+`check_sample_weight_equivalence_on_dense_data` check fails with the default
+options.
+
+C5.0 counts a zero or negative case weight as a weight of one. The estimator
+instead follows scikit-learn and removes samples with zero weight before
+fitting, so their labels and categories do not appear in `classes_` or
+`categories_`. Negative weights are rejected.
+
+`class_weight` weights samples by class. It accepts a mapping from class label
+to weight, in which unlisted classes have weight one, or `"balanced"`, which
+gives each class the weight `n_samples / (n_classes * n_class_samples)`. As in
+scikit-learn, a mapping may name a label that is not a class of `y` only if it
+lists every class, and otherwise `fit` raises `ValueError` and names the
+unlisted classes. The estimator checks each mapping value by the sample-weight
+rules before expanding the weights with scikit-learn's `compute_sample_weight`
+and multiplies them by `sample_weight`, so the rules above apply to the
+products. Only the ratios between class weights matter, and the samples of a
+class with weight zero are removed. Class weights change the training
+distribution, while `cost_matrix` changes the cost of each error. Both may be
+used together.
+
+Cloning and grid search require constructor parameters that can be deep
+copied, and pickling requires serializable parameters. Pass
+`class_weight=dict(weights)` to use a read-only mapping such as
+`types.MappingProxyType` with those workflows.
+
+## Scikit-learn workflows
+
+Tests fit the estimator in pipelines with a pandas `ColumnTransformer`, grid
+search, cross-validation with worker processes, permutation importance,
+probability calibration, and bagging, AdaBoost, and stacking ensembles.
+
+With metadata routing enabled, request `sample_weight` for fitting with
+`set_fit_request(sample_weight=True)`. Search and cross-validation tools also
+pass `sample_weight` to scoring, so request or decline it there with
+`set_score_request`. Without routing, pass weights to a pipeline step as
+`step__sample_weight`.
+
+`BaggingClassifier` passes each bootstrap sample to estimators that accept
+`sample_weight` as weights, the number of times each sample was drawn. C5.0
+rescales those weights to their mean, so a sample drawn twice is not the same
+as a repeated sample, as described above. `AdaBoostClassifier`
+rejects missing values in its own input validation, before C5.0 receives them.
 
 ## Split selection and evaluation scoring
 

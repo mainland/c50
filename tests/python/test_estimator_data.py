@@ -8,8 +8,14 @@ from decimal import Decimal
 from fractions import Fraction
 
 import numpy as np
+import pandas as pd
 import pytest
-from c50._data import encode_costs, fit_schema, validate_costs
+from c50._data import (
+    dataframe_columns,
+    encode_costs,
+    fit_schema,
+    validate_costs,
+)
 from c50.sklearn import C50Classifier
 from model_text import without_date
 
@@ -52,6 +58,24 @@ def test_schema_infers_categories_and_encodes_missing_values() -> None:
     encoded = schema.dense_data(X, "error")
     assert encoded[0] == pytest.approx([1.0, 0.0])
     assert np.all(np.isnan(encoded[1]))
+
+
+def test_categorical_inference_agrees_for_object_and_coded_columns() -> None:
+    frame = pd.DataFrame(
+        {
+            "absent": pd.Series([None, None, None], dtype=object),
+            "numeric": pd.Series([1, 2, None], dtype=object),
+            "mixed": pd.Series([1, "two", None], dtype=object),
+        }
+    )
+    coded = frame.astype("category")
+    coded["numeric"] = coded["numeric"].cat.add_categories(["unused"])
+
+    expected = fit_schema(dataframe_columns(frame), categorical_features=None)
+    actual = fit_schema(dataframe_columns(coded), categorical_features=None)
+
+    assert expected.categorical_indices == actual.categorical_indices == (2,)
+    assert expected.categories == actual.categories == ((), (), (1, "two"))
 
 
 def test_schema_accepts_named_categorical_features() -> None:
@@ -127,6 +151,87 @@ def test_schema_rejects_nonfinite_continuous_values() -> None:
         )
 
 
+def test_strings_are_categories_not_missing_values() -> None:
+    X = np.asarray([["nan"], [b"nan"], [""], [None], [np.nan]], dtype=object)
+
+    schema = fit_schema(X, categorical_features=None)
+
+    assert schema.categories == ((b"nan", "", "nan"),)
+    encoded = schema.dense_data(X, "error")[:, 0]
+    np.testing.assert_array_equal(encoded, [2, 0, 1, np.nan, np.nan])
+
+
+def test_dataframe_columns_keep_numeric_dtypes() -> None:
+    frame = pd.DataFrame(
+        {
+            "real": [0.5, 1.5, 2.5],
+            "count": np.asarray([1, 2, 3], dtype=np.uint8),
+            "flag": [True, False, True],
+            "word": pd.Series(["a", "b", "a"], dtype=object),
+            "when": pd.to_datetime([0, 1, 0], unit="D"),
+        }
+    )
+
+    columns = dataframe_columns(frame)
+
+    assert columns.shape == (3, 5)
+    assert [getattr(array, "dtype", None) for array in columns.arrays] == [
+        np.dtype(np.float64),
+        np.dtype(np.uint8),
+        np.dtype(bool),
+        np.dtype(object),
+        np.dtype(object),
+    ]
+    assert columns[1:].shape == (2, 5)
+    assert columns[1:].arrays[1].tolist() == [2, 3]
+
+    schema = fit_schema(columns, categorical_features=None)
+    assert schema.categorical_indices == (2, 3, 4)
+    np.testing.assert_array_equal(
+        schema.dense_data(columns[1:], "error"),
+        np.asarray([[1.5, 2, 0, 1, 1], [2.5, 3, 1, 0, 0]]),
+    )
+
+
+def test_coded_columns_use_dtype_or_sorted_order() -> None:
+    frame = pd.DataFrame(
+        {
+            "group": pd.Categorical(
+                ["b", None, "c", "b", "a"], categories=["a", "b", "c", "d"]
+            ),
+            "word": pd.array(["y", "z", None, "y", "x"], dtype="string"),
+            "count": pd.array([1, None, 3, 4, 5], dtype="Int64"),
+        }
+    )
+
+    columns = dataframe_columns(frame)
+    schema = fit_schema(columns[1:], categorical_features=None)
+
+    assert [type(array).__name__ for array in columns.arrays] == [
+        "CodedColumn",
+        "CodedColumn",
+        "NullableNumbers",
+    ]
+    # A categorical dtype declares its order, and strings are sorted, so
+    # neither depends on the order of the rows.
+    assert schema.categories == (("a", "b", "c"), ("x", "y", "z"), ())
+    np.testing.assert_array_equal(
+        schema.dense_data(columns, "error"),
+        np.asarray(
+            [
+                [1, 1, 1],
+                [np.nan, 2, np.nan],
+                [2, np.nan, 3],
+                [1, 1, 4],
+                [0, 0, 5],
+            ]
+        ),
+    )
+    declared = fit_schema(columns, categorical_features=(0, 1, 2))
+    assert declared.categories[2] == (1, 3, 4, 5)
+    assert all(type(value) is int for value in declared.categories[2])
+
+
 def test_cost_matrix_encoding_uses_predicted_by_actual_order() -> None:
     assert encode_costs(validate_costs(2, [[0, 5], [2, 0]])) == (
         "class_0, class_1: 5\nclass_1, class_0: 2\n"
@@ -140,6 +245,58 @@ def test_cost_matrix_validation() -> None:
         validate_costs(2, [[0, -1], [1, 0]])
     with pytest.raises(ValueError, match="diagonal"):
         validate_costs(2, [[1, 1], [1, 0]])
+
+
+def test_declared_unused_categories_predict_as_missing() -> None:
+    from c50.sklearn import C50Classifier
+
+    colors = ["red", "red", "blue", "blue", "red", "blue"] * 3
+    size = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] * 3
+    y = ["a", "a", "b", "b", "a", "b"] * 3
+    used = pd.CategoricalDtype(["blue", "red"])
+    declared = pd.CategoricalDtype(["blue", "green", "red"])
+    train_used = pd.DataFrame(
+        {"color": pd.Series(colors, dtype=used), "size": size}
+    )
+    train_declared = train_used.astype({"color": declared})
+
+    options = {"categorical_features": "from_dtype", "minimum_cases": 1}
+    reference = C50Classifier(**options).fit(train_used, y)
+    fitted = C50Classifier(**options).fit(train_declared, y)
+    # Declared categories do not change the classifier or fitted categories.
+    assert fitted.model_.names_data == reference.model_.names_data
+    assert without_date(fitted.model_.serialized_data) == without_date(
+        reference.model_.serialized_data
+    )
+    assert [list(c) for c in fitted.categories_] == [
+        list(c) for c in reference.categories_
+    ]
+
+    green = pd.DataFrame(
+        {
+            "color": pd.Series(["green", "green"], dtype=declared),
+            "size": [1.0, 6.0],
+        }
+    )
+    missing = pd.DataFrame(
+        {"color": pd.Series([None, None], dtype=declared), "size": [1.0, 6.0]}
+    )
+    np.testing.assert_array_equal(
+        fitted.predict_proba(green), fitted.predict_proba(missing)
+    )
+    # Object arrays carry no dtype, but the category was declared in fitting.
+    np.testing.assert_array_equal(
+        fitted.predict_proba(green.astype({"color": object})),
+        fitted.predict_proba(missing),
+    )
+
+    undeclared = pd.DataFrame(
+        {"color": pd.Series(["purple"], dtype="category"), "size": [1.0]}
+    )
+    with pytest.raises(ValueError, match="unseen category 'purple'"):
+        fitted.predict(undeclared)
+    with pytest.raises(ValueError, match="unseen category 'green'"):
+        reference.predict(green)
 
 
 def test_partially_ordered_categories_do_not_depend_on_row_order() -> None:
@@ -156,6 +313,72 @@ def test_partially_ordered_categories_do_not_depend_on_row_order() -> None:
         orders.append(list(schema.categories[0]))
 
     assert all(order == orders[0] for order in orders)
+
+
+def test_category_order_does_not_depend_on_row_order() -> None:
+    frame = pd.DataFrame(
+        {
+            "word": pd.Series(
+                ["pear", "fig", None, "apple", "fig"], dtype=object
+            ),
+            "text": pd.array(["y", "z", None, "y", "x"], dtype="string"),
+            "group": pd.Categorical(
+                ["b", None, "c", "b", "a"], categories=["c", "a", "b", "d"]
+            ),
+            "mixed": pd.Series(["b", 2, "a", 1, True], dtype=object),
+        }
+    )
+    reversed_frame = frame.iloc[::-1].reset_index(drop=True)
+
+    schema = fit_schema(dataframe_columns(frame), categorical_features=None)
+    reversed_schema = fit_schema(
+        dataframe_columns(reversed_frame), categorical_features=None
+    )
+
+    # Strings sort, a categorical dtype keeps its declared order without unused
+    # categories, and mixed values group by type name: bool, int, then str.
+    assert schema.categories == (
+        ("apple", "fig", "pear"),
+        ("x", "y", "z"),
+        ("c", "a", "b"),
+        (True, 1, 2, "a", "b"),
+    )
+    assert reversed_schema.categories == schema.categories
+    assert reversed_schema.names_data(2) == schema.names_data(2)
+
+
+def test_permuted_training_rows_train_the_same_classifier() -> None:
+    from c50.sklearn import C50Classifier
+
+    rng = np.random.default_rng(7)
+    rows = 600
+    colors = np.asarray(["red", "green", "blue", "cyan", "gray", "pink"])
+    shapes = ["circle", "square", "star", "hex"]
+    color = colors[rng.integers(0, len(colors), rows)]
+    shape = np.asarray(shapes)[rng.integers(0, len(shapes), rows)]
+    size = rng.normal(size=rows)
+    y = np.where(
+        np.isin(color, ["red", "pink"]) ^ (shape == "star") ^ (size > 0.5),
+        "yes",
+        "no",
+    )
+    frame = pd.DataFrame(
+        {
+            "color": pd.Series(color, dtype=object),
+            "shape": pd.Categorical(shape, categories=shapes),
+            "size": size,
+        }
+    )
+
+    def body(X: pd.DataFrame, labels: np.ndarray) -> str:
+        model = C50Classifier(minimum_cases=1).fit(X, labels).model_
+        return without_date(model.serialized_data)
+
+    reference = body(frame, y)
+    for seed in range(3):
+        order = np.random.default_rng(seed).permutation(rows)
+        permuted = frame.iloc[order].reset_index(drop=True)
+        assert body(permuted, y[order]) == reference
 
 
 @pytest.mark.parametrize("value", [1e300, -1e300, 3.5e38, -3.5e38])
@@ -199,6 +422,8 @@ def test_prediction_range_errors_name_the_row_in_x(
 
     with pytest.raises(ValueError, match=r"feature 1 .* in row 5$"):
         getattr(classifier, method)(cases)
+    with pytest.raises(ValueError, match=r"feature 1 .* in row 5$"):
+        classifier.predict_log_proba(cases)
 
 
 def test_lone_object_value_beyond_single_precision_names_the_feature() -> None:
@@ -236,11 +461,36 @@ def test_largest_single_precision_value_is_accepted() -> None:
     assert schema.dense_data(rounded, "error")[0, 0] == rounded[0, 0]
 
 
+@pytest.mark.parametrize("container", ["array", "frame", "nullable"])
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        (np.inf, "non-finite value"),
+        (1e40, "outside the single-precision range"),
+    ],
+)
+def test_weighted_fit_reports_original_row(
+    container: str, value: float, message: str
+) -> None:
+    from c50.sklearn import C50Classifier
+
+    values = [np.inf, 0.0, value, 1.0]
+    if container == "array":
+        X = np.asarray(values).reshape(-1, 1)
+    elif container == "frame":
+        X = pd.DataFrame({"value": values})
+    else:
+        X = pd.DataFrame({"value": pd.array(values, dtype="Float64")})
+
+    with pytest.raises(ValueError, match=rf"feature 0.*{message} in row 2"):
+        C50Classifier().fit(X, [0, 0, 1, 1], sample_weight=[0, 1, 1, 1])
+
+
 @pytest.mark.filterwarnings("error")
 @pytest.mark.parametrize("operation", ["fit", "predict"])
 @pytest.mark.parametrize("overflow", ["warn", "raise"])
 @pytest.mark.parametrize("object_column", [False, True])
-def test_extended_continuous_overflow_reports_input_rows(
+def test_extended_continuous_overflow_reports_original_rows(
     object_column: bool, overflow: str, operation: str
 ) -> None:
     from c50.sklearn import C50Classifier
@@ -254,12 +504,13 @@ def test_extended_continuous_overflow_reports_input_rows(
     y = np.repeat([0, 1], 4)
     classifier = C50Classifier(prediction_batch_size=2).fit(X, y)
     X[5, 0] = np.longdouble(np.finfo(np.float64).max) * 2
+    weights = np.asarray([1, 0, 1, 0, 1, 1, 1, 1])
 
     message = r"feature 0 .*single-precision range in row 5$"
     with np.errstate(over=overflow):
         if operation == "fit":
             with pytest.raises(ValueError, match=message):
-                classifier.fit(X, y)
+                classifier.fit(X, y, sample_weight=weights)
         else:
             with pytest.raises(ValueError, match=message):
                 classifier.predict(X)
@@ -293,12 +544,13 @@ def test_continuous_underflow_follows_native_rounding(
             np.testing.assert_array_equal(reference.predict(X), expected)
 
 
+@pytest.mark.parametrize("nullable", [False, True])
 @pytest.mark.parametrize(
     ("unsigned", "signaling_nan"),
     [(np.uint32, 0x7F800001), (np.uint64, 0x7FF0000000000001)],
 )
 def test_signaling_nan_continuous_values_are_missing(
-    unsigned: type[np.unsignedinteger], signaling_nan: int
+    unsigned: type[np.unsignedinteger], signaling_nan: int, nullable: bool
 ) -> None:
     from c50.sklearn import C50Classifier
 
@@ -307,15 +559,24 @@ def test_signaling_nan_continuous_values_are_missing(
     X[2, 0] = np.nan
     y = np.repeat([0, 1], 4)
 
-    reference = C50Classifier().fit(X, y)
-    expected = reference.predict(X)
+    def feature_table() -> np.ndarray | pd.DataFrame:
+        if nullable:
+            values = pd.arrays.FloatingArray(X[:, 0], np.zeros(8, dtype=bool))
+            return pd.DataFrame({"feature": values})
+        return X
+
+    reference = C50Classifier().fit(feature_table(), y)
+    expected = reference.predict(feature_table())
     X.view(unsigned)[2, 0] = signaling_nan
+
     with np.errstate(invalid="raise"):
-        actual = C50Classifier().fit(X, y)
-        np.testing.assert_array_equal(actual.predict(X), expected)
-    assert without_date(actual.model_.serialized_data) == without_date(
+        table = feature_table()
+        classifier = C50Classifier().fit(table, y)
+        actual = classifier.predict(table)
+    assert without_date(classifier.model_.serialized_data) == without_date(
         reference.model_.serialized_data
     )
+    np.testing.assert_array_equal(actual, expected)
 
 
 @pytest.mark.parametrize(

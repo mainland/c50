@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import pickle
+from typing import Any
 
 import c50
 import numpy as np
@@ -46,6 +48,19 @@ def test_numeric_fit_predict_and_predict_proba() -> None:
         "low",
         "high",
     ]
+
+
+def test_predict_log_proba_is_the_log_of_predict_proba() -> None:
+    classifier = C50Classifier(minimum_cases=1).fit(X_BINARY, Y_BINARY)
+    probabilities = classifier.predict_proba(X_BINARY)
+
+    with np.errstate(divide="ignore"):
+        expected = np.log(probabilities)
+    np.testing.assert_array_equal(
+        classifier.predict_log_proba(X_BINARY), expected
+    )
+    with pytest.raises(NotFittedError):
+        C50Classifier().predict_log_proba(X_BINARY)
 
 
 def test_worker_count_preserves_estimator_model() -> None:
@@ -342,6 +357,91 @@ def test_rules_options_costs_and_refit() -> None:
     assert classifier.classes_.tolist() == ["left", "right"]
 
 
+def test_attribute_usage_and_feature_importances() -> None:
+    rng = np.random.default_rng(3)
+    X = rng.normal(size=(400, 4))
+    y = np.where(X[:, 0] + 0.4 * X[:, 1] > 0, "yes", "no")
+
+    for options in ({}, {"model_kind": "rules"}, {"trials": 4}):
+        classifier = C50Classifier(**options).fit(X, y)
+        counts = classifier.model_.attribute_usage_dense(X)
+        np.testing.assert_array_equal(
+            classifier.attribute_usage_, np.asarray(counts) / len(y)
+        )
+        assert classifier.attribute_usage_[0] == 1
+        assert classifier.feature_importances_.sum() == pytest.approx(1)
+        np.testing.assert_array_equal(
+            classifier.feature_importances_.argsort(),
+            classifier.attribute_usage_.argsort(),
+        )
+        batched = C50Classifier(prediction_batch_size=7, **options).fit(X, y)
+        np.testing.assert_array_equal(
+            batched.attribute_usage_, classifier.attribute_usage_
+        )
+
+
+def test_attribute_usage_excludes_weights_and_zero_weight_samples() -> None:
+    rng = np.random.default_rng(4)
+    X = rng.normal(size=(200, 3))
+    y = np.where(X[:, 0] > 0, 1, 0)
+    weights = rng.uniform(0.5, 2, size=len(y))
+    weights[:50] = 0
+
+    weighted = C50Classifier().fit(X, y, sample_weight=weights)
+    kept = C50Classifier().fit(X[50:], y[50:], sample_weight=weights[50:])
+
+    assert weighted.attribute_usage_.shape == (3,)
+    np.testing.assert_array_equal(
+        weighted.attribute_usage_, kept.attribute_usage_
+    )
+
+
+def test_single_leaf_has_zero_importances() -> None:
+    X = np.arange(8.0).reshape(-1, 1)
+    y = np.asarray([0, 1] * 4)
+
+    classifier = C50Classifier().fit(X, y)
+
+    assert classifier.model_.inspect().trees[0].leaf_count == 1
+    np.testing.assert_array_equal(classifier.attribute_usage_, [0])
+    np.testing.assert_array_equal(classifier.feature_importances_, [0])
+
+
+def test_exports_use_original_names_and_labels() -> None:
+    rng = np.random.default_rng(8)
+    count = 300
+    color = rng.choice(["red", "green", "blue"], size=count)
+    size = rng.normal(size=count)
+    X = np.column_stack((size.astype(object), color))
+    y = np.where((color == "red") | (size > 1), 1, 0)
+
+    for options in ({"subset_splits": True}, {"model_kind": "rules"}):
+        classifier = C50Classifier(categorical_features=[1], **options).fit(
+            X, y
+        )
+        text = classifier.export_text()
+        exported = json.loads(classifier.export_json())
+
+        assert "'feature_1'" in text
+        assert "'red'" in text
+        assert "value_" not in text
+        assert "class_" not in text
+        assert exported["feature_names"] == ["feature_0", "feature_1"]
+        assert exported["class_names"] == ["0", "1"]
+        assert "value_" not in classifier.export_json()
+
+    weighted = C50Classifier().fit(
+        X, y, sample_weight=rng.uniform(0.5, 2, count)
+    )
+    assert json.loads(weighted.export_json())["feature_names"] == [
+        "feature_0",
+        "feature_1",
+    ]
+    assert "children omitted" in weighted.export_text(max_depth=0)
+    with pytest.raises(NotFittedError):
+        C50Classifier().export_text()
+
+
 def test_pickle_round_trip() -> None:
     classifier = C50Classifier().fit(X_BINARY, Y_BINARY)
 
@@ -481,3 +581,55 @@ def test_rows_without_scores_give_the_predicted_class_probability_one() -> (
     np.testing.assert_allclose(
         normalized, [[0.0, 0.0, 1.0], [0.25, 0.75, 0.0]]
     )
+
+
+def _condition_features(document: dict[str, Any]) -> set[int]:
+    features = {
+        branch["condition"]["feature"]
+        for tree in document["trees"]
+        for node in tree["nodes"]
+        for branch in node["branches"]
+    }
+    return features | {
+        test["feature"]
+        for ruleset in document["rulesets"]
+        for rule in ruleset["rules"]
+        for test in rule["conditions"]
+    }
+
+
+@pytest.mark.parametrize("model_kind", ["tree", "rules"])
+@pytest.mark.parametrize("weighting", ["sample_weight", "class_weight"])
+def test_weighted_export_json_lists_only_input_features(
+    model_kind: str, weighting: str
+) -> None:
+    rng = np.random.default_rng(9)
+    count = 300
+    X = np.column_stack(
+        (
+            rng.normal(size=count),
+            rng.normal(size=count),
+            rng.normal(size=count),
+        )
+    )
+    y = (X[:, 0] + X[:, 1] > 0).astype(int)
+    plain = C50Classifier(model_kind=model_kind).fit(X, y)
+    if weighting == "sample_weight":
+        weighted = C50Classifier(model_kind=model_kind).fit(
+            X, y, sample_weight=rng.uniform(0.5, 2, count)
+        )
+    else:
+        weighted = C50Classifier(
+            model_kind=model_kind, class_weight={0: 1, 1: 3}
+        ).fit(X, y)
+    assert weighted._schema.case_weight
+
+    base = json.loads(plain.export_json())
+    exported = json.loads(weighted.export_json())
+    assert exported["feature_names"] == base["feature_names"]
+    assert len(exported["feature_names"]) == weighted.n_features_in_
+    for group in (*exported["trees"], *exported["rulesets"]):
+        assert len(group["feature_use"]) == weighted.n_features_in_
+    assert _condition_features(exported) <= set(range(weighted.n_features_in_))
+    assert "case weight" not in weighted.export_json()
+    assert "case weight" not in weighted.export_text()
