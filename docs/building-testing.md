@@ -34,6 +34,35 @@ Native CI configures a C++14 project default to verify that each target
 declares its own C++17 requirement. The platform labels follow the
 [GitHub-hosted runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
 
+## Windows
+
+Build with Visual Studio 2022 or newer and CMake. The shell regression tests
+run under the POSIX `sh` from [Git for Windows](https://gitforwindows.org),
+which CMake finds in its default installation directory or on `PATH`:
+
+```sh
+cmake -S . -B build
+cmake --build build --config Release
+ctest --test-dir build --build-config Release --output-on-failure
+cmake --install build --config Release --prefix <prefix>
+```
+
+With Visual Studio, the build defaults to Debug. The `cmake --install` command
+defaults to Release when that configuration is available. Select the same
+configuration explicitly when building, testing, and installing.
+Single-configuration generators build Release when no build type is set.
+Set one explicitly, such as `-DCMAKE_BUILD_TYPE=Debug`, to override that
+default. CMake 3.22 and newer also read a non-empty `CMAKE_BUILD_TYPE`
+environment variable. Older versions and an empty variable leave the Release
+default in place.
+
+`.gitattributes` checks out text files with LF line endings on every platform,
+so the fixtures compare byte for byte. The programs write model files in
+binary mode, so `.tree` and `.rules` files are identical to those written on
+other platforms. Console output and `-o` output files use Windows CRLF line
+endings, and the shell tests remove carriage returns before comparing them.
+The root `Makefile` and the `xval` script are not supported on Windows.
+
 ## Legacy Make build
 
 Build with GNU Make, `gcc`, and a `g++` that supports C++17.
