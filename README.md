@@ -4,10 +4,11 @@ This repository modernizes the single-threaded C5.0 Release 2.07 GPL Edition
 while preserving its learning behavior and model compatibility. It provides a
 compiled C++17 library, compatible command-line programs, and Python bindings.
 
-The [project documentation](docs/index.md) contains build and testing guides,
-ownership and concurrency contracts, and generated C++ and Python API
-references. The repository includes configuration for publishing that site on
-Read the Docs.
+The
+[project documentation](https://github.com/mainland/c50/blob/v1.0.0rc1/docs/index.md)
+contains build and testing guides, ownership and concurrency contracts, and
+generated C++ and Python API references. The repository includes configuration
+for publishing that site on Read the Docs.
 
 Geoffrey Mainland maintains this modernization project. The C5.0 sources were
 subsequently migrated from C to C++; the imported implementation remains
@@ -74,8 +75,17 @@ when the library changes.
 ## Python
 
 The Python bindings require Python 3.11 or later. They are implemented with
-pybind11 and call the compiled C++ API.
-Build and install them from the repository root with:
+pybind11 and call the compiled C++ API. Install a published release from PyPI
+with:
+
+```sh
+python -m pip install --pre c50
+```
+
+`--pre` is needed while only prerelease versions, such as `1.0.0rc1`, are
+published. Releases include wheels for Linux x86-64 and ARM64, macOS arm64 and
+x86-64, and Windows x86-64. To build and install from a source checkout
+instead, run this from the repository root:
 
 ```sh
 python -m pip install .
@@ -138,8 +148,8 @@ text buffer and batches prediction to bound temporary native storage. Training
 remains in-memory. Set `n_jobs` to enable bounded parallel evaluation of
 eligible attribute splits with up to 8 workers. The default is one worker.
 Other training phases remain serial. The detailed input, concurrency, and
-[large-dataset](docs/large-datasets.md) contracts are in the project
-documentation.
+[large-dataset](https://github.com/mainland/c50/blob/v1.0.0rc1/docs/large-datasets.md)
+contracts are in the project documentation.
 
 Run `./c5.0 -h` to see the available command-line options. C5.0 uses a file
 stem to locate inputs such as `<stem>.names`, `<stem>.data`, and optional
@@ -190,9 +200,17 @@ ctest --test-dir build/tsan --output-on-failure
 
 ## License
 
-The imported C5.0 source is distributed under the GNU General Public License,
-version 3 or, at your option, any later version. See [gpl.txt](gpl.txt) and the
-notices in the source files.
+The whole distribution is licensed under the GNU General Public License,
+version 3 or, at your option, any later version (`GPL-3.0-or-later`). See
+[gpl.txt](https://github.com/mainland/c50/blob/v1.0.0rc1/gpl.txt).
+
+The imported C5.0 Release 2.07 source is copyright 2010 RuleQuest Research Pty
+Ltd, released under the same license. Files that this project modified keep
+RuleQuest's notice first, followed by a notice of the modifications. Source
+files that this project created carry their own copyright and
+`SPDX-License-Identifier` lines. Documentation pages, test fixtures and
+expected outputs, and marker files such as `py.typed` carry none and fall under
+the same license.
 
 C5.0 and RuleQuest are associated with RuleQuest Research Pty Ltd. This
 modernization project is based on the GPL source release and is not an official
