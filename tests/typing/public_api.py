@@ -2,15 +2,22 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Mapping
 from decimal import Decimal
 from fractions import Fraction
-from typing import Any, assert_type
+from typing import Any
 
 import c50
 import numpy as np
 from c50.sklearn import C50Classifier, ClassWeight
 from numpy.typing import ArrayLike, NDArray
+
+if sys.version_info >= (3, 11):
+    from typing import assert_type
+else:
+    from typing_extensions import assert_type
+
 
 options = c50.Options()
 assert_type(options.trials, int)

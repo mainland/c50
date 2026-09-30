@@ -9,7 +9,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from decimal import Decimal
 from fractions import Fraction
 from numbers import Integral, Real
-from typing import Any, Literal, cast
+from typing import Any, Literal, TypeAlias, cast
 
 import numpy as np
 from joblib import effective_n_jobs
@@ -40,15 +40,15 @@ from ._data import (
 from .inspection import export_json as _export_json
 from .inspection import export_text as _export_text
 
-type ModelKindName = Literal["tree", "rules"]
-type TieOrderName = Literal["reference", "stable"]
-type UnknownCategoryPolicy = Literal["error", "missing"]
-type _NumpyWeightScalar = (
+ModelKindName: TypeAlias = Literal["tree", "rules"]
+TieOrderName: TypeAlias = Literal["reference", "stable"]
+UnknownCategoryPolicy: TypeAlias = Literal["error", "missing"]
+_NumpyWeightScalar: TypeAlias = (
     np.bool_ | np.integer[Any] | np.floating[Any] | np.str_ | np.bytes_
 )
 # For an array factor, the estimator checks its shape and validates the scalar
 # it extracts. This includes dtypes that return Python scalars.
-type _WeightFactor = (
+_WeightFactor: TypeAlias = (
     int
     | float
     | Decimal
@@ -59,8 +59,8 @@ type _WeightFactor = (
     | _NumpyWeightScalar
     | NDArray[Any]
 )
-type ClassWeight = Mapping[Any, _WeightFactor] | Literal["balanced"]
-type _SampleWeight = ArrayLike | _WeightFactor | Sequence[_WeightFactor]
+ClassWeight: TypeAlias = Mapping[Any, _WeightFactor] | Literal["balanced"]
+_SampleWeight: TypeAlias = ArrayLike | _WeightFactor | Sequence[_WeightFactor]
 
 # Native limits on the boosting trials, sampling seed, and split workers.
 _SEED_COUNT = 4096
