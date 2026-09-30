@@ -322,7 +322,7 @@ class Schema:
             if feature.categorical:
                 value_count = max(2, len(feature.categories))
                 values = ", ".join(
-                    _category_token(value_index)
+                    category_token(value_index)
                     for value_index in range(value_count)
                 )
                 lines.append(f"feature_{index}: {values}.")
@@ -967,5 +967,13 @@ def _class_token(index: int) -> str:
     return f"class_{index}"
 
 
-def _category_token(index: int) -> str:
+def category_token(index: int) -> str:
+    """Return the native name of a category by its index.
+
+    Args:
+        index: Zero-based category index.
+
+    Returns:
+        Identifier used in the native names and data representations.
+    """
     return f"value_{index}"
