@@ -435,7 +435,7 @@ def test_mixed_sparse_frame_preserves_ordered_categories(
         {
             "constant": np.zeros(8),
             "level": pd.Categorical(
-                [*levels, levels[0], None],
+                [*levels, "unused", None],
                 categories=["unused", *reversed(levels)],
             ),
             "nullable": pd.array([pd.NA] * 8, dtype="Int64"),
@@ -453,6 +453,7 @@ def test_mixed_sparse_frame_preserves_ordered_categories(
     assert fitted.model_.names_data == dense.model_.names_data
     np.testing.assert_array_equal(fitted.categories_[1], levels)
     expected = dense.predict_proba(prediction)
+    np.testing.assert_array_equal(expected[-2], expected[-1])
     with pytest.warns(UserWarning, match="sparse columns"):
         np.testing.assert_array_equal(
             fitted.predict_proba(mixed_prediction), expected
