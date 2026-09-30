@@ -2,15 +2,26 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Tests of estimator input conversion and cost validation."""
+"""Tests that every array-like input gives the result of a NumPy array.
+
+`fit` reads `X`, `y`, and `sample_weight`, and the prediction methods read `X`.
+Each container below holds the same numbers as a NumPy array, and each role
+must produce the classifier or predictions that the NumPy arrays produce. The
+stubs expose one conversion protocol each, as the libraries that the guide
+names do, so that the tests run without those libraries. The tests for the
+libraries themselves use `pytest.importorskip`.
+"""
 
 from __future__ import annotations
 
+import array
 import datetime
 import warnings
+from collections.abc import Callable
 from typing import Any, Literal
 
 import numpy as np
+import pandas as pd
 import pytest
 from c50.sklearn import C50Classifier
 from model_text import without_date
@@ -20,6 +31,7 @@ X = _rng.normal(size=(60, 3))
 Y = (X[:, 0] + 0.5 * X[:, 1] + _rng.normal(scale=0.5, size=60) > 0).astype(
     np.int64
 )
+W = np.linspace(0.5, 2.0, 60)
 
 
 class _Dtype:
@@ -62,20 +74,137 @@ class _PolarsLike(_TensorLike):
         return self._values
 
 
-def test_foreign_dtype_does_not_prevent_fit_or_prediction() -> None:
-    values = _PolarsLike(X)
-    classifier = C50Classifier(minimum_cases=1).fit(values, Y)
-    reference = C50Classifier(minimum_cases=1).fit(X, Y)
+class _InterfaceOnly(_Stub):
+    """Has `__array_interface__` and nothing else."""
 
-    assert without_date(classifier.model_.serialized_data) == without_date(
-        reference.model_.serialized_data
+    @property
+    def __array_interface__(self) -> dict[str, Any]:
+        return dict(self._values.__array_interface__)
+
+
+class _NamespaceLike(_TensorLike):
+    """Has `__array_namespace__`, as an Array API array does."""
+
+    def __array_namespace__(self, api_version: str | None = None) -> Any:
+        return np
+
+
+class _Refusing(_TensorLike):
+    """Refuses its conversion, as a tensor in device memory does."""
+
+    def __array__(
+        self, dtype: Any = None, copy: bool | None = None
+    ) -> np.ndarray:
+        raise RuntimeError("cannot convert a device array to NumPy")
+
+
+class _ColumnFrame(_TensorLike):
+    """Has `columns`, as a data frame of another library does.
+
+    Attributes:
+        columns: Column labels exposed by the table protocol.
+    """
+
+    columns = ("a", "b", "c")
+
+
+def _xarray(values: np.ndarray) -> Any:
+    return pytest.importorskip("xarray").DataArray(values)
+
+
+def _array_api_strict(values: np.ndarray) -> Any:
+    xp = pytest.importorskip("array_api_strict")
+    return xp.asarray(values)
+
+
+def _masked(values: np.ndarray) -> np.ma.MaskedArray:
+    return np.ma.MaskedArray(values, mask=np.zeros(values.shape, dtype=bool))
+
+
+# Each container maps a NumPy array to the same numbers. The set holds the
+# numbers of dimensions that the container can have.
+_Make = Callable[[np.ndarray], Any]
+CONTAINERS: dict[str, tuple[_Make, frozenset[int]]] = {
+    "ndarray": (lambda a: a, frozenset({1, 2})),
+    "masked": (_masked, frozenset({1, 2})),
+    "list": (lambda a: a.tolist(), frozenset({1, 2})),
+    "tuple": (
+        lambda a: (
+            tuple(map(tuple, a.tolist())) if a.ndim == 2 else tuple(a.tolist())
+        ),
+        frozenset({1, 2}),
+    ),
+    "pandas-frame": (lambda a: pd.DataFrame(a), frozenset({2})),
+    "pandas-series": (lambda a: pd.Series(a), frozenset({1})),
+    "pandas-index": (lambda a: pd.Index(a), frozenset({1})),
+    "pandas-extension": (
+        lambda a: pd.array(
+            a, dtype="Int64" if a.dtype.kind == "i" else "Float64"
+        ),
+        frozenset({1}),
+    ),
+    "pandas-extension-series": (
+        lambda a: pd.Series(
+            pd.array(a, dtype="Int64" if a.dtype.kind == "i" else "Float64")
+        ),
+        frozenset({1}),
+    ),
+    "array-api-strict": (_array_api_strict, frozenset({1, 2})),
+    "tensor-like": (_TensorLike, frozenset({1, 2})),
+    "polars-like": (_PolarsLike, frozenset({1, 2})),
+    "interface-only": (_InterfaceOnly, frozenset({1, 2})),
+    "namespace": (_NamespaceLike, frozenset({1, 2})),
+    "memoryview": (
+        lambda a: memoryview(np.ascontiguousarray(a)),
+        frozenset({1, 2}),
+    ),
+    "column-frame": (_ColumnFrame, frozenset({2})),
+    "xarray": (_xarray, frozenset({1, 2})),
+    "array.array": (
+        lambda a: array.array("q" if a.dtype.kind == "i" else "d", a),
+        frozenset({1}),
+    ),
+}
+
+ROLES = (
+    "fit_X",
+    "y",
+    "sample_weight",
+    "predict_X",
+    "predict_proba_X",
+    "predict_log_proba_X",
+    "score_X",
+)
+_DIMENSIONS = {"y": 1, "sample_weight": 1}
+CASES = [
+    pytest.param(role, name, id=f"{role}-{name}")
+    for role in ROLES
+    for name, (_, dims) in CONTAINERS.items()
+    if _DIMENSIONS.get(role, 2) in dims
+]
+
+
+def _fit(X: Any = X, y: Any = Y, sample_weight: Any = W) -> C50Classifier:
+    return C50Classifier(minimum_cases=1).fit(
+        X, y, sample_weight=sample_weight
     )
-    np.testing.assert_array_equal(
-        classifier.predict(values), reference.predict(X)
-    )
-    np.testing.assert_array_equal(
-        classifier.predict_proba(values), reference.predict_proba(X)
-    )
+
+
+_reference = _fit()
+
+
+def _data_for(classifier: C50Classifier) -> Any:
+    """Return `X` in the form that the classifier was fitted on.
+
+    Args:
+        classifier: Fitted estimator whose feature representation is required.
+
+    Returns:
+        Features with the same naming convention as the training data.
+    """
+    if hasattr(classifier, "feature_names_in_"):
+        return pd.DataFrame(X, columns=classifier.feature_names_in_)
+    return X
 
 
 def _same_classifier(a: C50Classifier, b: C50Classifier) -> None:
@@ -83,15 +212,78 @@ def _same_classifier(a: C50Classifier, b: C50Classifier) -> None:
         b.model_.serialized_data
     )
     np.testing.assert_array_equal(a.classes_, b.classes_)
-    np.testing.assert_array_equal(a.predict_proba(X), b.predict_proba(X))
-    np.testing.assert_array_equal(a.predict(X), b.predict(X))
+    np.testing.assert_array_equal(
+        a.predict_proba(_data_for(a)), b.predict_proba(_data_for(b))
+    )
+    np.testing.assert_array_equal(
+        a.predict(_data_for(a)), b.predict(_data_for(b))
+    )
 
 
-def _call(role: str, values: Any) -> Any:
-    classifier = C50Classifier(minimum_cases=1)
+@pytest.mark.filterwarnings("ignore:X has feature names")
+@pytest.mark.parametrize(("role", "name"), CASES)
+def test_container_gives_the_numpy_result(role: str, name: str) -> None:
+    make = CONTAINERS[name][0]
     if role == "fit_X":
-        return classifier.fit(values, Y)
-    return classifier.fit(X, Y).predict(values)
+        _same_classifier(_fit(X=make(X)), _reference)
+    elif role == "y":
+        _same_classifier(_fit(y=make(Y)), _reference)
+    elif role == "sample_weight":
+        _same_classifier(_fit(sample_weight=make(W)), _reference)
+    elif role == "predict_X":
+        np.testing.assert_array_equal(
+            _reference.predict(make(X)), _reference.predict(X)
+        )
+    elif role == "predict_proba_X":
+        probabilities = _reference.predict_proba(make(X))
+        assert isinstance(probabilities, np.ndarray)
+        np.testing.assert_array_equal(
+            probabilities, _reference.predict_proba(X)
+        )
+    elif role == "predict_log_proba_X":
+        logarithms = _reference.predict_log_proba(make(X))
+        assert isinstance(logarithms, np.ndarray)
+        np.testing.assert_array_equal(
+            logarithms, _reference.predict_log_proba(X)
+        )
+    else:
+        assert _reference.score(make(X), Y) == _reference.score(X, Y)
+
+
+def _call(role: str, value: Any) -> object:
+    if role == "fit_X":
+        return _fit(X=value)
+    if role == "y":
+        return _fit(y=value)
+    if role == "sample_weight":
+        return _fit(sample_weight=value)
+    if role == "predict_X":
+        return _reference.predict(value)
+    if role == "predict_proba_X":
+        return _reference.predict_proba(value)
+    if role == "predict_log_proba_X":
+        return _reference.predict_log_proba(value)
+    return _reference.score(value, Y)
+
+
+_NAMES = {
+    "fit_X": "X",
+    "y": "y",
+    "sample_weight": "sample_weight",
+    "predict_X": "X",
+    "predict_proba_X": "X",
+    "predict_log_proba_X": "X",
+    "score_X": "X",
+}
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_refused_conversion_raises_value_error(role: str) -> None:
+    values = X if _DIMENSIONS.get(role, 2) == 2 else Y.astype(float)
+    with pytest.raises(ValueError, match=_NAMES[role]) as caught:
+        _call(role, _Refusing(values))
+    assert "cannot be converted to a NumPy array" in str(caught.value)
+    assert isinstance(caught.value.__cause__, RuntimeError)
 
 
 class _FailsOnce:
@@ -156,6 +348,7 @@ def test_a_base_exception_propagates_from_a_table_conversion(
     assert table.calls == 1
 
 
+COSTS = np.array([[0.0, 2.5], [1.5, 0.0]])
 _two_classes = (X[:, 0] > 0).astype(np.int64)
 
 
@@ -196,6 +389,49 @@ def test_fitted_cost_matrix_does_not_alias_the_callers_array() -> None:
     assert not np.shares_memory(fitted.cost_matrix_, matrix)
     matrix[0, 1] = 7.0
     assert fitted.cost_matrix_[0, 1] == 2.5
+
+
+def test_cost_matrix_containers_give_the_numpy_result() -> None:
+    reference = _fit_costs(COSTS)
+    containers: list[Any] = [
+        COSTS.tolist(),
+        _masked(COSTS),
+        _TensorLike(COSTS),
+        _PolarsLike(COSTS),
+        _InterfaceOnly(COSTS),
+        _NamespaceLike(COSTS),
+        memoryview(np.ascontiguousarray(COSTS)),
+        pd.DataFrame(COSTS),
+        COSTS.astype(np.float32),
+    ]
+    for cost_matrix in containers:
+        candidate = _fit_costs(cost_matrix)
+        _same_classifier(candidate, reference)
+        np.testing.assert_array_equal(
+            candidate.cost_matrix_, reference.cost_matrix_
+        )
+    _same_classifier(_fit_costs(_array_api_strict(COSTS)), reference)
+    torch = pytest.importorskip("torch")
+    _same_classifier(_fit_costs(torch.tensor(COSTS)), reference)
+
+
+def test_cost_matrix_that_cannot_convert_raises_value_error() -> None:
+    cases: dict[str, Any] = {"refusing": _Refusing(COSTS)}
+    try:
+        xp = pytest.importorskip("array_api_strict")
+        cases["device"] = xp.asarray(COSTS, device=xp.Device("device1"))
+    except pytest.skip.Exception:
+        pass
+    try:
+        torch = pytest.importorskip("torch")
+        cases["gradient"] = torch.tensor(COSTS, requires_grad=True)
+        cases["bfloat16"] = torch.tensor(COSTS, dtype=torch.bfloat16)
+        cases["meta"] = torch.empty((2, 2), device="meta")
+    except pytest.skip.Exception:
+        pass
+    for case in cases.values():
+        with pytest.raises(ValueError, match="cost_matrix cannot be conv"):
+            _fit_costs(case)
 
 
 @pytest.mark.parametrize(
@@ -302,6 +538,14 @@ def _not_real_costs() -> dict[str, tuple[Any, str]]:
         "date": (_cost_matrix_with(datetime.date(2000, 1, 2)), conversion),
         "timedelta": (
             _cost_matrix_with(datetime.timedelta(days=2)),
+            conversion,
+        ),
+        "pandas-timestamp": (
+            _cost_matrix_with(pd.Timestamp("2000-01-02")),
+            conversion,
+        ),
+        "pandas-timedelta": (
+            _cost_matrix_with(pd.Timedelta(days=2)),
             conversion,
         ),
         "complex": (_cost_matrix_with(2 + 0j), conversion),
@@ -506,23 +750,11 @@ def test_cost_element_converting_to_float_trains_with_that_value(
     )
 
 
-@pytest.mark.parametrize("name", ["Timestamp", "Timedelta"])
-def test_cost_matrix_with_pandas_time_element_raises_value_error(
-    name: str,
-) -> None:
-    pandas = pytest.importorskip("pandas")
-    element = {
-        "Timestamp": pandas.Timestamp("2000-01-02"),
-        "Timedelta": pandas.Timedelta(days=2),
-    }[name]
-    with pytest.raises(ValueError, match=_CONVERSION_MESSAGE):
-        _fit_costs(_cost_matrix_with(element))
-
-
 def _cost_objects() -> dict[str, Any]:
     return {
         "complex-objects": np.array([[0, 2 + 5j], [1, 0]], dtype=object),
         "timedelta-objects": [[0, datetime.timedelta(days=2)], [1, 0]],
+        "pandas-na": pd.DataFrame([[0, pd.NA], [1, 0]], dtype="Int64"),
         "dict": {0: 1.0, 1: 2.0},
         "generator": (row for row in [[0, 2], [1, 0]]),
         "text": [["a", "b"], ["c", "d"]],
@@ -559,7 +791,6 @@ def test_cost_matrix_that_exhausts_memory_propagates_memory_error() -> None:
 
 
 def test_sparse_frame_can_have_a_column_named_dtype() -> None:
-    pd = pytest.importorskip("pandas")
     frame = pd.DataFrame(
         {
             "dtype": pd.Series(range(8), dtype="Int64"),
@@ -574,18 +805,10 @@ def test_sparse_frame_can_have_a_column_named_dtype() -> None:
         np.testing.assert_array_equal(estimator.predict(frame), labels)
 
 
-def test_nullable_series_uses_the_feature_shape_check() -> None:
-    pd = pytest.importorskip("pandas")
-    values = pd.Series(range(8), dtype="Int64")
-    with pytest.raises(ValueError, match=r"2D|2-dimensional"):
-        C50Classifier().fit(values, [0] * 4 + [1] * 4)
-
-
 @pytest.mark.parametrize("selection", [None, "from_dtype"])
 def test_mixed_sparse_frame_preserves_ordered_categories(
     selection: Literal["from_dtype"] | None,
 ) -> None:
-    pd = pytest.importorskip("pandas")
     levels = list("fedcba")
     labels = np.concatenate(
         [np.arange(8) < positives for positives in (4, 4, 6, 1, 5, 4)]
@@ -632,7 +855,6 @@ def test_mixed_sparse_frame_preserves_ordered_categories(
 
 
 def test_mixed_sparse_frame_preserves_categorical_integer_dtype() -> None:
-    pd = pytest.importorskip("pandas")
     levels = [2**24, 2**24 + 1]
     labels = np.tile([0, 1], 8)
     frame = pd.DataFrame(
@@ -651,7 +873,6 @@ def test_mixed_sparse_frame_preserves_categorical_integer_dtype() -> None:
 
 
 def test_mixed_sparse_frame_keeps_nullable_integer_categories_exact() -> None:
-    pd = pytest.importorskip("pandas")
     levels = [2**53, 2**53 + 1]
     labels = np.tile([0, 1], 8)
     frame = pd.DataFrame(
@@ -668,14 +889,6 @@ def test_mixed_sparse_frame_keeps_nullable_integer_categories_exact() -> None:
     assert fitted.categories_[1].tolist() == levels
     with pytest.warns(UserWarning, match="sparse columns"):
         np.testing.assert_array_equal(fitted.predict(frame), labels)
-
-
-def test_cost_matrix_with_a_nullable_pandas_value_raises_value_error() -> None:
-    pd = pytest.importorskip("pandas")
-    matrix = pd.DataFrame([[0, pd.NA], [1, 0]], dtype="Int64")
-    with pytest.raises(ValueError, match=_CONVERSION_MESSAGE) as excinfo:
-        _fit_costs(matrix)
-    assert excinfo.value.__cause__ is not None
 
 
 # Weight conversion must use the foreign array protocol. Its to_numpy method

@@ -138,11 +138,6 @@ another type reaches C5.0 as the library's own conversion of the whole table
 makes it, and polars converts a nanosecond date in a table with float columns
 to floats, so cast those columns to `us` first. `NaT` is missing in every unit.
 
-The estimator first converts a data frame, other than a pandas one, once
-with `numpy.asarray` to find out whether it holds dates or durations. An
-`Exception` from that conversion raises `ValueError`, and a `MemoryError`
-propagates, even when a second conversion would succeed.
-
 The adapter maps class labels and categorical values to internal tokens before
 constructing the C5.0 names buffer and dense feature matrix. Delimiters and
 punctuation in Python values therefore cannot change the generated input
@@ -158,6 +153,8 @@ input. Set `prediction_batch_size` to a different positive integer, or to
 `None` for one batch. Training remains in-memory and retains both the encoded
 float64 matrix and native case data while the classifier is built. See
 {doc}`large-datasets` for the scale target, limitations, and benchmark.
+
+(pandas-and-array-api-support)=
 
 ## pandas and Array API support
 
@@ -198,8 +195,50 @@ training rows each trained the same classifier as the original order.
 pandas is a test dependency, not a runtime requirement. The estimator uses CPU
 NumPy arrays and returns NumPy arrays. It declares `array_api_support=False`.
 It does not promise preservation of another array namespace, device, or dtype.
-GPU and device-preserving Array API execution are unsupported. Convert inputs
-to CPU NumPy arrays explicitly before using this estimator. See the
+
+C5.0 runs on the CPU. The estimator reads `X`, `y`, `sample_weight`, and
+`cost_matrix` in `fit`, and `X` in `predict`, `predict_proba`, and `score`, in
+the same order for every input:
+
+1. NumPy arrays, including masked arrays, NumPy and Python scalars, strings,
+   bytes, lists, tuples, and `None` are used as they are. A masked array keeps
+   its data values, and its mask is ignored.
+2. pandas objects (`DataFrame`, `Series`, `Index`, and extension arrays) are
+   used as they are, with the column-wise conversion described above.
+3. Objects with `__dataframe__` or a `columns` attribute, such as polars and
+   pyarrow tables, are used as they are, so that scikit-learn reads their
+   feature names. scikit-learn reads the names
+   of pyarrow tables and polars 1.x frames in every supported version, and
+   those of polars 2 frames from version 1.9.0 on. With polars 2 on an earlier
+   scikit-learn, the estimator has no `feature_names_in_`: prediction does not
+   check the order of the columns, and names in `categorical_features` raise
+   `ValueError`. Pass `X` as a NumPy array, or pass indices, in that case.
+4. Arrays from an Array API library are converted with `numpy.asarray`, with or
+   without `array_api_dispatch`.
+5. Any other object that implements an array protocol is converted with
+   `numpy.asarray`. That includes PyTorch CPU tensors, polars and pyarrow
+   arrays, and objects that implement `__array__`, `__array_interface__`,
+   `__array_struct__`, or the buffer protocol. The result has the dtype that
+   the array's library hands to NumPy, which the checks in
+   {ref}`Sample weights <sample-weights>` judge as they judge a NumPy array. A
+   polars or pyarrow array of nanosecond dates or durations raises `TypeError`
+   as a weight, as a NumPy array does.
+
+An object that implements none of these protocols, such as a sparse matrix,
+goes to scikit-learn unchanged. Results are NumPy arrays. The array's library
+decides whether it can be converted. An array in GPU or other device memory, a
+tensor that requires gradients, a `bfloat16` tensor, and a polars array of
+128-bit integers raise `ValueError` that names the input and chains the
+library's exception, as does an object whose protocol probe raises. Any
+`Exception` gives the `ValueError`, whatever its type, except `MemoryError`. A
+`MemoryError`, and a `BaseException` that is not an `Exception`, such as the
+`PanicException` of polars 2.0, propagate. So does an error that scikit-learn's
+own conversion of a data frame of step 3 raises. The estimator first converts
+such a data frame, other than a pandas one, once with `numpy.asarray` to find
+out whether it holds dates or durations. An `Exception` from that conversion
+gives the `ValueError` too, and a `MemoryError` propagates, even when a second
+conversion would succeed. Move an array to CPU memory, detach it, or convert
+its dtype first. See the
 [scikit-learn Array API contract](https://scikit-learn.org/stable/modules/array_api.html).
 
 CI installs pandas and sets `SCIPY_ARRAY_API=1` before importing SciPy or
@@ -251,11 +290,14 @@ no seed is drawn, and a supplied `RandomState` is not advanced.
 
 `cost_matrix` accepts an optional square array in predicted-by-actual order.
 Entry `[predicted, actual]` is the cost of predicting the row class when the
-column class is correct. The array must hold real numbers. An array of complex,
-datetime, or timedelta values, and any object that does not convert to `float`,
-such as a `dict`, a generator, `pandas.NA`, or a complex number in an object
-array, raises `ValueError`. Entries must be finite and nonnegative, and
-diagonal entries must be zero. Each entry has the value of its `float64`
+column class is correct. The array is converted like `X`, and it must hold real
+numbers. A data frame other than a pandas `DataFrame` is converted by its own
+library, as `X` is, so its date or duration columns may become counts. An array
+of complex, date, or duration dtype raises `ValueError`. So does an object
+element that is a NumPy or Python complex, date, or duration value, or an array
+of such a dtype, and any object that does not convert to `float`, such as a
+`dict`, a generator, or `pandas.NA`. Entries must be finite and nonnegative,
+and diagonal entries must be zero. Each entry has the value of its `float64`
 conversion, so an entry below the `float64` range, such as `Decimal("1e-400")`,
 is a zero cost. A negative zero, `-0.0`, is a valid zero cost. `cost_matrix_`
 holds the same converted `float64` values that train the model, in a new array.

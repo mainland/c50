@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import sys
+import warnings
 from collections.abc import Iterator, Mapping, Sequence
 from decimal import Decimal
 from fractions import Fraction
@@ -140,9 +141,9 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
             ``ValueError`` at ``fit``, and at prediction if ``set_params``
             changes the value after ``fit``.
         cost_matrix: Optional predicted-by-actual misclassification-cost
-            matrix. Its shape must be ``(n_classes, n_classes)``. It must hold
-            real numbers. A complex, datetime, or timedelta matrix raises
-            ``ValueError``.
+            matrix. Its shape must be ``(n_classes, n_classes)``. It is
+            converted like ``X``, and it must hold real numbers: a complex,
+            datetime, or timedelta matrix raises ``ValueError``.
         class_weight: Optional weights for classes, as a mapping from class
             label to weight or ``"balanced"``, which weights each class by
             ``n_samples / (n_classes * n_class_samples)``. Class weights
@@ -236,7 +237,16 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
         A failed fit clears all fitted state, including any previous model.
 
         Args:
-            X: Dense two-dimensional training data.
+            X: Dense two-dimensional training data. ``X``, ``y``, and
+                ``sample_weight`` may be NumPy arrays, lists, pandas objects,
+                objects with ``__dataframe__`` or ``columns``, such as polars
+                and pyarrow tables, or any other object that implements an
+                array protocol (``__array__``, ``__array_interface__``,
+                ``__array_struct__``, or the buffer protocol), such as a
+                PyTorch CPU tensor or a polars or pyarrow array. Array API
+                arrays and the objects of an array protocol are converted with
+                :func:`numpy.asarray`. A ``numpy.ma.MaskedArray`` is read by
+                its data values, without its mask.
             y: One-dimensional class labels.
             sample_weight: Optional nonnegative weight for each sample. C5.0
                 uses weights relative to their mean, so multiplying every
@@ -257,15 +267,27 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
                 holds an object other than a real number, ``decimal.Decimal``,
                 or a string.
             ValueError: If the data, schema, options, or cost matrix is
-                invalid, if the first conversion of a data frame fails, or if
-                ``sample_weight`` contains a string that does not parse as a
-                number.
-            MemoryError: If conversion of a data frame exhausts memory.
+                invalid, if an input that implements an array protocol cannot
+                be converted to NumPy, as for a tensor in device memory or a
+                128-bit polars integer array, or if a sample or class weight is
+                a string that does not parse as a number, a NaN, an infinity,
+                or a negative number. Any ``Exception`` that the array's
+                library raises during that conversion gives this
+                ``ValueError``, chained to it, except ``MemoryError``.
+            MemoryError: If the conversion of an input exhausts memory. It
+                propagates, as does an exception that is not an ``Exception``,
+                such as the ``PanicException`` that polars 2.0 raises for a
+                128-bit integer array, and an error that scikit-learn raises
+                while it converts a data frame of another library.
         """  # noqa: DOC503
         self._clear_fitted_state()
         fitted = False
         try:
             self._validate_configuration()
+            X = _host_array(X, "X")
+            y = _host_array(y, "y")
+            sample_weight = _host_array(sample_weight, "sample_weight")
+            cost_matrix = _host_array(self.cost_matrix, "cost_matrix")
             X_checked: NDArray[Any] | Columns
             if _is_column_frame(X):
                 y_checked = validate_data(self, y=y, reset=True)
@@ -322,7 +344,7 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
             names_data = schema.names_data(classes.shape[0])
             training_values = schema.dense_data(X_checked, "error", weights)
             native_class_indices = np.asarray(class_indices, dtype=np.uintp)
-            costs = validate_costs(classes.shape[0], self.cost_matrix)
+            costs = validate_costs(classes.shape[0], cost_matrix)
             costs_data = encode_costs(costs)
             options = self._native_options()
             model = Model.train_dense(
@@ -385,13 +407,14 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
         """Predict a class label for each row in ``X``.
 
         Args:
-            X: Dense two-dimensional prediction data.
+            X: Dense two-dimensional prediction data, as for :meth:`fit`.
 
         Returns:
             An array of labels with the fitted class-label dtype.
 
         Raises:
-            ValueError: If the input shape or a feature value is invalid.
+            ValueError: If the input shape or a feature value is invalid, or if
+                an array cannot be converted to NumPy.
         """  # noqa: DOC502
         X_checked = self._validate_prediction_input(X)
         indices = np.empty(X_checked.shape[0], dtype=np.intp)
@@ -413,14 +436,15 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
         predicted class. ``Model.predict_details`` returns the native scores.
 
         Args:
-            X: Dense two-dimensional prediction data.
+            X: Dense two-dimensional prediction data, as for :meth:`fit`.
 
         Returns:
             A two-dimensional array with one row per input and one column per
             fitted class.
 
         Raises:
-            ValueError: If the input shape or a feature value is invalid.
+            ValueError: If the input shape or a feature value is invalid, or if
+                an array cannot be converted to NumPy.
         """  # noqa: DOC502
         X_checked = self._validate_prediction_input(X)
         scores = np.empty(
@@ -441,14 +465,15 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
         """Return the logarithms of :meth:`predict_proba`.
 
         Args:
-            X: Dense two-dimensional prediction data.
+            X: Dense two-dimensional prediction data, as for :meth:`fit`.
 
         Returns:
             An array with the shape of :meth:`predict_proba`. A zero score
             becomes ``-inf``.
 
         Raises:
-            ValueError: If the input shape or a feature value is invalid.
+            ValueError: If the input shape or a feature value is invalid, or if
+                an array cannot be converted to NumPy.
         """  # noqa: DOC502
         probabilities = self.predict_proba(X)
         with np.errstate(divide="ignore"):
@@ -582,6 +607,7 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
         check_is_fitted(self)
         # set_params() may change prediction parameters after fitting.
         self._validate_prediction_configuration()
+        X = _host_array(X, "X")
         if _is_column_frame(X):
             validate_data(self, X, reset=False, skip_check_array=True)
             return dataframe_columns(X)
@@ -912,14 +938,16 @@ def _checked_weight_values(
     never the original object, so that the checked elements are the converted
     ones.
 
-    Only a NumPy or pandas object has a ``dtype`` that this function reads. A
-    NumPy array keeps its dtype. A NumPy scalar of a type outside NumPy's own
-    scalar types, such as a user subclass of ``numpy.float64``, is an object
-    like any other. Arrays of boolean, integer, unsigned, float, and string
-    kinds pass. A variable-width string array is read as an object array of its
-    elements. In an object array, each element must be of an accepted type. A
-    0-d array element is replaced by the scalar that it holds, so that its
-    dtype decides. Any other sequence or array element has no accepted type.
+    Sample weights have passed ``_host_array``, and class weights arrive as a
+    NumPy object array of mapping values. Only a NumPy array or a pandas object
+    has a ``dtype`` that this function reads. A NumPy array keeps its dtype. A
+    NumPy scalar of a type outside NumPy's own scalar types, such as a user
+    subclass of ``numpy.float64``, is an object like any other. Arrays of
+    boolean, integer, unsigned, float, and string kinds pass. A variable-width
+    string array is read as an object array of its elements. In an object
+    array, each element must be of an accepted type. A 0-d array element is
+    replaced by the scalar that it holds, so that its dtype decides. Any other
+    sequence or array element has no accepted type.
 
     A pandas object with an extension dtype, such as ``Int64``, converts its
     missing values to NaN under a default ``numpy.asarray``. It is converted to
@@ -1055,27 +1083,30 @@ def _relative_sample_weight(
     return relative
 
 
-def _is_column_frame(X: object) -> bool:
-    """Return whether ``X`` is a DataFrame to convert column by column.
+# Inputs that need no conversion at the boundary: NumPy arrays and scalars,
+# Python scalars, text, lists, tuples, and ``None``.
+_PASSED_UNCHANGED = (
+    np.ndarray,
+    np.generic,
+    bool,
+    int,
+    float,
+    complex,
+    str,
+    bytes,
+    list,
+    tuple,
+    type(None),
+)
 
-    Empty and all-sparse frames use the whole-array conversion, which reports
-    their errors.
-
-    Args:
-        X: Input features in sample-by-feature order.
-
-    Returns:
-        True when each feature should retain its own representation.
-    """
-    pandas = sys.modules.get("pandas")
-    return (
-        pandas is not None
-        and isinstance(X, pandas.DataFrame)
-        and 0 not in X.shape
-        and not all(
-            isinstance(dtype, pandas.SparseDtype) for dtype in X.dtypes
-        )
-    )
+# The attributes through which NumPy reads an object as an array. The buffer
+# protocol has no attribute, so ``_exports_buffer`` tests it.
+_ARRAY_PROTOCOLS = (
+    "__array__",
+    "__array_interface__",
+    "__array_struct__",
+    "__array_namespace__",
+)
 
 
 def _is_pandas_object(values: object) -> bool:
@@ -1110,7 +1141,92 @@ def _is_data_frame(values: object) -> bool:
     Returns:
         True if the object advertises a frame interface.
     """
-    return hasattr(values, "__dataframe__") or hasattr(values, "columns")
+    if hasattr(values, "__dataframe__"):
+        return True
+    with warnings.catch_warnings():
+        # A polars LazyFrame warns about its performance when asked for its
+        # columns, and the question here is only whether the attribute exists.
+        warnings.simplefilter("ignore")
+        return hasattr(values, "columns")
+
+
+def _exports_buffer(values: object) -> bool:
+    """Return whether ``values`` supports the buffer protocol.
+
+    Args:
+        values: Input values in row order.
+
+    Returns:
+        True if a memoryview can be created.
+    """
+    try:
+        memoryview(values)  # type: ignore[arg-type]
+    except TypeError:
+        return False
+    return True
+
+
+def _host_array(values: Any, name: str) -> Any:
+    """Return ``values`` for validation, converting arrays that NumPy can read.
+
+    Every array-like input of ``fit`` and the prediction methods passes through
+    this function, which sorts it by what it is and never by what its
+    attributes claim. After it, only a NumPy array or a pandas object is asked
+    for its ``dtype``. In this order:
+
+    1. NumPy arrays, including masked arrays, NumPy and Python scalars, text,
+       lists, tuples, and ``None`` are returned unchanged.
+    2. pandas objects are returned unchanged, so that columns, feature names,
+       and ``pandas.NA`` keep their own handling.
+    3. Objects with ``__dataframe__`` or a ``columns`` attribute, such as
+       polars and pyarrow tables, are returned unchanged, so that scikit-learn
+       reads their feature names.
+    4. Arrays from an Array API library are converted with ``numpy.asarray``.
+    5. Any other object that implements an array protocol, ``__array__``,
+       ``__array_interface__``, ``__array_struct__``, or the buffer protocol,
+       is converted with ``numpy.asarray``, which keeps the dtype that the
+       array's library hands over, such as ``datetime64[ns]``. Any other
+       object, such as a sparse matrix, is returned unchanged for
+       scikit-learn to judge.
+
+    C5.0 runs on the CPU, so the array's library decides whether the conversion
+    is possible, which excludes arrays in GPU or other device memory, arrays
+    that require gradients, and dtypes that NumPy lacks. A NumPy scalar is
+    already on the CPU, and converting it would replace a subclass by its base
+    type.
+
+    Args:
+        values: The input.
+        name: The name of the parameter, for error messages.
+
+    Returns:
+        The input, or a NumPy array that holds it.
+
+    Raises:
+        ValueError: If an array's library, or the probe of the input, raises an
+            ``Exception`` other than ``MemoryError``, whatever its type.
+        MemoryError: If the conversion exhausts memory. It propagates, as does
+            a ``BaseException`` that is not an ``Exception``, such as the
+            ``PanicException`` of polars, because catching it would also catch
+            ``KeyboardInterrupt``.
+    """  # noqa: DOC503
+    if isinstance(values, _PASSED_UNCHANGED) or _is_pandas_object(values):
+        return values
+    try:
+        if _is_data_frame(values):
+            return values
+        if not (
+            any(hasattr(values, protocol) for protocol in _ARRAY_PROTOCOLS)
+            or _exports_buffer(values)
+        ):
+            return values
+        return np.asarray(values)
+    except MemoryError:
+        # Exhausted memory is not a problem of the input, as the package
+        # documentation promises.
+        raise
+    except Exception as exc:
+        raise _conversion_error(name, exc) from exc
 
 
 def _conversion_error(name: str, exc: Exception) -> ValueError:
@@ -1127,6 +1243,29 @@ def _conversion_error(name: str, exc: Exception) -> ValueError:
         f"{name} cannot be converted to a NumPy array: {exc} C5.0 runs on "
         "the CPU, so the array must be in CPU memory and have a dtype "
         "that NumPy supports."
+    )
+
+
+def _is_column_frame(X: object) -> bool:
+    """Return whether ``X`` is a DataFrame to convert column by column.
+
+    Empty and all-sparse frames use the whole-array conversion, which reports
+    their errors.
+
+    Args:
+        X: Input features in sample-by-feature order.
+
+    Returns:
+        True when each feature should retain its own representation.
+    """
+    pandas = sys.modules.get("pandas")
+    return (
+        pandas is not None
+        and isinstance(X, pandas.DataFrame)
+        and 0 not in X.shape
+        and not all(
+            isinstance(dtype, pandas.SparseDtype) for dtype in X.dtypes
+        )
     )
 
 
