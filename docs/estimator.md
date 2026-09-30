@@ -89,10 +89,10 @@ infinity.
 
 Values of any other type keep the form of their first occurrence in
 `categories_`. Equal aware `datetime` values in different time zones, such as
-12:00 UTC and 14:00 at UTC+2, are one category, and `categories_` shows the
-form that occurs first in the training rows. The same holds for the tuples
-`(1,)` and `(1.0,)`. The classifier and its predictions do not depend on the
-form.
+12:00 UTC and 14:00 at UTC+2, are one category, and `categories_` and the value
+names in `export_text` show the form that occurs first in the training rows.
+The same holds for the tuples `(1,)` and `(1.0,)`. The classifier and its
+predictions do not depend on the form.
 
 Dates and durations are categorical when NumPy converts them to
 `datetime.date`, `datetime.datetime`, or `datetime.timedelta`, or when their
@@ -147,7 +147,10 @@ The adapter maps class labels and categorical values to internal tokens before
 constructing the C5.0 names buffer and dense feature matrix. Delimiters and
 punctuation in Python values therefore cannot change the generated input
 grammar. The original labels and categories remain available through
-`classes_` and `categories_`.
+`classes_` and `categories_`. C5.0 rejects a discrete attribute with one
+value, so the buffer declares at least two values for every categorical
+feature. A feature with fewer than two categories therefore has branches named
+`<unused>` in `export_text` and `export_json`, which no training case reaches.
 
 Prediction is processed in batches of 65,536 rows by default so native case
 storage and conversion scratch space do not grow with the complete prediction

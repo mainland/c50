@@ -363,6 +363,9 @@ def test_tuple_categories_keep_their_fitted_form() -> None:
     assert categories.dtype == np.dtype(object)
     assert categories.tolist() == [first, second]
     assert all(type(category) is tuple for category in categories)
+    text = fitted.export_text()
+    assert "'(0.0,)'" in text
+    assert "'(1,)'" in text
     np.testing.assert_array_equal(fitted.predict(X), y)
 
 

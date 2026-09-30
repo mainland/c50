@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import sys
 from collections.abc import Iterator, Mapping, Sequence
 from decimal import Decimal
 from fractions import Fraction
-from typing import Any, Literal, TypeAlias, cast
+from typing import Any, Literal, SupportsIndex, TypeAlias, cast
 
 import numpy as np
 from joblib import effective_n_jobs
@@ -37,13 +38,17 @@ from ._data import (
     Columns,
     Schema,
     as_integer,
+    category_token,
     dataframe_columns,
+    declared_value_count,
     encode_costs,
     fit_schema,
     is_integer_time_dtype,
     is_real_number,
     validate_costs,
 )
+from .inspection import export_json as _export_json
+from .inspection import export_text as _export_text
 
 ModelKindName: TypeAlias = Literal["tree", "rules"]
 TieOrderName: TypeAlias = Literal["reference", "stable"]
@@ -66,6 +71,8 @@ _WeightFactor: TypeAlias = (
 ClassWeight: TypeAlias = Mapping[Any, _WeightFactor] | Literal["balanced"]
 _SampleWeight: TypeAlias = ArrayLike | _WeightFactor | Sequence[_WeightFactor]
 
+# Display name of a declared value that no category uses.
+_UNUSED_VALUE = "<unused>"
 _BOOLEAN_PARAMETERS = (
     "subset_splits",
     "winnow",
@@ -429,6 +436,107 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
                 details.class_indices, dtype=np.intp
             )
         return _normalize_scores(scores, predicted)
+
+    def export_text(
+        self,
+        *,
+        max_depth: SupportsIndex | None = None,
+        include_empty: bool = True,
+    ) -> str:
+        """Render the fitted classifier with the original names and labels.
+
+        Features use ``feature_names_in_`` when available and otherwise
+        ``feature_<index>``. Classes and categories use the string forms of
+        ``classes_`` and ``categories_``. C5.0 needs two values for every
+        categorical feature, so a feature with fewer than two categories also
+        has branches named ``<unused>``, which no training case reaches.
+
+        Args:
+            max_depth: Maximum displayed tree depth, or ``None`` for all nodes.
+            include_empty: Whether to display tree leaves without training
+                support.
+
+        Returns:
+            The text produced by :func:`c50.export_text`.
+
+        Raises:
+            TypeError: If ``max_depth`` is neither ``None`` nor a count, as
+                :func:`c50.export_text` raises.
+            ValueError: If ``max_depth`` is negative.
+        """  # noqa: DOC502
+        check_is_fitted(self)
+        return _export_text(
+            self.model_.inspect(),
+            **self._display_names(),
+            max_depth=max_depth,
+            include_empty=include_empty,
+        )
+
+    def export_json(self) -> str:
+        """Export the fitted classifier's structure with original names.
+
+        Names, including ``<unused>``, follow :meth:`export_text`. The result
+        is metadata, not a loadable model. Persist the estimator or ``model_``
+        instead. Every per-feature list has ``n_features_in_`` entries, whether
+        or not the fit used sample weights. The case-weight attribute that a
+        weighted fit adds to the native schema does not appear, because no
+        condition tests it.
+
+        Returns:
+            The JSON produced by :func:`c50.export_json`, without the
+            case-weight entry.
+        """
+        check_is_fitted(self)
+        text = _export_json(self.model_.inspect(), **self._display_names())
+        if not self._schema.case_weight:
+            return text
+        # The native schema ends with the case-weight attribute, which no split
+        # tests. Drop its entry from each per-feature list.
+        count = self.n_features_in_
+        document = json.loads(text)
+        document["feature_names"] = document["feature_names"][:count]
+        for group in (*document["trees"], *document["rulesets"]):
+            group["feature_use"] = group["feature_use"][:count]
+        return (
+            json.dumps(document, indent=2, ensure_ascii=True, allow_nan=False)
+            + "\n"
+        )
+
+    def _display_names(self) -> dict[str, Any]:
+        """Map native schema names to the estimator's original names.
+
+        Returns:
+            Feature, class, and value names used in exported output.
+        """
+        feature_names = (
+            [str(name) for name in self.feature_names_in_]
+            if hasattr(self, "feature_names_in_")
+            else [f"feature_{index}" for index in range(self.n_features_in_)]
+        )
+        value_names: list[dict[str, str] | None] = [
+            {
+                **{
+                    category_token(index): str(value)
+                    for index, value in enumerate(categories)
+                },
+                **{
+                    category_token(index): _UNUSED_VALUE
+                    for index in range(
+                        len(categories),
+                        declared_value_count(len(categories)),
+                    )
+                },
+            }
+            for categories in self.categories_
+        ]
+        if self._schema.case_weight:
+            feature_names.append("case weight")
+            value_names.append(None)
+        return {
+            "feature_names": feature_names,
+            "class_names": [str(label) for label in self.classes_],
+            "value_names": value_names,
+        }
 
     def __sklearn_is_fitted__(self) -> bool:
         """Return whether native model state has been fitted.

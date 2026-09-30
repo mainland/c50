@@ -71,6 +71,7 @@ def _check_array_like_sample_weight(weights: ArrayLike) -> None:
 
 labels: NDArray[Any] = classifier.predict(X)
 probabilities: NDArray[np.float64] = classifier.predict_proba(X)
+assert_type(classifier.export_text(max_depth=np.int64(1)), str)
 
 inspection = model.inspect()
 assert_type(inspection, c50.ModelInspection)

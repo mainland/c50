@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import decimal
 import gc
 import json
 import math
@@ -96,6 +97,19 @@ def test_text_uses_a_shorter_decimal_neighbor_for_a_stored_cut() -> None:
     assert "<= 1.5474251e+26 ->" in export_text(loaded.inspect())
 
 
+def test_text_uses_shortest_stored_soft_bounds() -> None:
+    from c50.sklearn import C50Classifier
+
+    rng = np.random.default_rng(4)
+    values = np.round(rng.uniform(0, 1, (140, 1)), 3)
+    classes = (values[:, 0] > 0.5).astype(np.intp)
+    classes[np.abs(values[:, 0] - 0.5) < 0.1] ^= 1
+    classifier = C50Classifier(probabilistic_thresholds=True).fit(
+        values, classes
+    )
+    assert "soft=(0.597, 0.602, 0.607)" in classifier.export_text()
+
+
 def test_json_and_text_preserve_structure_and_escape_display_names() -> None:
     model = Model.train(NAMES, DATA)
     before = model.predict_scores("0, ?\n5, ?\n?, ?\n")
@@ -188,3 +202,94 @@ def test_ensemble_inspection_roundtrip_and_exports(kind: ModelKind) -> None:
     else:
         assert not snapshot.rulesets
         assert "tree 2:" in text
+
+
+@pytest.mark.parametrize("kind", [ModelKind.TREE, ModelKind.RULES])
+def test_value_names_replace_native_category_names(kind: ModelKind) -> None:
+    names = "no, yes.\nsize: continuous.\ncolor: red, green, blue.\n"
+    rows = [
+        f"{size}, {color}, {'yes' if color == 'red' else 'no'}"
+        for size in range(4)
+        for color in ("red", "green", "blue")
+    ]
+    options = Options()
+    options.subset_splits = True
+    options.minimum_cases = 1
+    snapshot = Model.train(
+        names, "\n".join(rows) + "\n", kind, options
+    ).inspect()
+    value_names = [None, {"red": "Rot", "green": "Gruen"}]
+
+    text = export_text(snapshot, value_names=value_names)
+    exported = json.loads(export_json(snapshot, value_names=value_names))
+
+    assert "'Rot'" in text
+    assert "'red'" not in text
+    conditions = [
+        branch["condition"]
+        for tree in exported["trees"]
+        for node in tree["nodes"]
+        for branch in node["branches"]
+    ] + [
+        condition
+        for ruleset in exported["rulesets"]
+        for rule in ruleset["rules"]
+        for condition in rule["conditions"]
+    ]
+    shown = {
+        value for condition in conditions for value in condition["values"]
+    }
+    assert "Rot" in shown
+    assert not shown & {"red", "green"}
+    for invalid in ([None], [None, {"red": 1}], [None, ["red"]]):
+        with pytest.raises(ValueError, match="value names"):
+            export_text(snapshot, value_names=invalid)  # type: ignore[arg-type]
+
+
+_HOSTILE_CONTEXTS = {
+    "small exponent range": {"Emax": 2, "Emin": -2},
+    "low precision": {"prec": 2},
+    "round down": {"rounding": decimal.ROUND_DOWN, "prec": 3},
+    "clamp": {"clamp": 1, "Emax": 5},
+    "inexact traps": {
+        "traps": [decimal.Inexact, decimal.Rounded],
+        "prec": 4,
+    },
+}
+
+
+@pytest.mark.parametrize(
+    "settings", _HOSTILE_CONTEXTS.values(), ids=list(_HOSTILE_CONTEXTS)
+)
+def test_text_ignores_the_decimal_context_of_the_caller(
+    settings: dict[str, object],
+) -> None:
+    from c50.sklearn import C50Classifier
+
+    X = np.array([[0.0], [0.1234567], [0.2], [0.3]] * 4)
+    y = [0, 1, 0, 1] * 4
+    classifier = C50Classifier(minimum_cases=1).fit(X, y)
+    snapshot = classifier.model_.inspect()
+
+    for render in (classifier.export_text, lambda: export_text(snapshot)):
+        expected = render()
+        assert "> 0.1234567" in expected
+        with decimal.localcontext(decimal.Context(**settings)) as context:
+            before = (
+                context.prec,
+                context.rounding,
+                context.Emin,
+                context.Emax,
+                context.clamp,
+                dict(context.traps),
+            )
+            assert render() == expected
+            assert not any(context.flags.values())
+            assert before == (
+                context.prec,
+                context.rounding,
+                context.Emin,
+                context.Emax,
+                context.clamp,
+                dict(context.traps),
+            )

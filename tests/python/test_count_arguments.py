@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Every count argument of the ``c50`` functions, run through the same values.
+"""Every count argument of both Python layers, run through the same values.
 
 The low-level layer follows the rule in the ``c50`` package docstring, and the
 estimator follows the rule in ``docs/estimator.md``. One table drives both, so
@@ -30,6 +30,7 @@ X = np.arange(12, dtype=np.float64).reshape(6, 2)
 Y = np.asarray(["low", "low", "low", "high", "high", "high"])
 
 SNAPSHOT = c50.train(NAMES, TRAINING).inspect()
+FITTED = C50Classifier().fit(X, Y)
 
 
 @dataclass(frozen=True)
@@ -103,6 +104,14 @@ LOW_LEVEL = [
     CountArgument(
         "c50.export_text",
         lambda value: c50.export_text(SNAPSHOT, max_depth=value),
+        invalid=(-1,),
+        valid=(0, 2**70),
+        none_ok=True,
+        message="max_depth",
+    ),
+    CountArgument(
+        "C50Classifier.export_text",
+        lambda value: FITTED.export_text(max_depth=value),
         invalid=(-1,),
         valid=(0, 2**70),
         none_ok=True,
