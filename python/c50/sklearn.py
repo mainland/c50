@@ -90,7 +90,8 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
     Numeric features are continuous by default. Non-numeric and Boolean
     features are categorical by default. Set ``categorical_features`` to a
     sequence of column indices or names to override inference. When it is set,
-    every unlisted feature is continuous.
+    every unlisted feature is continuous. See ``docs/estimator.md`` for data
+    frames other than pandas, whose own conversion decides the column types.
 
     The estimator converts arrays to the native dense representation, then
     delegates training and prediction to the low-level binding. It does not
@@ -1326,6 +1327,12 @@ def _time_frame(X: object) -> NDArray[Any] | None:
     ``object``, which turns the values into integers. For any other input the
     result is ``None``.
 
+    This conversion has no dtype, while scikit-learn converts with
+    ``dtype=object``, so it fails for tables that scikit-learn accepts, such as
+    a pyarrow table that holds a date column and an integer column. Any
+    ``Exception`` therefore gives ``None``, and scikit-learn's conversion
+    decides the result.
+
     Args:
         X: Input features in sample-by-feature order.
 
@@ -1333,12 +1340,9 @@ def _time_frame(X: object) -> NDArray[Any] | None:
         Time-valued NumPy array, or None if special handling is unnecessary.
 
     Raises:
-        ValueError: If the conversion raises an ``Exception`` other than
-            ``MemoryError``. A conversion that fails once is not retried,
-            because a retry that succeeds would discard the error.
         MemoryError: If the conversion exhausts memory. It propagates, as does
             a ``BaseException`` that is not an ``Exception``.
-    """  # noqa: DOC503
+    """
     if (
         isinstance(X, np.ndarray)
         or _is_pandas_object(X)
@@ -1349,8 +1353,8 @@ def _time_frame(X: object) -> NDArray[Any] | None:
         array = np.asarray(X)
     except MemoryError:
         raise
-    except Exception as exc:
-        raise _conversion_error("X", exc) from exc
+    except Exception:
+        return None
     if array.ndim != 2 or not is_integer_time_dtype(array.dtype):
         return None
     return array

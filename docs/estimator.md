@@ -47,12 +47,16 @@ integer dtype with `y.to_numpy(dtype=np.int64)` or
 `y.to_numpy(dtype=np.uint64)` before fitting.
 
 With `categorical_features=None`, numeric columns are continuous, and Boolean
-or non-numeric columns are categorical. Set `categorical_features` to a
-sequence of zero-based indices to override inference. String column names may
-also be used when the input exposes string feature names. A name must label
-exactly one column: a name that labels several raises `ValueError` and lists
-their positions, so select such a column by index. When an explicit sequence is
-present, every unlisted column is continuous. Set
+or non-numeric columns are categorical. For a data frame other than a pandas
+`DataFrame`, the library's conversion decides the column types first (see
+{ref}`data frames other than pandas <data-frames-other-than-pandas>`). Set
+`categorical_features` to a sequence of zero-based indices to override
+inference. String column names may also be used when scikit-learn reads string
+feature names from the input (see
+{ref}`pandas and Array API support <pandas-and-array-api-support>`). A name
+must label exactly one column: a name that labels several raises `ValueError`
+and lists their positions, so select such a column by index. When an
+explicit sequence is present, every unlisted column is continuous. Set
 `categorical_features="from_dtype"` to treat exactly the DataFrame columns with
 a pandas `category` dtype as categorical, as `HistGradientBoostingClassifier`
 does. Every other column, and every column of non-DataFrame input, is then
@@ -137,17 +141,27 @@ NumPy releases before 2.2 convert some durations in `W`, `D`, `h`, `m`, `s`,
 and `ms` longer than about 9 million years, positive or negative, to a wrong
 `datetime.timedelta` instead of an `int`. Such a value can equal another value
 of the column and share its category, as the `int64` maximum in days becomes
-`timedelta(days=-1)`. Polars and pyarrow
-columns in those units are affected. Keep durations within the range of
-`datetime.timedelta`.
+`timedelta(days=-1)`. Keep durations within the range of `datetime.timedelta`.
 
 Arrays, lists or object arrays of scalars, and polars and pyarrow tables whose
 columns are all nanosecond dates or durations give the same classifier and the
-same `categories_`. polars and pyarrow hold no other unit of the scalar group.
-A polars or pyarrow table that mixes a nanosecond column with columns of
-another type reaches C5.0 as the library's own conversion of the whole table
-makes it, and polars converts a nanosecond date in a table with float columns
-to floats, so cast those columns to `us` first. `NaT` is missing in every unit.
+same `categories_`. A pandas `datetime64` column is not equivalent to them: its
+values are `pandas.Timestamp` categories, which match only other
+`pandas.Timestamp` values. The same instants from `X.to_numpy()` are
+`datetime.datetime` values with current pandas and `numpy.datetime64` values
+with pandas 2.2, so a model fitted on the data frame raises `ValueError` for an
+unseen category when it predicts from the array, and the reverse. Predict with
+the same kind of container that you fit with. `NaT` is missing in every unit.
+
+(data-frames-other-than-pandas)=
+
+Except for the tables whose columns are all nanosecond dates or durations, a
+data frame other than a pandas `DataFrame` reaches the estimator as its own
+library converts the whole table. That conversion may change the type of any
+column, for example by turning dates, durations, or Boolean values into
+numbers, which train as continuous, or raise. To control the type of each
+column, pass a pandas `DataFrame`, for example through `X.to_pandas()`.
+Converting a polars table with `to_pandas()` needs pyarrow.
 
 The adapter maps class labels and categorical values to internal tokens before
 constructing the C5.0 names buffer and dense feature matrix. Delimiters and
@@ -245,11 +259,11 @@ library's exception, as does an object whose protocol probe raises. Any
 `MemoryError`, and a `BaseException` that is not an `Exception`, such as the
 `PanicException` of polars 2.0, propagate. So does an error that scikit-learn's
 own conversion of a data frame of step 3 raises. The estimator first converts
-such a data frame, other than a pandas one, once with `numpy.asarray` to find
-out whether it holds dates or durations. An `Exception` from that conversion
-gives the `ValueError` too, and a `MemoryError` propagates, even when a second
-conversion would succeed. Move an array to CPU memory, detach it, or convert
-its dtype first. See the
+such a data frame, other than a pandas one, with `numpy.asarray` to find out
+whether it holds dates or durations. A `MemoryError` from that conversion
+propagates. After any other exception, scikit-learn's conversion decides the
+result. Move an array to CPU memory, detach it, or convert its dtype first.
+See the
 [scikit-learn Array API contract](https://scikit-learn.org/stable/modules/array_api.html).
 
 With `array_api_dispatch=True`, scikit-learn checks that its inputs belong to
@@ -398,9 +412,10 @@ estimator checks the type before it converts any weight to `float64`:
   ragged list or in an object array.
 - A NaN or infinite number, including a `decimal.Decimal`, raises `ValueError`.
   A missing value in an array from another library raises the error for the
-  value that the conversion produces. A null in a polars or pyarrow numeric
-  array becomes NaN and raises `ValueError`. A null in a string or Boolean
-  array becomes `None` and raises `TypeError`.
+  value that the conversion produces. A null in a polars or pyarrow integer or
+  floating-point array becomes NaN and raises `ValueError`. A null in a string,
+  Boolean, or decimal array, such as a polars `Decimal` or a pyarrow
+  `decimal128` array, becomes `None` and raises `TypeError`.
 
 The estimator passes the weights to C5.0 as its case-weight attribute. C5.0
 uses case weights when it counts cases but never tests them in a classifier.
