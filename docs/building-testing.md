@@ -18,6 +18,7 @@ their current results.
 | Linux x86-64 | AFL++ `afl-clang-lto` | `sanitizers.yml`, `afl-seed-replay` | Replay of the checked-in fuzz seeds |
 | Linux ARM64 | GCC on `ubuntu-24.04-arm` | `validation.yml`, `native` | Native build, CTest, and installed consumers |
 | macOS ARM64 | AppleClang on `macos-15` | `validation.yml`, `native` | Native build, CTest, and installed consumers |
+| Windows x86-64 | MSVC on `windows-2022`, Python 3.12 | `validation.yml`, `windows` | Native build with the Python extension, CTest, installed consumers, and Python tests |
 | Linux x86-64 | Python 3.12 and the pinned checkers | `validation.yml`, `lint` | The pre-commit hooks: ruff, ruff format, mypy, pydoclint, zizmor on the workflows, codespell, rumdl, and file hygiene checks |
 | Python 3.11 | joblib 1.3.0, NumPy 1.26.4, pandas 2.2.3, scikit-learn 1.6.1 | `validation.yml`, `python-and-docs` | Python tests, mypy, and stubtest |
 | Python 3.11 through 3.14 | Latest releases | `validation.yml`, `python-and-docs` | As for the minimum versions. Python 3.12 also runs the tutorial test and builds the documentation. |
@@ -26,9 +27,14 @@ Free-threaded Python, GPU arrays, and other compiler or platform combinations
 are not tested. Four tests run only on Linux. `in-memory-without-files`,
 `allocation-failure`, and `parallel-failure` need GNU or Clang on Linux because
 they link with `-Wl,--wrap`, and `writable-global-inventory` reads ELF symbols
-with GNU `nm`. The macOS job omits them, so the no-file guarantee, the
-allocation-failure behavior, and the parallel-failure guarantees are tested
+with GNU `nm`. The macOS and Windows jobs omit them, so the no-file guarantee,
+the allocation-failure behavior, and the parallel-failure guarantees are tested
 only on Linux. The portable contract and installed-consumer tests still run.
+The `locale-independence` test exits with status 77, which CTest reports as
+skipped, on Windows, so the Windows branch of its locale scope has no C++ test.
+It also builds the Python extension with Visual Studio, a multi-configuration
+generator, so its CTest run checks that the build tree places the extension
+next to its package.
 
 Native CI configures a C++14 project default to verify that each target
 declares its own C++17 requirement. The platform labels follow the
