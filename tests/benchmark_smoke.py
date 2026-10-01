@@ -56,6 +56,7 @@ def main() -> None:
                 str(REPOSITORY / "benchmarks" / "run.py"),
                 "--suite",
                 "smoke",
+                "--allow-dirty",
                 "--jobs",
                 "2",
                 "--cache",
@@ -81,6 +82,7 @@ def main() -> None:
         (sample,) = comparison["samples"]["c50"]
         assert sample["wall_seconds"] > 0
         assert sample["peak_rss_bytes"] > 0
+    assert len(result["source"]["commit"]) == 40
 
 
 if __name__ == "__main__":

@@ -7,6 +7,8 @@ import argparse
 import hashlib
 import json
 import os
+import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -89,6 +91,22 @@ def run(command: Sequence[str | Path], **kwargs: Any) -> str:
     return str(completed.stdout)
 
 
+def sha256(path: Path) -> str:
+    """Return the SHA-256 digest of a file.
+
+    Args:
+        path: Path of the input file.
+
+    Returns:
+        Hexadecimal digest of the file contents.
+    """
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def classifier_digest(text: str) -> str:
     """Hash a serialized classifier without its dated id line.
 
@@ -105,6 +123,90 @@ def classifier_digest(text: str) -> str:
     if not separator or not first.startswith("id="):
         raise ValueError("serialized classifier has no id line")
     return hashlib.sha256(rest.encode()).hexdigest()
+
+
+def source_provenance(allow_dirty: bool) -> dict[str, Any]:
+    """Describe the checked-out source that the suite measures.
+
+    Args:
+        allow_dirty: Allow measurements with tracked changes in the checkout.
+
+    Returns:
+        Git revision, description, and working-tree provenance.
+
+    Raises:
+        SystemExit: The checkout has tracked changes and dirty inputs are
+            disabled.
+    """
+    commit = run(["git", "rev-parse", "HEAD"], cwd=REPOSITORY).strip()
+    status = run(
+        ["git", "status", "--porcelain", "--untracked-files=no"],
+        cwd=REPOSITORY,
+    )
+    if status and not allow_dirty:
+        raise SystemExit(
+            "the working tree has uncommitted changes; commit them or pass "
+            "--allow-dirty"
+        )
+    describe = run(
+        ["git", "describe", "--tags", "--always", "--dirty"], cwd=REPOSITORY
+    )
+    tags = run(["git", "tag", "--points-at", "HEAD"], cwd=REPOSITORY).split()
+    return {
+        "commit": commit,
+        "describe": describe.strip(),
+        "dirty": bool(status),
+        "tag": tags[0] if len(tags) == 1 and not status else None,
+    }
+
+
+def machine_provenance() -> dict[str, Any]:
+    """Describe the machine, including settings that affect timing noise.
+
+    Returns:
+        Platform and machine settings recorded with the run.
+    """
+
+    def read(path: str) -> str | None:
+        try:
+            return Path(path).read_text().strip()
+        except OSError:
+            return None
+
+    cpu = None
+    memory = None
+    cpuinfo = read("/proc/cpuinfo") or ""
+    match = re.search(r"^model name\s*:\s*(.+)$", cpuinfo, re.M)
+    if match:
+        cpu = match.group(1)
+    meminfo = read("/proc/meminfo") or ""
+    match = re.search(r"^MemTotal:\s*(\d+) kB", meminfo, re.M)
+    if match:
+        memory = int(match.group(1)) * 1024
+    return {
+        "platform": platform.platform(),
+        "machine": platform.machine(),
+        "cpu": cpu or platform.processor(),
+        "logical_cpus": os.cpu_count(),
+        "memory_bytes": memory,
+        "cpu_governor": read(
+            "/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"
+        ),
+        "boost": read("/sys/devices/system/cpu/cpufreq/boost"),
+        "python": platform.python_version(),
+    }
+
+
+def compiler_version(compiler: str) -> str:
+    """Return the first line of the compiler's version banner.
+
+    Args:
+        compiler: Compiler executable to query.
+
+    Returns:
+        Version banner up to the first newline.
+    """
+    return run([compiler, "--version"]).splitlines()[0]
 
 
 def build_library(work: Path, jobs: int) -> dict[str, Any]:
@@ -126,6 +228,7 @@ def build_library(work: Path, jobs: int) -> dict[str, Any]:
         build,
         "-DCMAKE_BUILD_TYPE=Release",
         "-DBUILD_TESTING=OFF",
+        "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
     ]
     run(configure)
     run(
@@ -139,9 +242,26 @@ def build_library(work: Path, jobs: int) -> dict[str, Any]:
             "c50_cli",
         ]
     )
+    cache = (build / "CMakeCache.txt").read_text()
+
+    def setting(name: str) -> str:
+        match = re.search(rf"^{name}:[A-Z]+=(.*)$", cache, re.M)
+        return match.group(1) if match else ""
+
+    # Record the command that compiled one learner source, because CMake adds
+    # per-target options, such as -ffloat-store, that the cache omits.
+    commands = json.loads((build / "compile_commands.json").read_text())
+    learner = next(c for c in commands if c["file"].endswith("src/contin.cpp"))
+    command = learner.get("command") or " ".join(learner["arguments"])
+    command = command.replace(str(build), "<build>").replace(
+        str(REPOSITORY), "<source>"
+    )
     program = build / "c5.0"
     record: dict[str, Any] = {
         "build_type": "Release",
+        "cxx_compiler": compiler_version(setting("CMAKE_CXX_COMPILER")),
+        "learner_compile_command": command,
+        "program_sha256": sha256(program),
     }
     return {"program": program, "record": record}
 
@@ -362,6 +482,11 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
         "--repeats", type=int, help="override the suite's repeats"
     )
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    parser.add_argument(
+        "--allow-dirty",
+        action="store_true",
+        help="measure a working tree with uncommitted changes",
+    )
     return parser.parse_args(argv)
 
 
@@ -387,6 +512,7 @@ def main(argv: Sequence[str]) -> int:
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
 
+    source = source_provenance(args.allow_dirty)
     work = (
         args.work or Path(tempfile.mkdtemp(prefix="c50-benchmarks-"))
     ).resolve()
@@ -420,6 +546,8 @@ def main(argv: Sequence[str]) -> int:
         "boost_trials": suite.boost_trials,
         "started": started,
         "finished": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "source": source,
+        "machine": machine_provenance(),
         "builds": builds,
         "datasets": [d.record() for d in prepared.values()],
         "comparisons": comparisons,
