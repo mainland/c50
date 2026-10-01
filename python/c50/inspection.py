@@ -176,8 +176,8 @@ def export_json(
 def _single(value: float) -> str:
     """Return the shortest text that reads back as the same float32 value.
 
-    C5.0 stores thresholds and priors in single precision, so printing the
-    widened double would show digits that the model does not hold.
+    C5.0 stores thresholds in single precision, so printing the widened
+    double would show digits that the model does not hold.
 
     Args:
         value: Value to convert or inspect.
@@ -217,6 +217,23 @@ def _single(value: float) -> str:
 
     # Nine significant digits identify every finite binary32 value.
     return f"{stored:.9g}"
+
+
+def _lift(cover: float, correct: float, prior: float) -> str:
+    """Return a rule's lift as C5.0 serializes it, to six significant digits.
+
+    The model stores lift rather than the prior, which the loader derives
+    from it, so lift is the quantity that the model holds.
+
+    Args:
+        cover: Total training weight covered by the rule.
+        correct: Training weight correctly covered by the rule.
+        prior: Prior probability of the predicted class.
+
+    Returns:
+        Formatted lift for use in the rule description.
+    """
+    return f"{(correct + 1) / ((cover + 2) * prior):.6g}"
 
 
 def _condition_text(
@@ -339,6 +356,7 @@ def export_text(
                 f"  rule {index}: {conditions} -> "
                 f"{classes[rule.predicted_class]!r} "
                 f"(cover={rule.cover:g}, correct={rule.correct:g}, "
-                f"prior={_single(rule.prior)}, vote={rule.vote}/1000)"
+                f"lift={_lift(rule.cover, rule.correct, rule.prior)}, "
+                f"vote={rule.vote}/1000)"
             )
     return "\n".join(lines) + "\n"
