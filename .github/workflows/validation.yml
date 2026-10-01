@@ -194,6 +194,7 @@ jobs:
           python -m pytest
           python -m mypy
           python -m mypy.stubtest --allowlist tests/typing/stubtest-allowlist.txt c50._c50
+          python tests/benchmark_smoke.py
       - name: Build strict Doxygen and Sphinx documentation
         if: matrix.python == '3.12' && matrix.dependencies == 'latest'
         run: python -m sphinx -W --keep-going -b html docs docs/_build/html

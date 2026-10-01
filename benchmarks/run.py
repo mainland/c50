@@ -1,0 +1,443 @@
+#!/usr/bin/env python3
+"""Run a benchmark suite and write one JSON result."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import datasets
+from datasets import Dataset, SyntheticSpec
+
+FORMAT_VERSION = 1
+REPOSITORY = Path(__file__).resolve().parents[1]
+
+# The launcher that measured() runs commands through. main() builds it.
+LAUNCHER: Path | None = None
+
+
+@dataclass(frozen=True)
+class Comparison:
+    """A dataset and the classifier kinds to train.
+
+    Attributes:
+        dataset: Dataset for the training run.
+        classifiers: Classifier kinds to train.
+    """
+
+    dataset: str | SyntheticSpec
+    classifiers: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Suite:
+    """A named set of comparisons.
+
+    Attributes:
+        comparisons: Dataset and classifier combinations to measure.
+        repeats: Number of repetitions of each measurement.
+        boost_trials: Number of trials in a boosted classifier.
+        needs_network: Whether preparing the data needs network access.
+    """
+
+    comparisons: tuple[Comparison, ...]
+    repeats: int
+    boost_trials: int
+    needs_network: bool = field(default=False)
+
+
+SUITES = {
+    # A fast run of every code path, for CI and development.
+    "smoke": Suite(
+        comparisons=(
+            Comparison(SyntheticSpec(2000, 12, 2), ("tree", "rules", "boost")),
+        ),
+        repeats=1,
+        boost_trials=3,
+    ),
+}
+
+
+def run(command: Sequence[str | Path], **kwargs: Any) -> str:
+    """Run a command and return its standard output.
+
+    Args:
+        command: Command to execute, including its arguments.
+        **kwargs: Keyword arguments forwarded to the subprocess.
+
+    Returns:
+        Standard output decoded as text.
+    """
+    completed = subprocess.run(
+        [str(part) for part in command],
+        check=True,
+        capture_output=True,
+        text=True,
+        **kwargs,
+    )
+    return str(completed.stdout)
+
+
+def classifier_digest(text: str) -> str:
+    """Hash a serialized classifier without its dated id line.
+
+    Args:
+        text: Serialized classifier text.
+
+    Returns:
+        Hexadecimal SHA-256 digest of the normalized classifier.
+
+    Raises:
+        ValueError: The serialized classifier has no identifier line.
+    """
+    first, separator, rest = text.partition("\n")
+    if not separator or not first.startswith("id="):
+        raise ValueError("serialized classifier has no id line")
+    return hashlib.sha256(rest.encode()).hexdigest()
+
+
+def build_library(work: Path, jobs: int) -> dict[str, Any]:
+    """Build the command-line program in Release mode.
+
+    Args:
+        work: Directory for build products and temporary runs.
+        jobs: Number of parallel build jobs.
+
+    Returns:
+        Build paths and provenance for the measured implementation.
+    """
+    build = work / "build"
+    configure: list[str | Path] = [
+        "cmake",
+        "-S",
+        REPOSITORY,
+        "-B",
+        build,
+        "-DCMAKE_BUILD_TYPE=Release",
+        "-DBUILD_TESTING=OFF",
+    ]
+    run(configure)
+    run(
+        [
+            "cmake",
+            "--build",
+            build,
+            "--parallel",
+            str(jobs),
+            "--target",
+            "c50_cli",
+        ]
+    )
+    program = build / "c5.0"
+    record: dict[str, Any] = {
+        "build_type": "Release",
+    }
+    return {"program": program, "record": record}
+
+
+def build_launcher(work: Path) -> Path:
+    """Compile ``measure.c``, which starts each measured command.
+
+    Args:
+        work: Directory for build products and temporary runs.
+
+    Returns:
+        Path to the compiled measurement launcher.
+    """
+    launcher = work / "measure"
+    run(["cc", "-O2", "-o", launcher, Path(__file__).with_name("measure.c")])
+    return launcher
+
+
+def load_average() -> float:
+    """Return the one-minute load average of the host.
+
+    Returns:
+        Average runnable load over the preceding minute.
+
+    Raises:
+        RuntimeError: On Windows, which has no load average. The suite requires
+            Linux or macOS.
+    """
+    if sys.platform == "win32":
+        raise RuntimeError("the benchmark suite requires Linux or macOS")
+    else:
+        return os.getloadavg()[0]
+
+
+def measured(
+    command: Sequence[str | Path], cwd: Path, env: dict[str, str] | None = None
+) -> dict[str, Any]:
+    """Run a command and return its wall time, CPU time, and peak RSS.
+
+    The command runs under the launcher, so that its peak RSS does not include
+    the memory of this process.
+
+    Args:
+        command: Command to execute, including its arguments.
+        cwd: Working directory of the measured process.
+        env: Child environment, or None to inherit the current environment.
+
+    Returns:
+        Wall time, user and system CPU time, peak RSS, and host load.
+
+    Raises:
+        RuntimeError: The launcher is unavailable or the command fails.
+    """
+    if LAUNCHER is None:
+        raise RuntimeError("the measurement launcher has not been built")
+    load = load_average()
+    usage_path = cwd / "usage.json"
+    with (cwd / "stdout.txt").open("w") as stdout:
+        start = time.perf_counter()
+        completed = subprocess.run(
+            [str(LAUNCHER), str(usage_path), *(str(part) for part in command)],
+            cwd=cwd,
+            stdout=stdout,
+            stderr=subprocess.PIPE,
+            env=env,
+            check=False,
+        )
+        wall = time.perf_counter() - start
+    if completed.returncode != 0:
+        raise RuntimeError(
+            f"{command[0]} failed with status {completed.returncode}: "
+            f"{completed.stderr.decode()}"
+        )
+    usage = json.loads(usage_path.read_text())
+    return {
+        "wall_seconds": wall,
+        "user_seconds": usage["user_seconds"],
+        "system_seconds": usage["system_seconds"],
+        "peak_rss_bytes": usage["maxrss"]
+        * (1 if sys.platform == "darwin" else 1024),
+        "load_average": load,
+    }
+
+
+def classifier_arguments(kind: str, boost_trials: int) -> list[str]:
+    """Return the command-line options that select a classifier kind.
+
+    Args:
+        kind: Classifier kind to train.
+        boost_trials: Number of trials in a boosted classifier.
+
+    Returns:
+        Options to append after the dataset argument.
+    """
+    return {"tree": [], "rules": ["-r"], "boost": ["-t", str(boost_trials)]}[
+        kind
+    ]
+
+
+def run_program(
+    program: Path, dataset: Dataset, arguments: list[str], work: Path
+) -> dict[str, Any]:
+    """Train with one command-line program in a fresh directory.
+
+    Args:
+        program: Path to the C5.0 executable.
+        dataset: Dataset for the training run.
+        arguments: Additional command-line arguments.
+        work: Directory for build products and temporary runs.
+
+    Returns:
+        Run measurements and the serialized classifier digest.
+    """
+    directory = Path(tempfile.mkdtemp(dir=work))
+    try:
+        stem = dataset.stem.name
+        for suffix in (".names", ".data"):
+            (directory / f"{stem}{suffix}").symlink_to(
+                dataset.stem.with_suffix(suffix)
+            )
+        sample = measured([program, "-f", stem, *arguments], directory)
+        suffix = ".rules" if "-r" in arguments else ".tree"
+        sample["classifier_sha256"] = classifier_digest(
+            (directory / f"{stem}{suffix}").read_text()
+        )
+        return sample
+    finally:
+        shutil.rmtree(directory)
+
+
+def compare(
+    suite: Suite,
+    comparison: Comparison,
+    dataset: Dataset,
+    programs: dict[str, Path],
+    work: Path,
+) -> list[dict[str, Any]]:
+    """Alternate the programs on one dataset for each classifier kind.
+
+    Args:
+        suite: Suite specifying repetitions and training settings.
+        comparison: Dataset and classifier kinds selected for comparison.
+        dataset: Dataset for the training run.
+        programs: Executable paths keyed by implementation name.
+        work: Directory for build products and temporary runs.
+
+    Returns:
+        Comparison records for the requested classifier kinds.
+    """
+    results = []
+    for kind in comparison.classifiers:
+        arguments = classifier_arguments(kind, suite.boost_trials)
+        samples: dict[str, list[dict[str, Any]]] = {
+            name: [] for name in programs
+        }
+        for repeat in range(suite.repeats):
+            order = list(programs)
+            if repeat % 2:
+                order.reverse()
+            for name in order:
+                progress(
+                    f"{dataset.name} {kind} {name} "
+                    f"{repeat + 1}/{suite.repeats}"
+                )
+                samples[name].append(
+                    run_program(programs[name], dataset, arguments, work)
+                )
+        digests = {
+            s["classifier_sha256"] for runs in samples.values() for s in runs
+        }
+        results.append(
+            {
+                "dataset": dataset.name,
+                "classifier": kind,
+                "arguments": arguments,
+                "same_classifier": len(digests) == 1,
+                "samples": samples,
+            }
+        )
+    return results
+
+
+def progress(message: str) -> None:
+    """Print a timestamped progress message to standard error.
+
+    Args:
+        message: Text to write to standard error.
+    """
+    print(
+        f"[{time.strftime('%H:%M:%S')}] {message}", file=sys.stderr, flush=True
+    )
+
+
+def parse_args(argv: Sequence[str]) -> argparse.Namespace:
+    """Parse the command line of the benchmark driver.
+
+    Args:
+        argv: Command-line arguments after the program name.
+
+    Returns:
+        Parsed benchmark options.
+    """
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--suite", choices=tuple(SUITES), default="smoke")
+    parser.add_argument(
+        "--cache",
+        type=Path,
+        default=Path.home() / ".cache" / "c50-benchmarks",
+        help="directory for datasets (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--work", type=Path, help="build and scratch directory"
+    )
+    parser.add_argument(
+        "--output", type=Path, help="result file (default: stdout)"
+    )
+    parser.add_argument(
+        "--repeats", type=int, help="override the suite's repeats"
+    )
+    parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    return parser.parse_args(argv)
+
+
+def main(argv: Sequence[str]) -> int:
+    """Run the benchmark driver or one of its measured child processes.
+
+    Args:
+        argv: Command-line arguments after the program name.
+
+    Returns:
+        Process exit code for the selected operation.
+
+    Raises:
+        SystemExit: A repeat count is invalid.
+    """
+    global LAUNCHER
+    args = parse_args(argv)
+    suite = SUITES[args.suite]
+    if args.repeats is not None:
+        if args.repeats < 1:
+            raise SystemExit("--repeats must be positive")
+        suite = Suite(**{**suite.__dict__, "repeats": args.repeats})
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+
+    work = (
+        args.work or Path(tempfile.mkdtemp(prefix="c50-benchmarks-"))
+    ).resolve()
+    work.mkdir(parents=True, exist_ok=True)
+    progress(f"building in {work}")
+    LAUNCHER = build_launcher(work)
+    library = build_library(work, args.jobs)
+    programs = {"c50": library["program"]}
+    builds: dict[str, Any] = {"c50": library["record"]}
+
+    prepared: dict[str, Dataset] = {}
+
+    def dataset(name: str | SyntheticSpec) -> Dataset:
+        key = name if isinstance(name, str) else name.name
+        if key not in prepared:
+            progress(f"preparing {key}")
+            prepared[key] = datasets.prepare(name, args.cache)
+        return prepared[key]
+
+    started = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    comparisons: list[dict[str, Any]] = []
+    for comparison in suite.comparisons:
+        comparisons += compare(
+            suite, comparison, dataset(comparison.dataset), programs, work
+        )
+
+    result = {
+        "format_version": FORMAT_VERSION,
+        "suite": args.suite,
+        "repeats": suite.repeats,
+        "boost_trials": suite.boost_trials,
+        "started": started,
+        "finished": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "builds": builds,
+        "datasets": [d.record() for d in prepared.values()],
+        "comparisons": comparisons,
+    }
+    text = json.dumps(result, indent=2, sort_keys=True) + "\n"
+    if args.output:
+        args.output.write_text(text)
+    else:
+        sys.stdout.write(text)
+    mismatches = [
+        f"{c['dataset']} {c['classifier']}"
+        for c in comparisons
+        if not c["same_classifier"]
+    ]
+    for mismatch in mismatches:
+        progress(f"classifiers differ: {mismatch}")
+    return 1 if mismatches else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

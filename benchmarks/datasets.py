@@ -224,6 +224,7 @@ def prepare(name: str | SyntheticSpec, cache: Path) -> Dataset:
     Returns:
         The prepared dataset.
     """
+    cache = cache.resolve()
     if isinstance(name, SyntheticSpec):
         label = name.name
         source: dict[str, Any] = {"kind": "synthetic", **name.__dict__}
