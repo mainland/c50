@@ -65,6 +65,13 @@ than `"from_dtype"` or another value that is not a sequence, and when an entry
 is neither a name nor an integer index, and `ValueError` for an unknown name, an
 index outside the columns, or a repeated column.
 
+A categorical column with an ordered pandas `category` dtype becomes a C5.0
+ordered discrete attribute. Its categories keep the dtype's order, and C5.0
+tests it with one three-way split at a cut between consecutive categories
+instead of one branch per category. Use an unordered dtype to treat the
+categories as unordered. C5.0 treats an ordered attribute with fewer than three
+categories in the training data as unordered.
+
 `None`, numeric NaN, `pd.NA`, and `pd.NaT` represent missing feature values.
 A `Decimal` NaN, quiet or signaling, is missing like any other numeric NaN.
 Infinite continuous values, and finite values beyond the single-precision
