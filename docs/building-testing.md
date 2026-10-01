@@ -281,8 +281,8 @@ public-API type checks with:
 
 ### Lint and format
 
-The Python sources and tooling scripts follow the ruff configuration in
-`pyproject.toml`. Code, comments, and docstrings are limited
+The Python sources, benchmark scripts, and tooling scripts follow the ruff
+configuration in `pyproject.toml`. Code, comments, and docstrings are limited
 to 79 columns. The pre-commit hooks run ruff, mypy, and pydoclint from `.venv`,
 so install the pinned checkers into it with pip 25.1 or newer, then run every
 hook over the tree. The lint environment needs Python 3.11 or newer, because
