@@ -94,7 +94,8 @@ def test_enumeration_pickle_names_the_public_module(
 
 
 # Pickles of c50.TieOrder.STABLE that the release with pybind11 enumerations
-# wrote, at every protocol. Every 1.x release must load them.
+# wrote, at every protocol. Every 1.x release must load them, as
+# docs/stability.md promises.
 _RECORDED_ENUMERATION_PICKLES: list[bytes] = [
     b"cc50\n_restore_enum\np0\n(VTieOrder\np1\nVSTABLE\np2\ntp3\nRp4\n.",
     (
