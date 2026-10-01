@@ -1,5 +1,14 @@
 #!/usr/bin/env python3
-"""Run a benchmark suite and write one JSON result."""
+"""Run a benchmark suite and write one JSON result.
+
+The suite compares this library's ``c5.0`` program with the imported C5.0
+Release 2.07 program on the same input files, in time and peak memory, and
+checks that both write the same classifier.
+
+The driver builds both programs itself, from the current checkout and from
+the canonical upstream archive, and records their provenance with every
+sample. See ``benchmarks/README.md``.
+"""
 
 from __future__ import annotations
 
@@ -12,6 +21,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 from collections.abc import Sequence
@@ -24,6 +34,11 @@ from datasets import Dataset, SyntheticSpec
 
 FORMAT_VERSION = 1
 REPOSITORY = Path(__file__).resolve().parents[1]
+ARCHIVE_SHA256 = (
+    "309db588eda420c06701bf8ae74c06a6c923e9a06e714a598ea761bcadfc5e2e"
+)
+REFERENCE_CC = ["gcc", "-ffloat-store"]
+REFERENCE_CFLAGS = ["-O3"]
 
 # The launcher that measured() runs commands through. main() builds it.
 LAUNCHER: Path | None = None
@@ -31,7 +46,7 @@ LAUNCHER: Path | None = None
 
 @dataclass(frozen=True)
 class Comparison:
-    """A dataset and the classifier kinds to train.
+    """A dataset and the classifier kinds to train with both programs.
 
     Attributes:
         dataset: Dataset for the training run.
@@ -59,6 +74,8 @@ class Suite:
     needs_network: bool = field(default=False)
 
 
+SCALE = SyntheticSpec(rows=1_000_000, features=100, categorical_features=10)
+
 SUITES = {
     # A fast run of every code path, for CI and development.
     "smoke": Suite(
@@ -67,6 +84,16 @@ SUITES = {
         ),
         repeats=1,
         boost_trials=3,
+    ),
+    "release": Suite(
+        comparisons=(
+            Comparison("adult", ("tree", "rules", "boost")),
+            Comparison("covertype", ("tree", "rules", "boost")),
+            Comparison(SCALE, ("tree",)),
+        ),
+        repeats=5,
+        boost_trials=10,
+        needs_network=True,
     ),
 }
 
@@ -264,6 +291,78 @@ def build_library(work: Path, jobs: int) -> dict[str, Any]:
         "program_sha256": sha256(program),
     }
     return {"program": program, "record": record}
+
+
+def build_reference(archive: Path, work: Path) -> dict[str, Any]:
+    """Build the imported program as its Makefile builds the production c5.0.
+
+    The Makefile concatenates the sources into one file and compiles it with
+    ``gcc -ffloat-store -O3``. Doing the same here avoids its ``csh``
+    dependency.
+
+    Args:
+        archive: Path to the pinned Release 2.07 archive.
+        work: Directory for build products and temporary runs.
+
+    Returns:
+        Program locations and provenance for the reference builds.
+
+    Raises:
+        SystemExit: The archive digest or upstream source list cannot be
+            verified.
+    """
+    digest = sha256(archive)
+    if digest != ARCHIVE_SHA256:
+        raise SystemExit(
+            f"{archive} has SHA-256 {digest}, not {ARCHIVE_SHA256}"
+        )
+    source = work / "reference"
+    shutil.rmtree(source, ignore_errors=True)
+    source.mkdir(parents=True)
+    with tarfile.open(archive) as bundle:
+        bundle.extractall(source, filter="data")
+    makefile = (source / "Makefile").read_text()
+    match = re.search(r"^src\s*=\\\n((?:\t.*\n)+)", makefile, re.M)
+    if not match:
+        raise SystemExit(
+            "cannot find the source list in the upstream Makefile"
+        )
+    files = [
+        line.strip().rstrip("\\").strip()
+        for line in match.group(1).splitlines()
+    ]
+    parts = [(source / "defns.i").read_text(errors="surrogateescape")]
+    parts += [
+        (source / name).read_text(errors="surrogateescape") for name in files
+    ]
+    combined = "".join(parts)
+    combined = "\n".join(
+        line
+        for line in combined.split("\n")
+        if not re.search("defns.i|extern.i", line)
+    )
+    (source / "c50gt.c").write_text(combined, errors="surrogateescape")
+    program = source / "c5.0"
+    run(
+        [
+            *REFERENCE_CC,
+            *REFERENCE_CFLAGS,
+            "-o",
+            program,
+            source / "c50gt.c",
+            "-lm",
+        ],
+        cwd=source,
+    )
+    return {
+        "program": program,
+        "record": {
+            "archive_sha256": digest,
+            "compiler": compiler_version(REFERENCE_CC[0]),
+            "command": " ".join([*REFERENCE_CC, *REFERENCE_CFLAGS]),
+            "program_sha256": sha256(program),
+        },
+    }
 
 
 def build_launcher(work: Path) -> Path:
@@ -467,6 +566,12 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--suite", choices=tuple(SUITES), default="smoke")
     parser.add_argument(
+        "--reference-archive",
+        type=Path,
+        help="C50.tgz, the canonical C5.0 Release 2.07 GPL Edition archive; "
+        "without it, the comparison runs only this library's program",
+    )
+    parser.add_argument(
         "--cache",
         type=Path,
         default=Path.home() / ".cache" / "c50-benchmarks",
@@ -500,7 +605,8 @@ def main(argv: Sequence[str]) -> int:
         Process exit code for the selected operation.
 
     Raises:
-        SystemExit: A repeat count is invalid.
+        SystemExit: A repeat count is invalid or the release archive is
+            missing.
     """
     global LAUNCHER
     args = parse_args(argv)
@@ -509,6 +615,8 @@ def main(argv: Sequence[str]) -> int:
         if args.repeats < 1:
             raise SystemExit("--repeats must be positive")
         suite = Suite(**{**suite.__dict__, "repeats": args.repeats})
+    if args.suite == "release" and args.reference_archive is None:
+        raise SystemExit("the release suite requires --reference-archive")
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
 
@@ -522,6 +630,10 @@ def main(argv: Sequence[str]) -> int:
     library = build_library(work, args.jobs)
     programs = {"c50": library["program"]}
     builds: dict[str, Any] = {"c50": library["record"]}
+    if args.reference_archive is not None:
+        reference = build_reference(args.reference_archive, work)
+        programs = {"reference": reference["program"], **programs}
+        builds["reference"] = reference["record"]
 
     prepared: dict[str, Dataset] = {}
 
