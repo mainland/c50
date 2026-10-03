@@ -212,17 +212,20 @@ for dense data. When a DataFrame mixes sparse and other columns, the estimator
 warns with `UserWarning` and converts each sparse column to a dense array. The
 other columns keep their dtypes. `fit` and `predict` raise the same exceptions.
 
-The order in which categories are declared to C5.0 can change the classifier.
-The estimator therefore derives the order from the training values, not from
-the order of the rows. A pandas `category` column keeps its dtype's order,
-without unused categories. Other categorical values are grouped by type, with
-types ordered by module and name, and sorted within each type. All real numbers
-other than `bool` form one group, so `int` and `float` values sort together.
-`categories_` lists each feature's categories in this order. NumPy dates and
-durations in the scalar group sort by unit, from `Y` to `as`, then by step,
-then by count. Values of any other type that cannot be sorted keep their order
-of first occurrence. On the OpenML adult data, four random permutations of the
-training rows each trained the same classifier as the original order.
+The order in which categories are declared to C5.0 can change the classifier,
+as {doc}`compatibility` describes. The estimator therefore derives the order
+from the training values, not from the order of the rows. A pandas `category`
+column keeps its dtype's order, without unused categories. Other categorical
+values are grouped by type, with types ordered by module and name, and sorted
+within each type. All real numbers other than `bool` form one group, so `int`
+and `float` values sort together. `categories_` lists each feature's categories
+in this order. NumPy dates and durations in the scalar group sort by unit, from
+`Y` to `as`, then by step, then by count. Other values are put in the order of
+their `repr` and then sorted, so that a type with only a partial order, such as
+`frozenset`, gets the same order for every order of the rows. Values of any
+other type that cannot be sorted keep their order of first occurrence. On the
+OpenML adult data, four random permutations of the training rows each trained
+the same classifier as the original order.
 
 pandas is a test dependency, not a runtime requirement. The estimator uses CPU
 NumPy arrays and returns NumPy arrays. It declares `array_api_support=False`.
