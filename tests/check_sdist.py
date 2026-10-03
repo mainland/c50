@@ -14,8 +14,10 @@ import subprocess
 import sys
 import tarfile
 
-# Tracked files that sdist.exclude in pyproject.toml deliberately omits.
-EXCLUDED: set[str] = set()
+# Tracked files that sdist.exclude in pyproject.toml deliberately omits. The
+# retained release benchmark result is tracked for the performance tables and
+# stays out of the archive.
+EXCLUDED: set[str] = {"benchmarks/results/release.json"}
 
 
 def main() -> int:
