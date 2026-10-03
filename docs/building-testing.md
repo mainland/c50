@@ -20,7 +20,7 @@ their current results.
 | macOS ARM64 | AppleClang on `macos-15` | `validation.yml`, `native` | Native build, CTest, and installed consumers |
 | Windows x86-64 | MSVC on `windows-2022`, Python 3.12 | `validation.yml`, `windows` | Native build with the Python extension, CTest, installed consumers, and Python tests |
 | Linux x86-64 | Python 3.12 and the pinned checkers | `validation.yml`, `lint` | The pre-commit hooks: ruff, ruff format, mypy, pydoclint, zizmor on the workflows, codespell, rumdl, and file hygiene checks |
-| Python 3.11 | joblib 1.3.0, NumPy 1.26.4, pandas 2.2.3, scikit-learn 1.6.1 | `validation.yml`, `python-and-docs` | Python tests, mypy, and stubtest |
+| Python 3.11 | joblib 1.3.0, NumPy 1.26.4, pandas 2.2.3, scikit-learn 1.6.1 | `validation.yml`, `python-and-docs` | Python tests, mypy, stubtest, and the benchmark smoke test |
 | Python 3.11 through 3.14 | Latest releases | `validation.yml`, `python-and-docs` | As for the minimum versions. Python 3.12 also runs the tutorial test and builds the documentation. |
 | Wheels for CPython 3.11 through 3.14 | Linux x86-64 and ARM64, macOS arm64 and x86-64, Windows AMD64 | `wheels.yml`, `wheels` | Build from the source distribution and test each wheel |
 
@@ -281,8 +281,8 @@ public-API type checks with:
 
 ### Lint and format
 
-The Python sources and tooling scripts follow the ruff configuration in
-`pyproject.toml`. Code, comments, and docstrings are limited
+The Python sources, benchmark scripts, and tooling scripts follow the ruff
+configuration in `pyproject.toml`. Code, comments, and docstrings are limited
 to 79 columns. The pre-commit hooks run ruff, mypy, and pydoclint from `.venv`,
 so install the pinned checkers into it with pip 25.1 or newer, then run every
 hook over the tree. The lint environment needs Python 3.11 or newer, because
@@ -321,15 +321,20 @@ cmake -S . -B build/python \
     -Dpybind11_DIR="$(.venv/bin/python -m pybind11 --cmakedir)"
 cmake --build build/python --target c50_python --parallel 2
 ctest --test-dir build/python \
-    -R '^python-.*$' --output-on-failure
+    -R '^(python-.*|benchmark-smoke)$' --output-on-failure
 ```
 
 The `c50_python` target builds the extension and its native library dependency.
 CMake places the package under `build/python/python/c50`. CTest uses the
 selected interpreter and sets `PYTHONPATH` for runtime checks to import this
-build. The filter runs `python-api` (pytest), `python-typecheck`
+build. The filter runs `python-api` (pytest), `benchmark-smoke`, `python-typecheck`
 (mypy), and `python-stubtest`. The two typing checks are registered only in
-non-sanitizer builds.
+non-sanitizer builds. `benchmark-smoke` is registered only on Linux and macOS,
+because the benchmark suite requires one of them. It also needs the source tree
+to be the top level of a Git checkout, because the benchmark driver records the
+revision. CTest reports the test as skipped for an extracted source archive,
+also when the archive sits inside another checkout. On Windows the filter runs
+the other three tests.
 
 To run the native tests as well, build all targets before running CTest without
 its filter:
