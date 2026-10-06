@@ -161,6 +161,13 @@ Training with such data succeeded, and `predict` then threw
 rejected models with that cut from Release 2.07. The entries in a tree's
 `freq` vector must be between zero and `FLT_MAX` when parsed as doubles.
 
+Rule indexes are limited to 512 levels. Deeper rulesets use iterative rule
+matching, which preserves their predictions without recursive index traversal.
+Internal tree nodes must have at least `1e-4` total class frequency. Empty
+leaves remain valid and use their parent's distribution. If matching rules
+have zero votes and the default class has no matching rule, prediction uses
+the default class with confidence `0.5`, as it does when no rules match.
+
 Costs must be complete finite nonnegative numbers representable by the native
 cost type, including nonzero subnormal values in decimal or hexadecimal
 notation. Each actual class requires a finite positive total error cost.
