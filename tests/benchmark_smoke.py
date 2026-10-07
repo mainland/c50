@@ -2,8 +2,10 @@
 """Run the benchmark smoke suite and check its result and report.
 
 The suite builds the command-line program from this checkout and trains with
-with the installed or ``PYTHONPATH`` c50 package, so it needs CMake, a C++
-compiler, NumPy, pandas, and scikit-learn. It runs on POSIX systems only.
+the installed or ``PYTHONPATH`` c50 package. With ``--build-python``, it also
+builds the package's private Python core. It needs CMake, a C++ compiler,
+NumPy, pandas, and scikit-learn, plus pybind11 and an LTO-capable compiler for
+the Python build. It runs on POSIX systems only.
 
 The benchmark driver records the Git revision of the source, so the suite needs
 the source tree to be the top level of a Git checkout. The script exits with
@@ -12,14 +14,28 @@ status 77 otherwise, including for a tree extracted inside another checkout.
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 REPOSITORY = Path(__file__).resolve().parents[1]
+
+# The variables that `clean_environment.cmake` removes from a nested configure,
+# read from that file so that the caller's build settings cannot reach the
+# suite's own builds through a list that has drifted.
+_CLEAN_ENVIRONMENT = re.search(
+    r"foreach\(c50_variable(.*?)\)",
+    (REPOSITORY / "tests" / "clean_environment.cmake").read_text(),
+    re.DOTALL,
+)
+assert _CLEAN_ENVIRONMENT is not None
+BUILD_VARIABLES = _CLEAN_ENVIRONMENT.group(1).split()
 
 
 def is_checkout_root() -> bool:
@@ -44,12 +60,54 @@ def is_checkout_root() -> bool:
     return Path(top).resolve() == REPOSITORY
 
 
+def check_multi_config(scratch: Path, environment: dict[str, str]) -> None:
+    """Check that a multi-configuration generator fails before building.
+
+    Args:
+        scratch: Temporary directory for the test.
+        environment: Environment passed to the test process.
+    """
+    if not shutil.which("ninja"):
+        return
+    work = scratch / "multi-config"
+    rejected = subprocess.run(
+        [
+            sys.executable,
+            str(REPOSITORY / "benchmarks" / "run.py"),
+            "--suite",
+            "smoke",
+            "--installed-python",
+            "--allow-dirty",
+            "--work",
+            str(work),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        env={**environment, "CMAKE_GENERATOR": "Ninja Multi-Config"},
+    )
+    assert rejected.returncode == 1, rejected.stderr
+    assert "requires a single-configuration CMake generator" in rejected.stderr
+    assert "Ninja Multi-Config" in rejected.stderr
+    assert not (work / "measure").exists()
+    assert not any((work / "build").rglob("c5.0"))
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--build-python", action="store_true")
+    args = parser.parse_args()
     if not is_checkout_root():
         print("not a Git checkout", file=sys.stderr)
         sys.exit(77)
+    environment = {
+        name: value
+        for name, value in os.environ.items()
+        if name not in BUILD_VARIABLES
+    }
     with tempfile.TemporaryDirectory(prefix="c50-benchmark-smoke-") as scratch:
         scratch_path = Path(scratch)
+        check_multi_config(scratch_path, environment)
         output = scratch_path / "results" / "smoke.json"
         subprocess.run(
             [
@@ -57,7 +115,7 @@ def main() -> None:
                 str(REPOSITORY / "benchmarks" / "run.py"),
                 "--suite",
                 "smoke",
-                "--installed-python",
+                *([] if args.build_python else ["--installed-python"]),
                 "--allow-dirty",
                 "--jobs",
                 "2",
@@ -69,6 +127,7 @@ def main() -> None:
                 str(output),
             ],
             check=True,
+            env=environment,
         )
         result = json.loads(output.read_text())
         report = subprocess.run(
@@ -81,9 +140,49 @@ def main() -> None:
             capture_output=True,
             text=True,
         ).stdout
+        build = result["builds"]["c50"]
+        assert not build["private_core"]
+        assert "-flto" not in build["learner_compile_command"]
+        if args.build_python:
+            python_build = build["python_build"]
+            assert python_build["private_core"]
+            assert "-flto" in python_build["learner_compile_command"]
+            assert (
+                "-fvisibility=hidden"
+                in python_build["learner_compile_command"]
+            )
+            assert "The Python extension's core was built separately" in report
+            assert "-fvisibility=hidden" in report
+            assert "installed_python_package" not in build
+        else:
+            assert "python_build" not in build
+            assert (
+                "Python workloads used the installed `c50` package" in report
+            )
+        # Results retained before the separate Python build remain readable.
+        legacy = json.loads(output.read_text())
+        legacy["builds"]["c50"].pop("python_build", None)
+        legacy["builds"]["c50"].pop("private_core")
+        legacy_path = scratch_path / "legacy.json"
+        legacy_path.write_text(json.dumps(legacy))
+        subprocess.run(
+            [
+                sys.executable,
+                str(REPOSITORY / "benchmarks/report.py"),
+                str(legacy_path),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
         portable = scratch_path / "portable.json"
         result["machine"].update(
             cpu=None, cpu_governor=None, memory_bytes=None
+        )
+        # A development version names its commit, which the report must omit.
+        result["builds"]["c50"].pop("python_build", None)
+        result["builds"]["c50"]["installed_python_package"] = (
+            f"1.0.0a2.dev1+g{result['source']['commit'][:9]}.d20261007"
         )
         portable.write_text(json.dumps(result))
         portable_report = subprocess.run(
@@ -99,6 +198,8 @@ def main() -> None:
         assert "an unreported CPU" in portable_report
         assert "frequency governor" not in portable_report
         assert "GiB of memory" not in portable_report
+        assert "version `1.0.0a2.dev1`" in portable_report
+        assert result["source"]["commit"][:7] not in portable_report
         pending = scratch_path / "pending.md"
         pending.write_text(
             "<!-- begin generated benchmark results -->\n\n"
