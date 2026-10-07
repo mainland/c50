@@ -313,6 +313,42 @@ def test_empty_prediction_batch() -> None:
     assert len(model.predict_details("")) == 0
 
 
+@pytest.mark.parametrize("encoded", [bytes, bytearray])
+def test_bytes_like_text_matches_str(
+    encoded: type[bytes] | type[bytearray],
+) -> None:
+    # The stub declares str, but the binding also accepts bytes-like text. It
+    # reads bytes in place and copies a bytearray when it is converted.
+    def text(value: str) -> Any:
+        return encoded(value, "ascii")
+
+    expected = c50.train(NAMES, TRAINING)
+    model = c50.train(text(NAMES), text(TRAINING), costs=text(""))
+    loaded = c50.load(text(NAMES), text(expected.serialized_data))
+
+    assert without_date(model.serialized_data) == without_date(
+        expected.serialized_data
+    )
+    assert loaded.serialized_data == expected.serialized_data
+    assert model.predict(text(CASES)) == ["low", "high"]
+    assert model.predict_scores(text(CASES)) == expected.predict_scores(CASES)
+    assert model.attribute_usage(text(TRAINING)) == expected.attribute_usage(
+        TRAINING
+    )
+    details = model.prepare_predictor().predict_details(text(CASES))
+    assert details.scores == expected.predict_details(CASES).scores
+
+
+@pytest.mark.parametrize("cases", [memoryview(b""), 0, None, "\ud800"])
+def test_text_arguments_reject_other_objects(cases: object) -> None:
+    model = c50.train(NAMES, TRAINING)
+
+    with pytest.raises(TypeError):
+        model.predict_details(cases)  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        model.prepare_predictor().predict_details(cases)  # type: ignore[arg-type]
+
+
 _TRAIN_CALLS: dict[str, Callable[[Any], c50.Model]] = {
     "train": lambda w: c50.train(NAMES, TRAINING, split_workers=w),
     "train_dense": lambda w: c50.train_dense(
@@ -440,6 +476,27 @@ def test_options_setters_accept_in_range_numbers() -> None:
     assert options.minimum_cases == 3.0
     assert options.confidence_factor == 0.5
     assert options.sample_fraction == 0.5
+
+
+def test_bytearray_text_is_copied_before_later_arguments() -> None:
+    # pybind11 converts split_workers after training_data. Training must read
+    # the bytearray's contents as they were when it was converted. Overwriting
+    # them before clearing makes a stale view visible even when freed storage
+    # keeps its old bytes.
+    data = bytearray(TRAINING, "ascii")
+
+    class ReplacesData:
+        def __index__(self) -> int:
+            data[:] = bytes(len(data))
+            data.clear()
+            return 1
+
+    model = c50.train(NAMES, data, split_workers=ReplacesData())  # type: ignore[arg-type]
+
+    assert data == bytearray()
+    assert without_date(model.serialized_data) == without_date(
+        c50.train(NAMES, TRAINING).serialized_data
+    )
 
 
 @pytest.mark.parametrize("factory", [c50.train_dense, c50.Model.train_dense])

@@ -119,3 +119,19 @@ def test_an_unsuitable_worker_count_raises_type_error() -> None:
         c50.train(NAMES, DATA, split_workers=workers)
     with pytest.raises(TypeError):
         c50.train_dense(NAMES, values, classes, split_workers=workers)
+
+
+def test_the_guide_says_that_a_bytearray_is_copied() -> None:
+    text = " ".join(GUIDE.read_text(encoding="utf-8").split())
+    assert "A `bytearray` can change while the GIL is released" in text
+    assert "copies its contents" in text
+
+
+@pytest.mark.parametrize("make", [str, bytes, bytearray])
+def test_text_arguments_train_the_same_model(make: type) -> None:
+    def encode(text: str) -> Any:
+        return text if make is str else make(text.encode())
+
+    expected = c50.train(NAMES, DATA).serialized_data
+    model = c50.train(encode(NAMES), encode(DATA))
+    assert model.serialized_data.splitlines()[1:] == expected.splitlines()[1:]

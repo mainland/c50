@@ -87,6 +87,11 @@ native context. Native work releases the Python GIL. Independent operations can
 therefore execute concurrently, and the binding does not depend on hidden
 process-global classifier state.
 
+The binding does not copy `str` and `bytes` arguments. They cannot change, and
+the call keeps them alive, so native code reads their contents in place after
+the binding releases the GIL. A `bytearray` can change while the GIL is
+released, so the binding copies its contents when it converts the argument.
+
 `train_dense` copies `values` before releasing the GIL. With `copy=False`, it
 reads an aligned, C-contiguous float64 array directly, and the caller must
 ensure that no thread modifies the array until training returns. An unaligned
