@@ -434,6 +434,29 @@ uvx cibuildwheel --only cp312-manylinux_x86_64 dist/c50-*.tar.gz
 musllinux, free-threaded CPython, and prerelease CPython versions are not
 built.
 
+(windows-runtime)=
+
+The Windows wheels require the latest supported Visual C++ Redistributable
+(x64). The extension imports `MSVCP140.dll`, which Python installers do not
+ship, and the wheels do not bundle it. `[tool.cibuildwheel.windows]` sets an
+empty `repair-wheel-command`, so no repair step copies a DLL into the wheel. A
+user installs the redistributable from
+[Microsoft](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
+before the first import. Without it, `import c50` fails with `ImportError`. The
+extension also imports `VCRUNTIME140.dll` and `VCRUNTIME140_1.dll`, which
+CPython for Windows ships next to `python.exe`, and the Universal C Runtime,
+which is part of Windows 10 and later.
+
+An older Visual C++ runtime is unsupported, including an older `msvcp140.dll`
+that another program loads into the process before `c50` does. Since Visual
+Studio 17.10, the Microsoft STL constructs `std::mutex` with a `constexpr`
+constructor, and an `msvcp140.dll` older than the toolset that built the
+extension can then dereference a null pointer at the first lock. The build
+defines `_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR` for MSVC, which Microsoft
+documents as an escape hatch, so that the extension imports
+`_Mtx_init_in_situ` and constructs mutexes at run time. The macro does not make
+an older runtime a supported configuration.
+
 ## Comparison with Release 2.07
 
 The `reference-comparison` check trains generated data with the library's
