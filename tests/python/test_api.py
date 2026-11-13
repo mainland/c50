@@ -339,7 +339,7 @@ def test_bytes_like_text_matches_str(
     assert details.scores == expected.predict_details(CASES).scores
 
 
-@pytest.mark.parametrize("cases", [memoryview(b""), 0, None, "\ud800"])
+@pytest.mark.parametrize("cases", [memoryview(b""), 0, None])
 def test_text_arguments_reject_other_objects(cases: object) -> None:
     model = c50.train(NAMES, TRAINING)
 
@@ -347,6 +347,32 @@ def test_text_arguments_reject_other_objects(cases: object) -> None:
         model.predict_details(cases)  # type: ignore[arg-type]
     with pytest.raises(TypeError):
         model.prepare_predictor().predict_details(cases)  # type: ignore[arg-type]
+
+
+def test_text_arguments_reject_unencodable_text_as_value_errors() -> None:
+    # A lone surrogate is a str with an invalid value, so it raises
+    # UnicodeEncodeError, a ValueError, and not an unsuitable-argument
+    # TypeError.
+    model = c50.train(NAMES, TRAINING)
+    bad = "\ud800"
+    assert issubclass(UnicodeEncodeError, ValueError)
+
+    with pytest.raises(UnicodeEncodeError):
+        model.predict(bad)
+    with pytest.raises(UnicodeEncodeError):
+        model.predict_details(bad)
+    with pytest.raises(UnicodeEncodeError):
+        model.prepare_predictor().predict_details(bad)
+    with pytest.raises(UnicodeEncodeError):
+        model.attribute_usage(bad)
+    with pytest.raises(UnicodeEncodeError):
+        c50.train(NAMES, TRAINING + bad)
+    with pytest.raises(UnicodeEncodeError):
+        c50.train(NAMES + bad, TRAINING)
+    with pytest.raises(UnicodeEncodeError):
+        c50.train(NAMES, TRAINING, costs=bad)
+    with pytest.raises(UnicodeEncodeError):
+        c50.load(bad, model.serialized_data)
 
 
 _TRAIN_CALLS: dict[str, Callable[[Any], c50.Model]] = {
@@ -684,6 +710,111 @@ def test_dense_class_indices_accept_integer_dtypes(
     labels = DENSE_CLASSES.astype(dtype)
     model = c50.train_dense(NAMES, DENSE_TRAINING, labels)
     assert model.predict_details_dense(DENSE_CASES).class_indices == [0, 1]
+
+
+def test_dense_methods_raise_c50_error_for_unsupported_attributes() -> None:
+    # A label attribute is valid in text but unsupported by the dense
+    # interface. The docstrings and stubs document C50Error for it.
+    names = "low, high.\n\nsignal: continuous.\nid: label.\n"
+    training = "0, a, low\n1, b, low\n2, c, high\n3, d, high\n"
+    model = c50.train(names, training)
+    values = np.asarray([[0.0, 1.0], [3.0, 0.0]])
+
+    with pytest.raises(c50.C50Error, match="label"):
+        model.predict_details_dense(values)
+    with pytest.raises(c50.C50Error, match="label"):
+        model.attribute_usage_dense(values)
+    with pytest.raises(c50.C50Error, match="label"):
+        model.prepare_predictor().predict_details_dense(values)
+    for method in (
+        c50.Model.predict_details_dense,
+        c50.Model.attribute_usage_dense,
+    ):
+        assert "C50Error" in (method.__doc__ or "")
+    assert "C50Error" in (c50.Predictor.predict_details_dense.__doc__ or "")
+
+
+# Each schema is valid for text data but unsupported by the dense interface.
+# The tuple holds the names data, the training data, and the feature count.
+UNSUPPORTED_DENSE_SCHEMAS = {
+    "implicit": ("a, b.\nx: continuous.\nd := x * 2.\n", "0,a\n1,b\n", 2),
+    "ignored": ("a, b.\nx: continuous.\ny: ignore.\n", "0,1,a\n1,2,b\n", 2),
+    "label": ("a, b.\nx: continuous.\nid: label.\n", "0,p,a\n1,q,b\n", 2),
+    "date": (
+        "a, b.\nx: continuous.\nd: date.\n",
+        "0,2020/01/01,a\n1,2020/01/02,b\n",
+        2,
+    ),
+    "time": (
+        "a, b.\nx: continuous.\nt: time.\n",
+        "0,10:00:00,a\n1,10:00:01,b\n",
+        2,
+    ),
+    "timestamp": (
+        "a, b.\nx: continuous.\nt: timestamp.\n",
+        "0,2020/01/01 10:00:00,a\n1,2020/01/01 10:00:01,b\n",
+        2,
+    ),
+    "discrete": (
+        "a, b.\nx: continuous.\ng: discrete 2.\n",
+        "0,u,a\n1,v,b\n",
+        2,
+    ),
+    "class": ("cls.\nx: continuous.\ncls: a, b.\n", "0,a\n1,b\n", 1),
+}
+
+
+@pytest.mark.parametrize("kind", sorted(UNSUPPORTED_DENSE_SCHEMAS))
+@pytest.mark.parametrize("extra", [None, 0, 1])
+@pytest.mark.parametrize("rows", [0, 2])
+@pytest.mark.parametrize("copy", [True, False])
+def test_unsupported_dense_schema_raises_c50_error_at_any_shape(
+    kind: str, extra: int | None, rows: int, copy: bool
+) -> None:
+    # The support checks need only the schema, so neither the rows nor the
+    # width of the array, which is zero for extra=None, may decide which
+    # exception the caller sees.
+    names, training, width = UNSUPPORTED_DENSE_SCHEMAS[kind]
+    model = c50.train(names, training)
+    values = np.zeros((rows, 0 if extra is None else width + extra))
+
+    with pytest.raises(c50.C50Error):
+        model.predict_details_dense(values)
+    with pytest.raises(c50.C50Error):
+        model.attribute_usage_dense(values)
+    with pytest.raises(c50.C50Error):
+        model.prepare_predictor().predict_details_dense(values)
+    with pytest.raises(c50.C50Error):
+        c50.train_dense(
+            names, values, np.zeros(rows, dtype=np.intp), copy=copy
+        )
+    with pytest.raises(c50.C50Error):
+        c50.Model.train_dense(
+            names, values, np.zeros(rows, dtype=np.intp), copy=copy
+        )
+
+
+@pytest.mark.parametrize("width", [0, 1, 3])
+@pytest.mark.parametrize("copy", [True, False])
+def test_supported_dense_schema_rejects_a_mismatched_width(
+    width: int, copy: bool
+) -> None:
+    names = "a, b.\nx: continuous.\ny: continuous.\n"
+    model = c50.train(names, "0,1,a\n1,2,b\n")
+    values = np.zeros((2, width))
+
+    with pytest.raises(ValueError, match="feature count"):
+        model.predict_details_dense(values)
+    with pytest.raises(ValueError, match="feature count"):
+        model.attribute_usage_dense(values)
+    with pytest.raises(ValueError, match="feature count"):
+        model.prepare_predictor().predict_details_dense(values)
+    with pytest.raises(ValueError, match="feature count"):
+        c50.train_dense(names, values, np.zeros(2, dtype=np.intp), copy=copy)
+    with pytest.raises(ValueError, match="feature count"):
+        c50.Model.train_dense(
+            names, values, np.zeros(2, dtype=np.intp), copy=copy
+        )
 
 
 def test_count_index_rejects_a_missing_name() -> None:

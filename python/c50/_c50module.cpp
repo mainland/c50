@@ -347,6 +347,14 @@ struct type_caster<text_argument>
             return true;
         }
 
+        // pybind11 reports a str that UTF-8 cannot encode, such as a lone
+        // surrogate, as an unsuitable argument. Python raises
+        // UnicodeEncodeError, a ValueError, so let that error through.
+        if ( PyUnicode_Check(source.ptr()) &&
+             PyUnicode_AsUTF8AndSize(source.ptr(), nullptr) == nullptr )
+        {
+            throw error_already_set();
+        }
         make_caster<std::string_view> text;
         if ( !text.load(source, convert) )
         {
