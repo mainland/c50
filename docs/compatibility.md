@@ -140,6 +140,29 @@ paths. They change how malformed input and allocation failures end, not the
 classifiers or predictions for accepted input. The subsections describe each
 group of checks.
 
+### Bad values in text input
+
+The C++ and Python text interfaces end a call at the first bad value. This
+covers training and prediction data, such as a discrete value that the names
+file does not declare, and a continuous value that is not finite. The call
+throws `c50::exception` with `error_code::parse_error` in C++ and raises
+`ValueError` in Python. The message names the line and the attribute. For an
+unreadable token it also names the value, as in ``line 2 of `cases': bad value
+of `abc' for attribute `x'``. For a continuous value that is not finite, such
+as `nan`, `-inf`, or `1e300`, which overflows `float`, it names the
+replacement and not the value: ``line 2 of `cases': value of `x' changed to
+`?'``. The same text appears for training data, with `training data` in place
+of `cases`.
+
+The `c5.0` program behaves as Release 2.07 does. It prints each bad value with
+its line number, uses `?` in its place, and continues. After ten errors it
+prints `Error limit exceeded` and stops. It reports a nonfinite continuous
+value as a change to `?` and also continues. The program exits 0 when it
+continued past fewer than ten errors, and exits 1 at the error limit and on
+failures that cannot continue. A library caller that needs the
+program's behavior must replace bad values with `?` before the call. The
+library has no option that returns the diagnostics and continues.
+
 ### Names and data tokens
 
 Malformed names and data tokens are rejected at the same length limit whether

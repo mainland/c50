@@ -19,6 +19,11 @@ range, raises ``ValueError``, and text that UTF-8 cannot encode raises
 ``UnicodeEncodeError``, a ``ValueError``. The text of a message is not part of
 the stable interface.
 
+Text inputs end a call at the first bad value, such as a discrete value that
+the names file does not declare or a nonfinite number, and the call raises
+``ValueError`` with the line number. The ``c5.0`` program instead reports each
+bad value, replaces it with ``?``, and continues until ten errors.
+
 The enumerations ``ModelKind``, ``TieOrder``, ``NodeKind``, and
 ``ConditionKind`` are ``enum.IntEnum`` types. Each member is a single object
 that compares equal to its integer and hashes as it does, and iteration,
