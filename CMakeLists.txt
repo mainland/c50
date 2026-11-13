@@ -793,6 +793,20 @@ if(BUILD_TESTING)
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_install.cmake"
         )
     endif()
+    # Multi-configuration generators choose the type at build time.
+    if(NOT c50_is_multi_config)
+        add_test(
+            NAME default-build-type
+            COMMAND
+                ${CMAKE_COMMAND}
+                "-DC50_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+                "-DC50_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/default-build-type"
+                "-DC50_GENERATOR=${CMAKE_GENERATOR}"
+                "-DC50_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_default_build_type.cmake"
+        )
+        set_tests_properties(default-build-type PROPERTIES TIMEOUT 120)
+    endif()
     # This inventory uses GNU nm output and ELF symbol conventions. A core
     # compiled with link-time optimization holds intermediate code, which is
     # LLVM bitcode for Clang and slim GNU LTO objects for GCC. Neither records
