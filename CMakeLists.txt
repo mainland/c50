@@ -77,8 +77,18 @@ endif()
 # MSVC deprecates standard C functions such as fopen and sscanf in favor of
 # its bounds-checked extensions, and POSIX names such as strdup in favor of
 # underscored ones. The sources use the standard and POSIX names.
+#
+# Since Visual Studio 17.10, the Microsoft STL constructs std::mutex with a
+# constexpr constructor. Microsoft supports only a msvcp140.dll at least as new
+# as the toolset, and one before 14.38 dereferences a null pointer at the first
+# lock. The Windows wheels do not bundle the runtime, so the system copy may be
+# older. _DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR, the documented escape hatch,
+# restores the run-time constructor that older runtimes support. Define it for
+# the targets of this build only, not as a usage requirement.
 if(MSVC)
-    add_compile_definitions(_CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS)
+    add_compile_definitions(
+        _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS
+        _DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR)
 endif()
 
 include(CTest)
@@ -498,6 +508,8 @@ if(NOT C50_PRIVATE_CORE)
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
     )
+    install(TARGETS c50_cli c50_report RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(FILES gpl.txt DESTINATION ${CMAKE_INSTALL_DOCDIR})
     install(
         DIRECTORY include/c50
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
@@ -792,6 +804,20 @@ if(BUILD_TESTING)
                 "-DC50_CONFIG=$<CONFIG>"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_install.cmake"
         )
+    endif()
+    # Multi-configuration generators choose the type at build time.
+    if(NOT c50_is_multi_config)
+        add_test(
+            NAME default-build-type
+            COMMAND
+                ${CMAKE_COMMAND}
+                "-DC50_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+                "-DC50_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/default-build-type"
+                "-DC50_GENERATOR=${CMAKE_GENERATOR}"
+                "-DC50_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_default_build_type.cmake"
+        )
+        set_tests_properties(default-build-type PROPERTIES TIMEOUT 120)
     endif()
     # This inventory uses GNU nm output and ELF symbol conventions. A core
     # compiled with link-time optimization holds intermediate code, which is

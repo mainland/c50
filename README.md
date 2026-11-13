@@ -50,12 +50,16 @@ cmake --build build --config Release
 Single-configuration generators, such as Makefiles and Ninja, build Release
 when `CMAKE_BUILD_TYPE` is unset. Multi-configuration generators, such as
 Visual Studio, build Debug unless the commands name a configuration, so pass
-`--config Release` as above. Install the native library, C++ header, and CMake
-package with:
+`--config Release` as above. Install the native library, C++ header, CMake
+package, the `c5.0` and `report` programs, and `gpl.txt` with:
 
 ```sh
 cmake --install build --config Release --prefix <prefix>
 ```
+
+The install tree holds `bin/c5.0`, `bin/report`, `include/c50/c50.hpp`,
+`lib/libc50_core.a`, `lib/cmake/C50/`, and `share/doc/C50/gpl.txt`. The paths
+follow `GNUInstallDirs`, and `lib` may be `lib64` or a multiarch directory.
 
 CMake consumers link `C50::cpp`, which carries the compiled core and C++17
 requirements:
@@ -84,8 +88,13 @@ python -m pip install --pre c50
 
 `--pre` is needed while only prerelease versions, such as `1.0.0rc1`, are
 published. Releases include wheels for Linux x86-64 and ARM64, macOS arm64 and
-x86-64, and Windows x86-64. To build and install from a source checkout
-instead, run this from the repository root:
+x86-64, and Windows x86-64. The Windows wheels require the latest supported
+[Microsoft Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
+(x64). The wheels do not include it. Without it, `import c50` fails with
+`ImportError` (`DLL load failed`). An older Microsoft Visual C++ runtime,
+including an older `msvcp140.dll` that another program loads into the process
+first, is unsupported. To build and install from a source checkout instead,
+run this from the repository root:
 
 ```sh
 python -m pip install .
@@ -211,6 +220,9 @@ files that this project created carry their own copyright and
 `SPDX-License-Identifier` lines. Documentation pages, test fixtures and
 expected outputs, and marker files such as `py.typed` carry none and fall under
 the same license.
+
+The Windows wheels do not contain Microsoft's C++ runtime. They use the
+`msvcp140.dll` of the Visual C++ Redistributable that the system provides.
 
 C5.0 and RuleQuest are associated with RuleQuest Research Pty Ltd. This
 modernization project is based on the GPL source release and is not an official
