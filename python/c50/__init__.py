@@ -15,8 +15,9 @@ exception that the type check or ``__index__`` raises propagates. The
 estimator's integer parameters follow a different rule, which
 ``docs/estimator.md`` states. A number that its native type cannot hold, such
 as a negative ``split_workers`` or an ``Options`` field above the unsigned
-range, raises ``ValueError``. The text of a message is not part of the stable
-interface.
+range, raises ``ValueError``, and text that UTF-8 cannot encode raises
+``UnicodeEncodeError``, a ``ValueError``. The text of a message is not part of
+the stable interface.
 
 The enumerations ``ModelKind``, ``TieOrder``, ``NodeKind``, and
 ``ConditionKind`` are ``enum.IntEnum`` types. Each member is a single object
