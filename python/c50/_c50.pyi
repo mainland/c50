@@ -241,7 +241,22 @@ class Predictor:
     def predict_details(self, cases: str) -> Predictions: ...
     def predict_details_dense(
         self, values: NDArray[np.float64]
-    ) -> Predictions: ...
+    ) -> Predictions:
+        """Predict a dense matrix.
+
+        Args:
+            values: Dense feature matrix in case-by-attribute order.
+
+        Returns:
+            Predicted labels, confidences, and class scores for each input row.
+
+        Raises:
+            C50Error: If the model's schema has an implicit, ignored, label,
+                date, time, or timestamp attribute, a class attribute, or a
+                discrete attribute without explicit values, which the dense
+                interface does not support. The number of columns does not
+                matter.
+        """
 
 @final
 class Model:
@@ -287,11 +302,39 @@ class Model:
     def predict_details(self, cases: str) -> Predictions: ...
     def predict_details_dense(
         self, values: NDArray[np.float64]
-    ) -> Predictions: ...
+    ) -> Predictions:
+        """Predict a dense matrix.
+
+        Args:
+            values: Dense feature matrix in case-by-attribute order.
+
+        Returns:
+            Predicted labels, confidences, and class scores for each input row.
+
+        Raises:
+            C50Error: If the model's schema has an implicit, ignored, label,
+                date, time, or timestamp attribute, a class attribute, or a
+                discrete attribute without explicit values, which the dense
+                interface does not support. The number of columns does not
+                matter.
+        """
     def attribute_usage(self, cases: str) -> list[int]: ...
-    def attribute_usage_dense(
-        self, values: NDArray[np.float64]
-    ) -> list[int]: ...
+    def attribute_usage_dense(self, values: NDArray[np.float64]) -> list[int]:
+        """Count attribute usage for a dense matrix.
+
+        Args:
+            values: Dense feature matrix in case-by-attribute order.
+
+        Returns:
+            Per-attribute counts of cases that use the attribute in prediction.
+
+        Raises:
+            C50Error: If the model's schema has an implicit, ignored, label,
+                date, time, or timestamp attribute, a class attribute, or a
+                discrete attribute without explicit values, which the dense
+                interface does not support. The number of columns does not
+                matter.
+        """
     def predict(self, cases: str) -> list[str]: ...
     def predict_scores(self, cases: str) -> list[list[float]]: ...
 
