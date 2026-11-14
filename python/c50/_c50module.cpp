@@ -461,6 +461,8 @@ Raises:
     TypeError: If ``split_workers`` is not an integer or is a bool.
     C50Error: If the schema uses a feature that the library does not
         support.
+    RuntimeError: If ``split_workers`` is above one and the system cannot
+        start a worker thread. The error is not a ``C50Error``.
     MemoryError: If memory is exhausted.
 )doc";
 
@@ -539,6 +541,8 @@ Raises:
         timestamp attribute, a class attribute, or a discrete attribute
         without explicit values, which dense data does not support. The
         number of columns does not matter.
+    RuntimeError: If ``split_workers`` is above one and the system cannot
+        start a worker thread. The error is not a ``C50Error``.
     MemoryError: If memory is exhausted, including while converting
         ``values``. A ``KeyboardInterrupt`` or any other exception that is not
         an ``Exception`` raised by that conversion also propagates.

@@ -135,3 +135,8 @@ def test_text_arguments_train_the_same_model(make: type) -> None:
     expected = c50.train(NAMES, DATA).serialized_data
     model = c50.train(encode(NAMES), encode(DATA))
     assert model.serialized_data.splitlines()[1:] == expected.splitlines()[1:]
+
+
+@pytest.mark.parametrize("name", TRAINERS)
+def test_training_docstrings_list_the_thread_failure(name: str) -> None:
+    assert "RuntimeError" in raised_names(runtime_docstring(name))
