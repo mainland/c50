@@ -284,6 +284,18 @@ Training with such data succeeded, and `predict` then threw
 rejected models with that cut from Release 2.07. The entries in a tree's
 `freq` vector must be between zero and `FLT_MAX` when parsed as doubles.
 
+`model::load` rejects a serialized tree of more than `max_tree_depth` levels
+with `error_code::parse_error` (`ValueError` in Python), to bound the stack
+that parsing needs for untrusted text. The root is level 1, and the default is
+1,024 levels. Release 2.07 has no such limit. Pass `std::nullopt` (`None` in
+Python) to load deeper trees from text that you trust. The library applies no
+limit to text that it wrote: a model from `model::train`, and a model that
+unpickling restores, parse any depth that the learner can produce. A tree that
+deep still needs stack in proportion to its depth to parse and to predict, as
+in Release 2.07. See {doc}`ownership-concurrency` for the stack that each level
+needs. A later 1.x release may raise the default limit but never lowers it.
+Name it through `c50::default_max_tree_depth`.
+
 Rule indexes are limited to 512 levels. Deeper rulesets use iterative rule
 matching, which preserves their predictions without recursive index traversal.
 Internal tree nodes must have at least `1e-4` total class frequency. Empty

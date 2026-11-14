@@ -29,6 +29,12 @@ TRAINING = "0, low\n1, low\n2, low\n3, high\n4, high\n5, high\n"
 X = np.arange(12, dtype=np.float64).reshape(6, 2)
 Y = np.asarray(["low", "low", "low", "high", "high", "high"])
 
+# A tree of one level, so that every depth limit above zero accepts it.
+ONE_LEVEL_NAMES = "no, yes.\nx: continuous.\n"
+ONE_LEVEL_TREE = (
+    'id="See5/C5.0 2.07 GPL Edition"\nentries="1"\n'
+    'type="0" class="yes" freq="0,2"\n'
+)
 SNAPSHOT = c50.train(NAMES, TRAINING).inspect()
 FITTED = C50Classifier().fit(X, Y)
 
@@ -84,6 +90,18 @@ LOW_LEVEL = [
         valid=(8,),
         none_ok=False,
         message="split.worker",
+    ),
+    CountArgument(
+        "max_tree_depth",
+        lambda value: (
+            c50.load(
+                ONE_LEVEL_NAMES, ONE_LEVEL_TREE, max_tree_depth=value
+            ).serialized_data
+        ),
+        invalid=(0, -1, 2**64, 2**70),
+        valid=(1024,),
+        none_ok=True,
+        message="max_tree_depth",
     ),
     CountArgument(
         "Options.trials",

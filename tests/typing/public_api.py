@@ -39,6 +39,14 @@ assert_type(
     ),
     c50.Model,
 )
+assert_type(
+    c50.load(
+        model.names_data,
+        model.serialized_data,
+        max_tree_depth=np.int64(8),
+    ),
+    c50.Model,
+)
 assert_type(model.predict("0, ?\n"), list[str])
 assert_type(model.predict_scores("0, ?\n"), list[list[float]])
 

@@ -246,6 +246,8 @@ class Model:
         serialized_data: str,
         kind: ModelKind = ModelKind.TREE,
         costs: str = "",
+        *,
+        max_tree_depth: SupportsIndex | None = 1024,
     ) -> Model: ...
     @property
     def kind(self) -> ModelKind: ...
@@ -331,6 +333,8 @@ def load(
     serialized_data: str,
     kind: ModelKind = ModelKind.TREE,
     costs: str = "",
+    *,
+    max_tree_depth: SupportsIndex | None = 1024,
 ) -> Model: ...
 
 _MAX_SPLIT_WORKERS: int

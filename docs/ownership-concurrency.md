@@ -91,6 +91,95 @@ rows, width, stride, or buffers. A dataset that fails a later check raises
 can address one of its elements, so `values` may be null when `row_count` or
 `feature_count` is zero.
 
+## Stack use
+
+Tree construction, pruning, rule generation, classification, and model parsing
+recurse once per tree level on the calling thread. They run on the caller's
+stack, because the library does not start a thread for them. The `c5.0` program
+raises its stack limit to 20 MiB (or links with `/STACK:20971520` on Windows
+with MSVC) before it runs. A library caller gets no such provision and must
+supply the stack. Split workers run attribute evaluation, which does not
+recurse with tree depth.
+
+The recursion depth is the tree depth. The number of training cases divided by
+`minimum_cases` does not bound it. With two classes and a cost matrix, the
+learner weights each case by its class and scales `minimum_cases` by the
+smaller class multiplier (see {ref}`algorithm-costs`). A split can then peel
+off fewer cases than the configured minimum. For example, take 32 rows of eight
+binary attributes with `minimum_cases` of 8. Eight rows of class `P` each
+switch on a different attribute, and 24 rows of class `N` switch on none.
+Without costs this trains a single leaf. With the costs `N:P:10.` it trains a
+path of eight edges, or nine levels, although 32 / 8 is four. Trees of
+realistic data are usually much shallower than the number of cases allows,
+because a split must gain more than its cost. A synthetic set makes a very
+deep tree: 1,100 binary attributes and 1,100 classes, one
+class per attribute, with two cases per class in which only that class's
+attribute is true. The 2,200 cases train a tree of 1,100 levels, the deepest
+measured, in about 23 seconds and 82 MB on x86-64 Linux with the `c5.0`
+program. Each split peels off one class, so the depth grows with the number of
+classes. Assigning classes by anything else, such as alternating them across
+attributes, trains a single leaf.
+
+Two limits cap what the library accepts. `model::load` rejects a serialized
+tree of more than `max_tree_depth` levels with `error_code::parse_error`. The
+limit counts levels with the root as level 1 and defaults to
+`default_max_tree_depth`, 1,024. A later 1.x release may raise the default but
+never lowers it. Pass `std::nullopt` (`None` in Python) to remove it for text
+that you trust. A ruleset index limited to 512 levels falls back to iterative
+matching, so no trained ruleset is unusable because of depth.
+
+Training enforces no tree limit, and Release 2.07 enforces none when it prints
+or reads a tree. The library therefore parses without a limit the text that it
+wrote itself. A model that `model::train` returns, and a model that unpickling
+restores, apply no limit when `predict`, `inspect`, and `prepare_predictor`
+parse the text again. A model that `model::load` returns applies the
+`max_tree_depth` that the caller gave, the same value on every later parse, so
+a model loaded with `std::nullopt` stays usable. Copies of a Python `Model`
+(`copy.copy`, `copy.deepcopy`) and its pickles restore through the unpickling
+path and apply no limit, whatever limit the original used. A model with no
+limit still needs stack in proportion to its depth to parse and to predict, as
+in Release 2.07.
+
+Measured stack use on x86-64 Linux, in bytes per tree level, with the base in
+parentheses. Parsing includes freeing the parsed tree, because both recurse
+once per level. Classification is `Classify` on a parsed predictor, where a
+case with an unknown value follows every branch and a case with known values
+follows one:
+
+| Build | Parsing (`load`, `predict`, `inspect`, `prepare_predictor`) | Classifying, known values | Classifying, unknown value | Training |
+| --- | --- | --- | --- | --- |
+| GCC `-O3` (Release) | 144 (10 KiB) | 64 | 64 | about 215 |
+| GCC `-O0` (Debug) | 144 (10 KiB) | 112 | 176 | about 255 |
+| Clang AddressSanitizer and UBSan | 3,360 (11 KiB) | 1,664 | 2,016 | about 3,800 |
+
+A call to `predict` or `inspect` parses and then classifies, but the two
+phases do not nest, so the larger of the two figures applies: parsing. The
+parsing and classification figures come from a probe that loads a synthetic
+tree of 4,000 and of 12,000 levels (1,000 and 2,000 in the sanitizer build),
+runs the operation on a thread with a set stack size, and bisects the smallest
+size that does not crash. The slope between the two depths is the per-level
+figure, and the intercept is the base. The compilers were GCC 13.3 and
+Clang 18.1. The training figures come from an earlier measurement with GCC 14
+and a deeper trained tree, and are rounded. Treat all figures as estimates for
+planning, because they depend on the compiler and its version.
+
+At the default limit, any accepted tree parses in under 160 KiB in a Release
+build and under 3.4 MiB in a sanitizer build. Without the limit, a Release
+build needs about 1.4 MiB for a tree of 10,000 levels, and a sanitizer build
+needs about 32 MiB. Training has no bound of its own, but a tree of 1,024
+levels trains in about 230 KiB in a Release build.
+
+Callers should compare these figures with their thread stacks. The platform
+defaults, which this repository did not measure, are 8 MiB for a Linux main
+thread and a glibc secondary thread, 1 MiB for a Windows thread, 512 KiB for a
+macOS secondary thread, and 128 KiB for a musl thread. A Release build parses
+a tree of 1,024 levels on all of them except musl. A sanitizer build needs more
+than 1 MiB at the default limit and must run on a thread with a larger stack,
+for example through `threading.stack_size` in Python or
+`pthread_attr_setstacksize`. Python threads use the platform default stack
+unless `threading.stack_size` sets another. A service that parses models from
+untrusted sources on small stacks should keep the limit or lower it.
+
 ## Python interface
 
 Each Python `Model` training, loading, or prediction call constructs a local
