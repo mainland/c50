@@ -65,7 +65,7 @@ void GetData(c50_context *Context, c50_file Df, Boolean Train,
 {
     c50_input Input;
 
-    c50_input_init_file(&Input, Df.get());
+    c50_input_init_file(&Input, Df.get(), Context);
     GetDataInput(Context, &Input, Train, AllowUnknownClass);
 }
 

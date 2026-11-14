@@ -684,6 +684,11 @@ if(BUILD_TESTING)
     add_test(NAME input-stream COMMAND c50_input_test)
     add_test(NAME output-stream COMMAND c50_output_test)
     add_test(NAME data-input-stream COMMAND c50_data_input_test)
+    add_test(
+        NAME data-input-descriptors
+        COMMAND c50_data_input_test descriptors
+    )
+    set_tests_properties(data-input-descriptors PROPERTIES SKIP_RETURN_CODE 77)
     add_test(NAME reference-compatibility COMMAND c50_reference_compatibility)
     add_test(NAME cost-validation COMMAND c50_cost_validation)
     add_test(NAME parser-validation COMMAND c50_parser_validation)

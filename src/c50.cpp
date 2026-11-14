@@ -318,7 +318,7 @@ void Run(c50_context *Context, void *UserData)
 
     F.reset(GetFile(Context, ".names", "r"));
     if ( ! F ) Error(Context, NOFILE, "", "");
-    c50_input_init_file(&NamesInput, F.get());
+    c50_input_init_file(&NamesInput, F.get(), Context);
     GetNames(Context, &NamesInput);
     F.reset();
 

@@ -180,6 +180,6 @@ void GetMCosts(c50_context *Context, c50_file Cf)
 {
     c50_input Input;
 
-    c50_input_init_file(&Input, Cf.get());
+    c50_input_init_file(&Input, Cf.get(), Context);
     GetMCostsInput(Context, &Input);
 }
