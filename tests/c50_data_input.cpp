@@ -1,12 +1,86 @@
 /* Copyright 2026 Geoffrey Mainland. */
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 
+#ifdef __linux__
+#include <dirent.h>
+#endif
+
 #include "defns.i"
 #include "extern.i"
 #include "c50_api_internal.h"
 
+/* The exit status of a test that did not run. CTest reports it as skipped. */
+static const int skipped = 77;
+
+#ifdef __linux__
+/* The number of open descriptors, or -1 where the process cannot list them. */
+static int open_descriptors()
+{
+    DIR *directory = opendir("/proc/self/fd");
+    int count = 0;
+
+    if ( ! directory ) return -1;
+    while ( readdir(directory) ) ++count;
+    closedir(directory);
+    return count;
+}
+
+/* A file handed to the data reader is closed when the reader fails. Reading a
+   directory fails with EISDIR on Linux. Return skipped where that does not
+   fail or the open descriptors cannot be counted, 1 if a descriptor leaks, and
+   0 otherwise. */
+static int check_failed_read_closes_file(c50_context *context)
+{
+    char byte;
+    FILE *file = fopen(".", "rb");
+    int before = open_descriptors();
+    int after = -1;
+    bool failed = false;
+
+    if ( before < 0 || ! file )
+    {
+        if ( file ) fclose(file);
+        return skipped;
+    }
+    if ( fread(&byte, 1, 1, file) || ! ferror(file) )
+    {
+        fclose(file);
+        return skipped;
+    }
+    clearerr(file);
+    fclose(file);
+
+    before = open_descriptors();
+    file = fopen(".", "rb");
+    if ( ! file ) return 1;
+    try
+    {
+        GetData(context, c50_file(file), false, false);
+    }
+    catch ( const c50::exception &error )
+    {
+        failed = error.code() == c50::error_code::io_error;
+    }
+    after = open_descriptors();
+    if ( ! failed ) return 1;
+    return after != before ? 1 : 0;
+}
+#endif
+
 int main(int argc, char *argv[])
 {
+    /* The descriptor check is its own test, so that CTest can report it as
+       skipped without hiding the checks that run everywhere. */
+    if ( argc == 2 && ! strcmp(argv[1], "descriptors") )
+    {
+#ifdef __linux__
+        auto descriptor_owner = c50_make_context();
+        return check_failed_read_closes_file(descriptor_owner.get());
+#else
+        return skipped;
+#endif
+    }
+
     static const char names[] =
         "low, high.\n\n"
         "identifier: label.\n"
@@ -21,10 +95,6 @@ int main(int argc, char *argv[])
     c50_input names_input, data_input, comment_input;
     auto owner = c50_make_context();
     c50_context *context = owner.get();
-
-    (void) argc;
-    (void) argv;
-
 
     c50_input_init_memory(&names_input, names, sizeof(names) - 1);
     GetNames(context, &names_input);
