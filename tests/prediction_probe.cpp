@@ -25,7 +25,7 @@ static void predict(c50_context *Context, void *arguments)
 
     c50_file NamesFile(GetFile(Context, ".names", "r"));
     if ( ! NamesFile ) Error(Context, NOFILE, "", "");
-    c50_input_init_file(&NamesInput, NamesFile.get());
+    c50_input_init_file(&NamesInput, NamesFile.get(), Context);
     GetNames(Context, &NamesInput);
     NamesFile.reset();
 
