@@ -1,5 +1,6 @@
 # Copyright 2026 Geoffrey Mainland.
 #
+# SPDX-License-Identifier: GPL-3.0-or-later
 
 # Check that CMake registers `writable-global-inventory` for a native core and
 # omits it for a core compiled with link-time optimization, whose objects hold

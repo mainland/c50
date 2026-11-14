@@ -22,7 +22,7 @@ their current results.
 | Linux x86-64 and ARM64, macOS ARM64 | GCC on Linux, AppleClang on macOS | `validation.yml`, `private-core` | Release build and CTest with `C50_PRIVATE_CORE`, the Python packages' core configuration |
 | Linux x86-64 | Clang on `ubuntu-24.04` | `validation.yml`, `private-core-clang` | Release build and CTest with `C50_PRIVATE_CORE` and no interprocedural optimization variable, so that the programs link against Clang's LLVM bitcode core |
 | Windows x86-64 | MSVC on `windows-2022`, Python 3.12 | `validation.yml`, `windows` | Native build with the Python extension, CTest, installed consumers, and Python tests |
-| Linux x86-64 | Python 3.12 and the pinned checkers | `validation.yml`, `lint` | The pre-commit hooks: ruff, ruff format, mypy, pydoclint, zizmor on the workflows, codespell, rumdl, and file hygiene checks |
+| Linux x86-64 | Python 3.12 and the pinned checkers | `validation.yml`, `lint` | The pre-commit hooks: ruff, ruff format, mypy, pydoclint, the license notice check, zizmor on the workflows, codespell, rumdl, and file hygiene checks |
 | Python 3.11 | joblib 1.3.0, NumPy 1.26.4, pandas 2.2.3, scikit-learn 1.6.1 | `validation.yml`, `python-and-docs` | Python tests, mypy, stubtest, and the benchmark smoke test |
 | Python 3.11 through 3.14 | Latest releases | `validation.yml`, `python-and-docs` | As for the minimum versions. Python 3.12 also runs the tutorial test and builds the documentation. |
 | Wheels for CPython 3.11 through 3.14 | Linux x86-64 and ARM64, macOS arm64 and x86-64, Windows AMD64 | `wheels.yml`, `wheels` | Build from the source distribution and test each wheel |
@@ -49,6 +49,25 @@ narrowing conversions that the imported sources use to store values as float.
 It also builds the Python extension with Visual Studio, a multi-configuration
 generator, so its CTest run checks that the build tree places the extension
 next to its package.
+
+The `license-notices` pre-commit hook and the `python-license-notices` test run
+`tests/check_license_notices.py`. It fails when a tracked source file that can
+carry a comment lacks an `SPDX-License-Identifier` line. It also fails when a
+file that descends from a file of Release 2.07, including the root `Makefile`,
+lacks RuleQuest's copyright line or a `Modified` line, and when
+`src/c50_model.cpp`, `src/c50_sort.h`, or `tests/sort_properties.cpp`, which
+follow code of Release 2.07, lacks RuleQuest's credit. The check looks for the
+copyright line only, not for the permission paragraph under it. It also fails
+when `src/text.i` or `xval`, the imported files that this project did not
+modify, differs from its blob in the import. The script holds those blob
+identifiers, so a clone without the import commit checks them too. When the
+import commit `f97414a56b432baf4547193a47e6d695e5f5229b` exists locally, or the
+ref in `C50_REFERENCE_REF` when set, the script also checks that each source
+file of Release 2.07 has an entry in its tables and that the entry names a
+tracked file, so an import that is renamed and stripped of its notices fails.
+The script checks the source tree that holds it, whatever the current
+directory. The test skips outside a Git checkout and where Git tracks no file
+in the source tree, such as a tree extracted inside another checkout.
 
 Native CI configures a C++14 project default to verify that each target
 declares its own C++17 requirement. The platform labels follow the
@@ -306,9 +325,9 @@ python3 -m venv .venv
 .venv/bin/pre-commit run --all-files
 ```
 
-The hooks also run codespell, which `pyproject.toml` configures, and rumdl,
-which `.rumdl.toml` configures. Add a word that codespell flags wrongly to
-`ignore-words-list` in `pyproject.toml`.
+The hooks also run codespell, which `pyproject.toml` configures, rumdl, which
+`.rumdl.toml` configures, and the license notice check. Add a word that
+codespell flags wrongly to `ignore-words-list` in `pyproject.toml`.
 
 Run `.venv/bin/pre-commit install` once to run the hooks before each commit.
 The hooks check and never rewrite files. Fix a finding with
@@ -338,14 +357,14 @@ ctest --test-dir build/python \
 The `c50_python` target builds the extension and its native library dependency.
 CMake places the package under `build/python/python/c50`. CTest uses the
 selected interpreter and sets `PYTHONPATH` for runtime checks to import this
-build. The filter runs `python-api` (pytest), `benchmark-smoke`, `python-typecheck`
-(mypy), and `python-stubtest`. The two typing checks are registered only in
-non-sanitizer builds. `benchmark-smoke` is registered only on Linux and macOS,
-because the benchmark suite requires one of them. It also needs the source tree
-to be the top level of a Git checkout, because the benchmark driver records the
-revision. CTest reports the test as skipped for an extracted source archive,
-also when the archive sits inside another checkout. On Windows the filter runs
-the other three tests.
+build. The filter runs `python-api` (pytest), `python-license-notices`,
+`benchmark-smoke`, `python-typecheck` (mypy), and `python-stubtest`. The two
+typing checks are registered only in non-sanitizer builds. `benchmark-smoke`
+is registered only on Linux and macOS, because the benchmark suite requires
+one of them. It also needs the source tree to be the top level of a Git
+checkout, because the benchmark driver records the revision. CTest reports the
+test as skipped for an extracted source archive, also when the archive sits
+inside another checkout. On Windows the filter runs the other four tests.
 
 To run the native tests as well, build all targets before running CTest without
 its filter:

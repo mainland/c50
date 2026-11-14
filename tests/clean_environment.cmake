@@ -1,5 +1,6 @@
 # Copyright 2026 Geoffrey Mainland.
 #
+# SPDX-License-Identifier: GPL-3.0-or-later
 
 # Arguments for `cmake -E env` that remove the caller's build settings from a
 # nested configure, so that a test sees only the settings that it passes.

@@ -22,6 +22,7 @@
 /*									 */
 /*************************************************************************/
 /* Modifications Copyright 2026 Geoffrey Mainland. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Modified 2026 by Geoffrey Mainland: use portable finiteness tests. */
 
 
