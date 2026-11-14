@@ -1,5 +1,6 @@
 # Copyright 2026 Geoffrey Mainland.
 #
+# SPDX-License-Identifier: GPL-3.0-or-later
 
 """Configure Hypothesis for the Python tests.
 
