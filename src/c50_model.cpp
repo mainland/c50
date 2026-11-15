@@ -19,6 +19,8 @@
 #include "defns.i"
 #include "extern.i"
 
+namespace c50::core {
+
 using c50_model = c50::detail::model_data;
 using c50_predictions = c50::detail::prediction_data;
 using c50_model_kind = c50::model_kind;
@@ -33,6 +35,8 @@ std::size_t c50_prediction_score_count(std::size_t rows, std::size_t columns)
         throw std::bad_alloc();
     return rows * columns;
 }
+
+}  // namespace c50::core
 
 struct c50::detail::model_data
 {
@@ -68,6 +72,8 @@ struct c50::detail::prediction_data
     std::vector<double> confidences;
     std::vector<double> scores;
 };
+
+namespace c50::core {
 
 /* The state records pass an operation's inputs and results through
  * c50_run_operation. Copying one would copy views of caller storage and the
@@ -737,6 +743,8 @@ static void CleanupPrediction(c50_context *Context, void *user_data)
     c50_clear_prediction_state(Context);
     Context->io.output = NULL;
 }
+
+}  // namespace c50::core
 
 namespace c50 {
 namespace {

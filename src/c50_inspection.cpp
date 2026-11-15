@@ -9,6 +9,8 @@
 #include "c50_api_internal.h"
 #include "defns.i"
 
+namespace c50::core {
+
 namespace {
 
 // The name of a declared attribute value. A model that names no such value
@@ -149,3 +151,5 @@ c50::model_inspection c50_build_inspection(c50_context *Context)
     }
     return result;
 }
+
+}  // namespace c50::core
