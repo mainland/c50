@@ -6,6 +6,10 @@
 
 from __future__ import annotations
 
+import copy
+import json
+import pickle
+from decimal import Decimal
 from typing import Any
 
 import c50
@@ -13,9 +17,14 @@ import c50.sklearn
 import numpy as np
 import pandas as pd
 import pytest
+from c50._data import fit_schema
 from c50.sklearn import C50Classifier
 from model_text import without_date
 from numpy.typing import NDArray
+from sklearn.base import clone
+from sklearn.model_selection import GridSearchCV, cross_val_score
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import FunctionTransformer
 
 NA = c50.NOT_APPLICABLE
 CLASSES = ("hi", "lo", "mid")
@@ -406,3 +415,299 @@ def test_batches_and_zero_weights_keep_the_mask() -> None:
     np.testing.assert_array_equal(
         weighted.attribute_usage_, reference.attribute_usage_
     )
+
+
+def test_pandas_na_is_missing_not_not_applicable() -> None:
+    values, mask, classes = table(120, 4, False)
+    base = cells(values, mask)
+    base[::6, 0] = np.nan
+    fitted = estimator({}).fit(base, labels_of(classes))
+    markers = (None, np.nan, pd.NA, pd.NaT, Decimal("NaN"), Decimal("sNaN"))
+    reference = None
+    for marker in markers:
+        probe = cells(values, mask)[:30]
+        probe[:, 0] = marker
+        probe[:, 3] = marker
+        result = fitted.predict_proba(probe)
+        if reference is None:
+            reference = result
+        np.testing.assert_array_equal(result, reference)
+    probe = cells(values, mask)[:30]
+    probe[:, 0] = NA
+    probe[:, 3] = NA
+    assert not np.array_equal(fitted.predict_proba(probe), reference)
+
+
+def test_sentinel_does_not_make_a_numeric_column_categorical() -> None:
+    column = np.asarray([[1.5], [NA], [2.5], [None], [np.nan]], dtype=object)
+    schema = fit_schema(column, categorical_features=None)
+    assert schema.categorical_indices == ()
+    assert schema.categories == ((),)
+    # Without the sentinel, an object that is not a number makes the column
+    # categorical, as before.
+    other = np.asarray([[1.5], ["x"], [2.5]], dtype=object)
+    assert fit_schema(
+        other, categorical_features=None
+    ).categorical_indices == (0,)
+
+
+def test_all_missing_and_sentinel_columns_follow_the_missing_rule() -> None:
+    missing = np.asarray([[None], [np.nan], [None]], dtype=object)
+    only_na = np.asarray([[NA], [NA], [None]], dtype=object)
+    assert fit_schema(missing, None).categorical_indices == ()
+    assert fit_schema(only_na, None).categorical_indices == ()
+    y = np.asarray(["a", "b", "a"])
+    for X in (missing, only_na):
+        # The feature is continuous and carries no information.
+        fitted = C50Classifier(minimum_cases=1).fit(
+            np.column_stack([X, [0.0, 1.0, 0.0]]), y
+        )
+        assert fitted.categorical_features_.tolist() == []
+
+
+def test_categories_exclude_the_sentinel() -> None:
+    values, mask, classes = table(160, 12345, True)
+    fitted = estimator({}).fit(cells(values, mask), labels_of(classes))
+    assert fitted.categorical_features_.tolist() == [2, 3]
+    assert [c.tolist() for c in fitted.categories_] == [
+        [],
+        [],
+        list(G_LEVELS),
+        list(H_LEVELS),
+    ]
+    for categories in fitted.categories_:
+        assert all(value is not NA for value in categories)
+
+
+@pytest.mark.parametrize("ordered", [False, True])
+def test_category_dtype_listing_the_sentinel(ordered: bool) -> None:
+    g_levels, h_levels = ("c", "a", "b"), ("t", "p", "s", "q", "r")
+    values, mask, classes = table(160, 12345, True)
+    frame = category_frame(
+        cells(values, mask, g_levels, h_levels), g_levels, h_levels, ordered
+    )
+    assert NA in frame["g"].cat.categories
+    fitted = estimator({}).fit(frame, labels_of(classes))
+    # The remaining categories keep their declared order.
+    assert fitted.categories_[2].tolist() == list(g_levels)
+    assert fitted.categories_[3].tolist() == list(h_levels)
+    assert fitted.categorical_features_.tolist() == [2, 3]
+    assert fitted.predict(frame).shape == (160,)
+
+
+def test_category_dtype_of_numbers_and_the_sentinel_is_continuous() -> None:
+    values, mask, classes = table(160, 12345, True)
+    objects = cells(values, mask)
+    frame = pd.DataFrame(objects, columns=list(COLUMNS))
+    frame["x"] = pd.Categorical(
+        frame["x"],
+        categories=[*sorted(set(values[:, 0][~np.isnan(values[:, 0])])), NA],
+    )
+    fitted = estimator({}).fit(frame, labels_of(classes))
+    assert fitted.categorical_features_.tolist() == [2, 3]
+    reference = estimator({}).fit(
+        pd.DataFrame(objects, columns=list(COLUMNS)), labels_of(classes)
+    )
+    assert without_date(fitted.model_.serialized_data) == without_date(
+        reference.model_.serialized_data
+    )
+
+
+def test_continuous_features_accept_the_sentinel() -> None:
+    values, mask, classes = table(160, 12345, True)
+    # Features 2 and 3 are continuous here, so the codes are numbers.
+    numbers_only = np.empty(values.shape, dtype=object)
+    numbers_only[:] = values
+    numbers_only[mask] = NA
+    forced = estimator({"categorical_features": []}).fit(
+        numbers_only, labels_of(classes)
+    )
+    assert forced.categorical_features_.tolist() == []
+    names = (
+        names_of(G_LEVELS, H_LEVELS, False)
+        .replace(
+            "feature_2: value_0, value_1, value_2.", "feature_2: continuous."
+        )
+        .replace(
+            "feature_3: value_0, value_1, value_2, value_3, value_4.",
+            "feature_3: continuous.",
+        )
+    )
+    expected = c50.train(
+        names,
+        "".join(
+            ",".join(
+                "N/A" if na else "?" if np.isnan(v) else repr(float(v))
+                for v, na in zip(row, flags, strict=True)
+            )
+            + f",class_{k}\n"
+            for row, flags, k in zip(values, mask, classes, strict=True)
+        ),
+    )
+    assert without_date(forced.model_.serialized_data) == without_date(
+        expected.serialized_data
+    )
+    # Another object is still not a number.
+    with pytest.raises(TypeError, match="continuous"):
+        estimator({"categorical_features": []}).fit(
+            np.asarray([[NA], ["x"], [1.0], [2.0]], dtype=object),
+            ["a", "b", "a", "b"],
+        )
+
+
+def test_class_labels_cannot_be_not_applicable() -> None:
+    X = np.asarray([[0.0], [1.0], [2.0], [3.0]])
+    y = np.asarray(["a", NA, "b", "a"], dtype=object)
+    with pytest.raises(ValueError, match="NOT_APPLICABLE"):
+        C50Classifier(minimum_cases=1).fit(X, y)
+    with pytest.raises(ValueError, match="NOT_APPLICABLE"):
+        C50Classifier(minimum_cases=1).fit(X, pd.Series(y))
+
+
+def test_unknown_categories_and_declared_categories_are_unchanged() -> None:
+    X = np.asarray(
+        [["a", 0.0], ["b", 1.0], [NA, 2.0], ["a", 3.0], ["b", 4.0]] * 4,
+        dtype=object,
+    )
+    y = np.asarray(["u", "v", "u", "u", "v"] * 4)
+    fitted = C50Classifier(minimum_cases=1).fit(X, y)
+    unseen = np.asarray([["zzz", 1.0]], dtype=object)
+    with pytest.raises(ValueError, match="unseen category 'zzz'"):
+        fitted.predict(unseen)
+    lenient = clone(fitted).set_params(unknown_categories="missing").fit(X, y)
+    assert lenient.predict(unseen).shape == (1,)
+
+    declared = pd.DataFrame(
+        {
+            "g": pd.Categorical(
+                ["a", "b", NA, "a", "b"] * 4,
+                categories=["a", "b", "never", NA],
+            ),
+            "v": [0.0, 1.0, 2.0, 3.0, 4.0] * 4,
+        }
+    )
+    again = C50Classifier(minimum_cases=1).fit(declared, y)
+    assert again.categories_[0].tolist() == ["a", "b"]
+    probe = declared.iloc[:3].copy()
+    probe["g"] = pd.Categorical(
+        ["never"] * 3, categories=declared["g"].dtype.categories
+    )
+    assert again.predict(probe).shape == (3,)
+
+
+def test_exports_show_the_not_applicable_branch() -> None:
+    values, mask, classes = table(160, 12345, True)
+    fitted = estimator({}).fit(
+        pd.DataFrame(cells(values, mask), columns=list(COLUMNS)),
+        labels_of(classes),
+    )
+    text = fitted.export_text()
+    assert "'x' is N/A ->" in text
+    assert "'h' in {N/A} ->" in text
+    # The sentinel is a marker, not a level of any feature.
+    assert "NOT_APPLICABLE" not in text
+    kinds = {
+        condition["kind"]
+        for node in json.loads(fitted.export_json())["trees"][0]["nodes"]
+        for branch in node.get("branches", ())
+        for condition in [branch["condition"]]
+    }
+    assert "not_applicable" in kinds
+    assert "NOT_APPLICABLE" not in fitted.export_json()
+
+
+def test_clone_pipeline_and_cross_validation_carry_the_sentinel() -> None:
+    values, mask, classes = table(240, 12345, True)
+    X = cells(values, mask)
+    y = labels_of(classes)
+    base = estimator({})
+    assert clone(base).get_params() == base.get_params()
+
+    pipeline = Pipeline(
+        [
+            ("identity", FunctionTransformer(validate=False)),
+            ("tree", clone(base)),
+        ]
+    )
+    pipeline.fit(X, y)
+    assert pipeline.score(X, y) == base.fit(X, y).score(X, y)
+
+    for data in (X, pd.DataFrame(X, columns=list(COLUMNS))):
+        scores = cross_val_score(base, data, y, cv=3)
+        assert scores.shape == (3,)
+        assert np.all(scores > 0.3)
+
+    search = GridSearchCV(base, {"minimum_cases": [2, 5]}, cv=3).fit(X, y)
+    assert search.best_estimator_.predict(X).shape == y.shape
+
+
+def test_pickled_estimator_predicts_with_the_sentinel() -> None:
+    values, mask, classes = table(160, 12345, True)
+    X = cells(values, mask)
+    fitted = estimator({}).fit(X, labels_of(classes))
+    for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
+        restored = pickle.loads(pickle.dumps(fitted, protocol))
+        np.testing.assert_array_equal(
+            restored.predict_proba(X), fitted.predict_proba(X)
+        )
+    # The sentinel in the data survives pickling as the same object.
+    assert pickle.loads(pickle.dumps(X))[mask].tolist() == [NA] * int(
+        mask.sum()
+    )
+    assert all(v is NA for v in pickle.loads(pickle.dumps(X))[mask])
+    assert all(v is NA for v in copy.deepcopy(X)[mask])
+
+
+def test_existing_inputs_do_not_build_a_mask(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import c50._data as data
+
+    seen: list[object] = []
+    original = data.Schema.dense_data
+
+    def spy(self: Any, *args: Any, **kwargs: Any) -> Any:
+        encoded = original(self, *args, **kwargs)
+        seen.append(encoded.not_applicable)
+        return encoded
+
+    monkeypatch.setattr(data.Schema, "dense_data", spy)
+    values, _, classes = table(120, 4, False)
+    y = labels_of(classes)
+    inputs = [
+        values,
+        cells(values, np.zeros(values.shape, dtype=bool)),
+        pd.DataFrame(values, columns=list(COLUMNS)),
+        category_frame(
+            cells(values, np.zeros(values.shape, dtype=bool)),
+            G_LEVELS,
+            H_LEVELS,
+            False,
+        ),
+    ]
+    for X in inputs:
+        fitted = estimator({"prediction_batch_size": 50}).fit(X, y)
+        fitted.predict(X)
+        fitted.predict_proba(X)
+    assert len(seen) > 8
+    assert all(mask is None for mask in seen)
+
+    # The native calls receive no mask either.
+    calls: list[object] = []
+    train_dense = c50.Model.train_dense
+
+    def train_spy(*args: Any, **kwargs: Any) -> Any:
+        calls.append(kwargs.get("not_applicable"))
+        return train_dense(*args, **kwargs)
+
+    monkeypatch.setattr(c50.Model, "train_dense", staticmethod(train_spy))
+    estimator({}).fit(values, y)
+    assert calls == [None]
+
+
+def test_string_n_a_is_still_an_ordinary_level() -> None:
+    # A marker object other than the sentinel stays an ordinary category.
+    X = np.asarray([["N/A"], ["a"], ["N/A"], ["a"]] * 3, dtype=object)
+    y = np.asarray(["u", "v", "u", "v"] * 3)
+    fitted = C50Classifier(minimum_cases=1).fit(X, y)
+    assert fitted.categories_[0].tolist() == ["N/A", "a"]

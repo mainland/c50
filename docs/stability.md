@@ -13,7 +13,8 @@ source compatible. Code that uses them as documented continues to work without
 changes.
 
 - The scikit-learn estimator, `c50.sklearn.C50Classifier`: its constructor
-  parameters, methods, and fitted attributes.
+  parameters, methods, and fitted attributes, and the way it treats
+  `NOT_APPLICABLE` in `X`.
 - The low-level Python API: the names in the `__all__` of the `c50` package,
   and the `C50Classifier` and `NOT_APPLICABLE` names in the `__all__` of
   `c50.sklearn`. These are `train`, `train_dense`, `load`, `Model`, `Options`,

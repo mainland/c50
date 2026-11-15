@@ -102,6 +102,10 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
     every unlisted feature is continuous. See ``docs/estimator.md`` for data
     frames other than pandas, whose own conversion decides the column types.
 
+    A cell that holds :data:`c50.NOT_APPLICABLE` reaches C5.0 as ``N/A``. Type
+    inference ignores such cells, so a column of numbers and markers is
+    continuous. See ``docs/estimator.md``, section "Not-applicable values".
+
     The estimator converts arrays to the native dense representation, then
     delegates training and prediction to the low-level binding. It does not
     implement a separate learning algorithm.

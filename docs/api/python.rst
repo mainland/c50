@@ -12,3 +12,12 @@ boundary.
 .. automodule:: c50
    :members:
    :show-inheritance:
+
+.. py:data:: NOT_APPLICABLE
+
+   Marks a value of ``X`` that is not applicable to its case.
+
+   C5.0 distinguishes a missing value, which exists but is unknown, from a
+   value that does not apply to the case. The estimator passes a cell that
+   holds this object to C5.0 as ``N/A``. The object equals only itself, is not
+   missing to ``pandas.isna``, and is not a number. See :doc:`../estimator`.
