@@ -14,7 +14,7 @@ from typing import Any, assert_type
 
 import c50
 import numpy as np
-from c50.sklearn import C50Classifier, ClassWeight
+from c50.sklearn import NOT_APPLICABLE, C50Classifier, ClassWeight
 from numpy.typing import ArrayLike, NDArray
 
 options = c50.Options()
@@ -84,6 +84,14 @@ def _check_array_like_sample_weight(weights: ArrayLike) -> None:
 labels: NDArray[Any] = classifier.predict(X)
 probabilities: NDArray[np.float64] = classifier.predict_proba(X)
 assert_type(classifier.export_text(max_depth=np.int64(1)), str)
+
+# One marker for not-applicable values, importable from both modules, goes in
+# an object array of feature values.
+assert NOT_APPLICABLE is c50.NOT_APPLICABLE
+marked: NDArray[np.object_] = np.asarray(
+    [[c50.NOT_APPLICABLE, 1.0], [2.0, NOT_APPLICABLE]], dtype=object
+)
+assert_type(classifier.predict(marked), NDArray[Any])
 
 inspection = model.inspect()
 assert_type(inspection, c50.ModelInspection)

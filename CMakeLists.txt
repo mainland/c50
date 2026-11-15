@@ -254,36 +254,25 @@ if(C50_BUILD_PYTHON)
             LIBRARY_OUTPUT_DIRECTORY "${c50_python_package_dir}"
     )
     file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/python/c50)
-    configure_file(
-        python/c50/__init__.py
-        ${CMAKE_CURRENT_BINARY_DIR}/python/c50/__init__.py
-        COPYONLY
-    )
-    configure_file(
-        python/c50/_c50.pyi
-        ${CMAKE_CURRENT_BINARY_DIR}/python/c50/_c50.pyi
-        COPYONLY
-    )
-    configure_file(
-        python/c50/inspection.py
-        ${CMAKE_CURRENT_BINARY_DIR}/python/c50/inspection.py
-        COPYONLY
-    )
-    configure_file(
-        python/c50/_data.py
-        ${CMAKE_CURRENT_BINARY_DIR}/python/c50/_data.py
-        COPYONLY
-    )
-    configure_file(
-        python/c50/sklearn.py
-        ${CMAKE_CURRENT_BINARY_DIR}/python/c50/sklearn.py
-        COPYONLY
-    )
-    configure_file(
+    # Every module, stub, and marker file of the package belongs in the build
+    # tree, which the Python tests import from. A glob keeps a new module from
+    # being absent there, and CONFIGURE_DEPENDS reconfigures when the set
+    # changes.
+    file(
+        GLOB c50_python_package_files
+        CONFIGURE_DEPENDS
+        RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
+        python/c50/*.py
+        python/c50/*.pyi
         python/c50/py.typed
-        ${CMAKE_CURRENT_BINARY_DIR}/python/c50/py.typed
-        COPYONLY
     )
+    foreach(c50_python_file IN LISTS c50_python_package_files)
+        configure_file(
+            ${c50_python_file}
+            ${CMAKE_CURRENT_BINARY_DIR}/${c50_python_file}
+            COPYONLY
+        )
+    endforeach()
     install(
         TARGETS c50_python
         LIBRARY DESTINATION c50 COMPONENT python

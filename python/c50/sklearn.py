@@ -42,6 +42,7 @@ from ._c50 import (
 )
 from ._data import (
     Columns,
+    DenseData,
     Schema,
     as_integer,
     category_token,
@@ -53,6 +54,7 @@ from ._data import (
     is_real_number,
     validate_costs,
 )
+from ._sentinel import NOT_APPLICABLE
 from .inspection import export_json as _export_json
 from .inspection import export_text as _export_text
 
@@ -99,6 +101,10 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
     sequence of column indices or names to override inference. When it is set,
     every unlisted feature is continuous. See ``docs/estimator.md`` for data
     frames other than pandas, whose own conversion decides the column types.
+
+    A cell that holds :data:`c50.NOT_APPLICABLE` reaches C5.0 as ``N/A``. Type
+    inference ignores such cells, so a column of numbers and markers is
+    continuous. See ``docs/estimator.md``, section "Not-applicable values".
 
     The estimator converts arrays to the native dense representation, then
     delegates training and prediction to the low-level binding. It does not
@@ -269,11 +275,11 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
             This fitted estimator.
 
         Raises:
-            TypeError: If a continuous feature contains a non-numeric value, or
-                if ``sample_weight`` is an array of datetime, timedelta,
-                complex, or structured kind, or if a sample or class weight
-                holds an object other than a real number, ``decimal.Decimal``,
-                or a string.
+            TypeError: If a continuous feature contains a non-numeric value
+                other than :data:`c50.NOT_APPLICABLE`, or if ``sample_weight``
+                is an array of datetime, timedelta, complex, or structured
+                kind, or if a sample or class weight holds an object other than
+                a real number, ``decimal.Decimal``, or a string.
             ValueError: If the data, schema, options, or cost matrix is
                 invalid, if an input that implements an array protocol cannot
                 be converted to NumPy, as for a tensor in device memory or a
@@ -294,6 +300,7 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
             self._validate_configuration()
             X = _host_array(X, "X")
             y = _host_array(y, "y")
+            _reject_not_applicable_labels(y)
             sample_weight = _host_array(sample_weight, "sample_weight")
             cost_matrix = _host_array(self.cost_matrix, "cost_matrix")
             X_checked: NDArray[Any] | Columns
@@ -350,32 +357,33 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
             if weights is not None:
                 schema = dataclasses.replace(schema, case_weight=True)
             names_data = schema.names_data(classes.shape[0])
-            training_values = schema.dense_data(X_checked, "error", weights)
+            training = schema.dense_data(X_checked, "error", weights)
             native_class_indices = np.asarray(class_indices, dtype=np.uintp)
             costs = validate_costs(classes.shape[0], cost_matrix)
             costs_data = encode_costs(costs)
             options = self._native_options()
             model = Model.train_dense(
                 names_data,
-                training_values,
+                training.values,
                 native_class_indices,
                 self._native_model_kind(),
                 options,
                 costs_data,
                 self._native_workers(),
-                # training_values is private to this call, so no thread can
-                # modify it while training runs without the GIL.
+                # training is private to this call, so no thread can modify its
+                # arrays while training runs without the GIL.
                 copy=False,
+                not_applicable=training.not_applicable,
             )
 
-            usage = self._attribute_usage(model, training_values)[
+            usage = self._attribute_usage(model, training)[
                 : len(schema.features)
             ]
             total = usage.sum()
 
             self.classes_ = classes
             self.model_ = model
-            self.attribute_usage_ = usage / training_values.shape[0]
+            self.attribute_usage_ = usage / training.values.shape[0]
             self.feature_importances_ = (
                 usage / total if total else np.zeros_like(usage)
             )
@@ -427,8 +435,10 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
         X_checked = self._validate_prediction_input(X)
         indices = np.empty(X_checked.shape[0], dtype=np.intp)
         predictor = self.model_.prepare_predictor()
-        for row_slice, values in self._prediction_batches(X_checked):
-            details = predictor.predict_details_dense(values)
+        for row_slice, batch in self._prediction_batches(X_checked):
+            details = predictor.predict_details_dense(
+                batch.values, not_applicable=batch.not_applicable
+            )
             indices[row_slice] = np.asarray(
                 details.class_indices, dtype=np.intp
             )
@@ -461,8 +471,10 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
         )
         predicted = np.empty(X_checked.shape[0], dtype=np.intp)
         predictor = self.model_.prepare_predictor()
-        for row_slice, values in self._prediction_batches(X_checked):
-            details = predictor.predict_details_dense(values)
+        for row_slice, batch in self._prediction_batches(X_checked):
+            details = predictor.predict_details_dense(
+                batch.values, not_applicable=batch.not_applicable
+            )
             scores[row_slice] = np.asarray(details.scores, dtype=np.float64)
             predicted[row_slice] = np.asarray(
                 details.class_indices, dtype=np.intp
@@ -674,29 +686,36 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
     def _attribute_usage(
         self,
         model: Model,
-        values: NDArray[np.float64],
+        data: DenseData,
     ) -> NDArray[np.float64]:
         """Count, per C5.0 attribute, the training rows that use it.
 
         Args:
             model: Trained native model.
-            values: Input values in row order.
+            data: Encoded training features for the fitted model.
 
         Returns:
             Training-row usage counts in C5.0 attribute order.
         """
-        batch_size = self._batch_size() or max(1, values.shape[0])
-        usage = np.zeros(values.shape[1], dtype=np.float64)
-        for start in range(0, values.shape[0], batch_size):
+        rows, width = data.values.shape
+        batch_size = self._batch_size() or max(1, rows)
+        usage = np.zeros(width, dtype=np.float64)
+        for start in range(0, rows, batch_size):
+            batch = slice(start, start + batch_size)
             usage += model.attribute_usage_dense(
-                values[start : start + batch_size]
+                data.values[batch],
+                not_applicable=(
+                    None
+                    if data.not_applicable is None
+                    else data.not_applicable[batch]
+                ),
             )
         return usage
 
     def _prediction_batches(
         self,
         X: NDArray[Any] | Columns,
-    ) -> Iterator[tuple[slice, NDArray[np.float64]]]:
+    ) -> Iterator[tuple[slice, DenseData]]:
         batch_size = self._batch_size() or max(1, X.shape[0])
         for start in range(0, X.shape[0], batch_size):
             stop = min(start + batch_size, X.shape[0])
@@ -1304,6 +1323,33 @@ def _conversion_error(name: str, exc: Exception) -> ValueError:
     )
 
 
+def _reject_not_applicable_labels(y: object) -> None:
+    """Raise ``ValueError`` if ``y`` holds ``NOT_APPLICABLE``.
+
+    A class label is always applicable. Numeric and string arrays cannot hold
+    the marker, so only other inputs are searched.
+
+    Args:
+        y: Class labels in training-row order.
+
+    Raises:
+        ValueError: A class label is the not-applicable sentinel.
+    """
+    dtype = getattr(y, "dtype", None)
+    if isinstance(dtype, np.dtype) and dtype.kind != "O":
+        return
+    try:
+        labels = np.asarray(y, dtype=object).ravel()
+    except (TypeError, ValueError):
+        # Let the input check report an input that is not an array of labels.
+        return
+    if any(label is NOT_APPLICABLE for label in labels):
+        raise ValueError(
+            "y contains c50.NOT_APPLICABLE; class labels cannot be not "
+            "applicable"
+        )
+
+
 def _is_column_frame(X: object) -> bool:
     """Return whether ``X`` is a DataFrame to convert column by column.
 
@@ -1417,4 +1463,4 @@ def _time_frame(X: object) -> NDArray[Any] | None:
     return array
 
 
-__all__ = ["C50Classifier"]
+__all__ = ["NOT_APPLICABLE", "C50Classifier"]

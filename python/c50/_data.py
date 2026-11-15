@@ -16,15 +16,33 @@ from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
 from numbers import Integral, Real
-from typing import Any, Literal, TypeAlias, cast
+from typing import Any, Literal, NamedTuple, TypeAlias, cast
 
 import numpy as np
 from numpy.typing import NDArray
+
+from ._sentinel import NOT_APPLICABLE
 
 Array: TypeAlias = NDArray[Any]
 CategoryKey: TypeAlias = tuple[type[object], object]
 UnknownCategoryPolicy: TypeAlias = Literal["error", "missing"]
 RowSelection: TypeAlias = slice | NDArray[np.bool_]
+
+
+class DenseData(NamedTuple):
+    """The native dense encoding of a table.
+
+    ``not_applicable`` is ``None`` unless some value is not applicable. It is
+    then a Boolean array with the shape of ``values``, true where the input
+    held ``NOT_APPLICABLE``. ``values`` holds NaN under it.
+
+    Attributes:
+        values: Input values in row order.
+        not_applicable: Boolean mask of N/A entries, or None if there are none.
+    """
+
+    values: NDArray[np.float64]
+    not_applicable: NDArray[np.bool_] | None
 
 
 @dataclass(frozen=True)
@@ -360,8 +378,12 @@ class Schema:
         unknown_categories: UnknownCategoryPolicy,
         case_weights: NDArray[np.float64] | None = None,
         first_row: int = 0,
-    ) -> NDArray[np.float64]:
+    ) -> DenseData:
         """Encode features as the native dense matrix representation.
+
+        A cell that holds ``NOT_APPLICABLE`` becomes a true element of the
+        returned mask. The mask is built only when some cell does, and is
+        ``None`` otherwise.
 
         A schema with a case-weight attribute encodes ``case_weights`` after
         the features, or missing values when none are given. ``first_row`` is
@@ -376,7 +398,7 @@ class Schema:
             first_row: Original index of the first row in this batch.
 
         Returns:
-            Encoded native feature matrix.
+            Encoded feature values and the optional N/A mask.
 
         Raises:
             TypeError: A feature value has an unsupported type.
@@ -397,12 +419,19 @@ class Schema:
         encoded = np.empty((columns.rows, width), dtype=np.float64, order="C")
         if self.case_weight:
             encoded[:, -1] = math.nan if case_weights is None else case_weights
+        not_applicable: NDArray[np.bool_] | None = None
         for feature_index, feature in enumerate(self.features):
             stored = columns.arrays[feature_index]
             if isinstance(stored, CodedColumn) and feature.categorical:
-                encoded[:, feature_index] = _encode_coded(
+                encoded[:, feature_index], unavailable = _encode_coded(
                     feature, stored, feature_index, unknown_categories
                 )
+                if unavailable is not None:
+                    if not_applicable is None:
+                        not_applicable = np.zeros(
+                            encoded.shape, dtype=np.bool_
+                        )
+                    not_applicable[:, feature_index] = unavailable
                 continue
             if isinstance(stored, NullableNumbers) and not feature.categorical:
                 column = stored.floats()
@@ -415,6 +444,14 @@ class Schema:
                 continue
 
             for row_index, value in enumerate(column):
+                if value is NOT_APPLICABLE:
+                    if not_applicable is None:
+                        not_applicable = np.zeros(
+                            encoded.shape, dtype=np.bool_
+                        )
+                    not_applicable[row_index, feature_index] = True
+                    encoded[row_index, feature_index] = math.nan
+                    continue
                 if feature.categorical:
                     encoded[row_index, feature_index] = _encode_category(
                         feature, value, feature_index, unknown_categories
@@ -423,7 +460,7 @@ class Schema:
                     encoded[row_index, feature_index] = _continuous_value(
                         value, feature_index, first_row + row_index
                     )
-        return encoded
+        return DenseData(encoded, not_applicable)
 
 
 def fit_schema(
@@ -665,7 +702,11 @@ def _infer_present_categorical(values: Sequence[object]) -> bool:
 
 
 def _infer_coded_categorical(column: CodedColumn) -> bool:
-    values = [column.value(code) for code in column.present_codes()]
+    values = [
+        value
+        for value in (column.value(code) for code in column.present_codes())
+        if value is not NOT_APPLICABLE
+    ]
     return _infer_present_categorical(values)
 
 
@@ -681,7 +722,10 @@ def _fit_coded(column: CodedColumn, feature_index: int) -> FeatureSchema:
         else column.present_codes()
     )
     for code in codes:
-        _add_category(categories, keys, column.value(code), feature_index)
+        value = column.value(code)
+        # A category that marks not-applicable values is not a level.
+        if value is not NOT_APPLICABLE:
+            _add_category(categories, keys, value, feature_index)
     if not column.categorical_dtype:
         categories = _canonical_order(categories)
     lookup = {
@@ -695,6 +739,7 @@ def _fit_coded(column: CodedColumn, feature_index: int) -> FeatureSchema:
             for key in (
                 _category_key(_normalize_scalar(value), feature_index)
                 for value in column.values
+                if value is not NOT_APPLICABLE
             )
             if key not in lookup
         )
@@ -703,10 +748,12 @@ def _fit_coded(column: CodedColumn, feature_index: int) -> FeatureSchema:
     )
 
 
-# Resolutions of a category that is not fitted. A fitted category resolves to
-# its non-negative index.
+# Resolutions of a category that is not fitted, and the mark of a
+# not-applicable value in a coded column. A fitted category resolves to its
+# non-negative index.
 _REJECT = -1
 _MISSING = -2
+_NOT_APPLICABLE = -3
 
 
 def _resolve_category(
@@ -750,17 +797,47 @@ def _encode_coded(
     column: CodedColumn,
     feature_index: int,
     unknown_categories: UnknownCategoryPolicy,
-) -> NDArray[np.float64]:
+) -> tuple[NDArray[np.float64], NDArray[np.bool_] | None]:
+    """Return the encoded column and its not-applicable rows, if any.
+
+    The rows are ``None`` when no category of the column marks a value as not
+    applicable.
+
+    Args:
+        feature: Fitted encoding of this feature.
+        column: Column represented by codes and distinct values.
+        feature_index: Column index used in diagnostics.
+        unknown_categories: Handling of levels missing from the fitted schema.
+
+    Returns:
+        Encoded values and an optional Boolean mask of not-applicable entries.
+
+    Raises:
+        ValueError: The column contains an unseen category under the error
+            policy.
+    """
     # Map each code that occurs to its fitted index, to _MISSING if it is to be
-    # passed as missing, or to _REJECT if it is to be rejected.
+    # passed as missing, to _REJECT if it is to be rejected, or to
+    # _NOT_APPLICABLE if it marks not-applicable values.
     mapping = np.full(len(column.values), _REJECT, dtype=np.intp)
+    marks_not_applicable = False
     for code in np.unique(column.codes[column.codes >= 0]):
+        value = column.value(code)
+        if value is NOT_APPLICABLE:
+            mapping[code] = _NOT_APPLICABLE
+            marks_not_applicable = True
+            continue
         mapping[code] = _resolve_category(
-            feature, column.value(code), feature_index, unknown_categories
+            feature, value, feature_index, unknown_categories
         )
 
     encoded = np.full(len(column), math.nan)
     rows = np.flatnonzero(column.codes >= 0)
+    unavailable: NDArray[np.bool_] | None = None
+    if marks_not_applicable:
+        unavailable = np.zeros(len(column), dtype=np.bool_)
+        unavailable[rows] = mapping[column.codes[rows]] == _NOT_APPLICABLE
+        rows = rows[~unavailable[rows]]
     rows = rows[mapping[column.codes[rows]] != _MISSING]
     indices = mapping[column.codes[rows]]
     rejected = indices == _REJECT
@@ -768,7 +845,7 @@ def _encode_coded(
         value = column.value(column.codes[rows[np.argmax(rejected)]])
         raise ValueError(_unseen_category_message(value, feature_index))
     encoded[rows] = indices
-    return encoded
+    return encoded, unavailable
 
 
 def _as_columns(X: Array | Columns) -> Columns:
@@ -872,7 +949,9 @@ def _infer_categorical(column: Array) -> bool:
     if column.dtype.kind == "b":
         return True
     values = [
-        _normalize_scalar(value) for value in column if not _is_missing(value)
+        _normalize_scalar(value)
+        for value in column
+        if value is not NOT_APPLICABLE and not _is_missing(value)
     ]
     return _infer_present_categorical(values)
 
@@ -884,7 +963,7 @@ def _fit_categories(
     categories: list[object] = []
     keys: dict[CategoryKey, int] = {}
     for raw_value in column:
-        if _is_missing(raw_value):
+        if raw_value is NOT_APPLICABLE or _is_missing(raw_value):
             continue
         _add_category(
             categories, keys, _normalize_scalar(raw_value), feature_index
@@ -1102,7 +1181,8 @@ def _validate_continuous(
         _continuous_array(column, feature_index, input_rows=input_rows)
         return
     for position, value in enumerate(column):
-        _continuous_value(value, feature_index, position, input_rows)
+        if value is not NOT_APPLICABLE:
+            _continuous_value(value, feature_index, position, input_rows)
 
 
 def _encode_category(
