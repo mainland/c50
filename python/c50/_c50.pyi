@@ -195,12 +195,20 @@ class Predictions:
 class Predictor:
     def predict_details(self, cases: str) -> Predictions: ...
     def predict_details_dense(
-        self, values: NDArray[np.float64]
+        self,
+        values: NDArray[np.float64],
+        *,
+        not_applicable: NDArray[np.bool_] | None = None,
     ) -> Predictions:
         """Predict a dense matrix.
 
+        A true element of ``not_applicable`` marks that value as not
+        applicable, which is distinct from NaN (missing).
+
         Args:
             values: Dense feature matrix in case-by-attribute order.
+            not_applicable: Boolean mask of N/A entries, or None if there are
+                none.
 
         Returns:
             Predicted labels, confidences, and class scores for each input row.
@@ -239,6 +247,8 @@ class Model:
         costs: str = "",
         split_workers: SupportsIndex = 1,
         copy: bool = True,
+        *,
+        not_applicable: NDArray[np.bool_] | None = None,
     ) -> Model: ...
     @staticmethod
     def load(
@@ -263,12 +273,20 @@ class Model:
     def inspect(self) -> ModelInspection: ...
     def predict_details(self, cases: str) -> Predictions: ...
     def predict_details_dense(
-        self, values: NDArray[np.float64]
+        self,
+        values: NDArray[np.float64],
+        *,
+        not_applicable: NDArray[np.bool_] | None = None,
     ) -> Predictions:
         """Predict a dense matrix.
 
+        A true element of ``not_applicable`` marks that value as not
+        applicable, which is distinct from NaN (missing).
+
         Args:
             values: Dense feature matrix in case-by-attribute order.
+            not_applicable: Boolean mask of N/A entries, or None if there are
+                none.
 
         Returns:
             Predicted labels, confidences, and class scores for each input row.
@@ -286,11 +304,21 @@ class Model:
             MemoryError: If memory is exhausted.
         """
     def attribute_usage(self, cases: str) -> list[int]: ...
-    def attribute_usage_dense(self, values: NDArray[np.float64]) -> list[int]:
+    def attribute_usage_dense(
+        self,
+        values: NDArray[np.float64],
+        *,
+        not_applicable: NDArray[np.bool_] | None = None,
+    ) -> list[int]:
         """Count attribute usage for a dense matrix.
+
+        A true element of ``not_applicable`` marks that value as not
+        applicable, which is distinct from NaN (missing).
 
         Args:
             values: Dense feature matrix in case-by-attribute order.
+            not_applicable: Boolean mask of N/A entries, or None if there are
+                none.
 
         Returns:
             Per-attribute counts of cases that use the attribute in prediction.
@@ -327,6 +355,8 @@ def train_dense(
     costs: str = "",
     split_workers: SupportsIndex = 1,
     copy: bool = True,
+    *,
+    not_applicable: NDArray[np.bool_] | None = None,
 ) -> Model: ...
 def load(
     names: str,
