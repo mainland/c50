@@ -409,6 +409,16 @@ static void LoadDenseData(c50_context *Context,
 
         ForEach(Att, 1, Context->schema.max_attribute)
         {
+            /* The mask may hide uninitialized storage. */
+            if ( dataset->not_applicable &&
+                 dataset->not_applicable[row * dataset->feature_count +
+                                         Att - 1] )
+            {
+                DVal(DVec, Att) = NA;
+                Context->cases.some_not_applicable[Att] = true;
+                continue;
+            }
+
             const double value =
                 dataset->values[row * dataset->row_stride + Att - 1];
 
@@ -782,9 +792,9 @@ dense_dataset validate_dense(dense_dataset dataset)
 
 dense_dataset::dense_dataset(const double *data, std::size_t rows,
                              std::size_t features, const std::size_t *classes,
-                             std::size_t stride)
+                             std::size_t stride, const unsigned char *mask)
     : values(data), row_count(rows), feature_count(features),
-      class_indices(classes), row_stride(stride) {}
+      class_indices(classes), row_stride(stride), not_applicable(mask) {}
 
 model::model(std::unique_ptr<detail::model_data> data) : data_(std::move(data)) {}
 model::~model() = default;
