@@ -8,6 +8,8 @@
 
 #include <utility>
 
+namespace c50::core {
+
 /* The sole owner of an open stdio file, or of none. The destructor closes the
    file on every exit, including an exception that unwinds the scope that holds
    the owner. A file cannot be copied. Passing an owner by value moves the file
@@ -50,5 +52,7 @@ public:
 private:
     FILE *file_ = nullptr;
 };
+
+}  // namespace c50::core
 
 #endif

@@ -41,6 +41,8 @@
 #include "c50_api_internal.h"
 #include <cerrno>
 
+namespace c50::core {
+
 
 void GetMCostsInput(c50_context *Context, c50_input *Cf)
 /*   --------------  */
@@ -183,3 +185,5 @@ void GetMCosts(c50_context *Context, c50_file Cf)
     c50_input_init_file(&Input, Cf.get(), Context);
     GetMCostsInput(Context, &Input);
 }
+
+}  // namespace c50::core
