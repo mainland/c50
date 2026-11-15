@@ -143,10 +143,10 @@ static void training_validation()
     // Each bound trains, and the next value beyond it does not.
     struct bound { double c50::options::*member; double low, high; };
     for (const bound &limit : {
-             bound{&c50::options::minimum_cases, min_minimum_cases,
-                   max_minimum_cases},
-             bound{&c50::options::confidence_factor, 0, max_confidence_factor},
-             bound{&c50::options::sample_fraction, 0, max_sample_fraction}}) {
+             bound{&c50::options::minimum_cases, c50::core::min_minimum_cases,
+                   c50::core::max_minimum_cases},
+             bound{&c50::options::confidence_factor, 0, c50::core::max_confidence_factor},
+             bound{&c50::options::sample_fraction, 0, c50::core::max_sample_fraction}}) {
         for (double value : {limit.low, limit.high}) {
             options = {};
             options.*limit.member = value;

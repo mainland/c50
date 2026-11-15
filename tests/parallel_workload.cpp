@@ -156,11 +156,11 @@ configuration parse_arguments(int argc, char **argv)
 
     if ( config.rows == 0 ) throw std::invalid_argument("rows must be positive");
     if ( config.split_workers < 1 ||
-         config.split_workers > max_split_workers )
+         config.split_workers > c50::core::max_split_workers )
     {
         throw std::invalid_argument(
             "workers must be between 1 and " +
-            std::to_string(max_split_workers));
+            std::to_string(c50::core::max_split_workers));
     }
     if ( config.features == 0 )
     {

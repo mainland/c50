@@ -24,6 +24,8 @@
 #include "defns.i"
 #include "extern.i"
 
+namespace c50::core {
+
 using c50_model = c50::detail::model_data;
 using c50_predictions = c50::detail::prediction_data;
 using c50_model_kind = c50::model_kind;
@@ -38,6 +40,8 @@ std::size_t c50_prediction_score_count(std::size_t rows, std::size_t columns)
         throw std::bad_alloc();
     return rows * columns;
 }
+
+}  // namespace c50::core
 
 struct c50::detail::model_data
 {
@@ -73,6 +77,8 @@ struct c50::detail::prediction_data
     std::vector<double> confidences;
     std::vector<double> scores;
 };
+
+namespace c50::core {
 
 /* The state records pass an operation's inputs and results through
  * c50_run_operation. Copying one would copy views of caller storage and the
@@ -259,37 +265,37 @@ static std::string BoundText(double bound)
 
 static std::string ValidateOptions(const c50_options *options)
 {
-    if ( options->trials < 1 || options->trials > max_trials )
+    if ( options->trials < 1 || options->trials > c50::core::max_trials )
     {
         return "options.trials must be between 1 and " +
-               std::to_string(max_trials);
+               std::to_string(c50::core::max_trials);
     }
     if ( ! isfinite(options->minimum_cases) ||
-         options->minimum_cases < min_minimum_cases ||
-         options->minimum_cases > max_minimum_cases )
+         options->minimum_cases < c50::core::min_minimum_cases ||
+         options->minimum_cases > c50::core::max_minimum_cases )
     {
         return "options.minimum_cases must be between " +
-               BoundText(min_minimum_cases) + " and " +
-               BoundText(max_minimum_cases);
+               BoundText(c50::core::min_minimum_cases) + " and " +
+               BoundText(c50::core::max_minimum_cases);
     }
     if ( ! isfinite(options->confidence_factor) ||
          options->confidence_factor < 0 ||
-         options->confidence_factor > max_confidence_factor )
+         options->confidence_factor > c50::core::max_confidence_factor )
     {
         return "options.confidence_factor must be between 0 and " +
-               BoundText(max_confidence_factor);
+               BoundText(c50::core::max_confidence_factor);
     }
     if ( ! isfinite(options->sample_fraction) ||
          options->sample_fraction < 0 ||
-         options->sample_fraction > max_sample_fraction )
+         options->sample_fraction > c50::core::max_sample_fraction )
     {
         return "options.sample_fraction must be between 0 and " +
-               BoundText(max_sample_fraction);
+               BoundText(c50::core::max_sample_fraction);
     }
-    if ( options->random_seed > max_seed )
+    if ( options->random_seed > c50::core::max_seed )
     {
         return "options.random_seed must be between 0 and " +
-               std::to_string(max_seed);
+               std::to_string(c50::core::max_seed);
     }
     if ( options->ties != c50::tie_order::reference &&
          options->ties != c50::tie_order::stable )
@@ -758,6 +764,8 @@ static void CleanupPrediction(c50_context *Context, void *user_data)
     c50_clear_prediction_state(Context);
     Context->io.output = NULL;
 }
+
+}  // namespace c50::core
 
 namespace c50 {
 namespace {

@@ -9,6 +9,8 @@
 #include "extern.i"
 #include "c50_api_internal.h"
 
+using namespace c50::core;
+
 /* The exit status of a test that did not run. CTest reports it as skipped. */
 static const int skipped = 77;
 

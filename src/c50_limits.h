@@ -4,6 +4,8 @@
 #ifndef C50_LIMITS_H
 #define C50_LIMITS_H
 
+namespace c50::core {
+
 /* The most split-evaluation workers that a context accepts. It also sizes the
    workspace table of the split scheduler. The public header and the guides
    state the value, so update them when it changes. Not part of the installed
@@ -31,5 +33,7 @@ inline constexpr double min_minimum_cases = 1;
 inline constexpr double max_minimum_cases = 1000000;
 inline constexpr double max_confidence_factor = 1;
 inline constexpr double max_sample_fraction = 0.999;
+
+}  // namespace c50::core
 
 #endif

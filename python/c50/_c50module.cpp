@@ -1316,9 +1316,9 @@ Python bindings for the C5.0 GPL classifier core.
 Native operations use independent C++ facade contexts and release the Python
 GIL while training, loading, or predicting.
 )doc";
-    module.attr("_MAX_SPLIT_WORKERS") = max_split_workers;
-    module.attr("_MAX_TRIALS") = max_trials;
-    module.attr("_SEED_COUNT") = seed_count;
+    module.attr("_MAX_SPLIT_WORKERS") = c50::core::max_split_workers;
+    module.attr("_MAX_TRIALS") = c50::core::max_trials;
+    module.attr("_SEED_COUNT") = c50::core::seed_count;
     py::register_exception<c50::exception>(module, "C50Error",
                                            PyExc_RuntimeError);
     module.attr("C50Error").attr("__doc__") =

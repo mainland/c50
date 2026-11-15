@@ -52,6 +52,8 @@
 #include <sys/resource.h>
 #endif
 
+using namespace c50::core;
+
 // The command line reduces a seed to the sampling seeds by masking, which is
 // exact only when their number is a power of two.
 static_assert((seed_count & (seed_count - 1)) == 0,
