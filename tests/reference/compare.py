@@ -136,6 +136,27 @@ def _cases() -> list[Case]:
             ("-S", "60", "-I", "5"),
             ("-X", "4", "-I", "19"),
         ],
+        # Bad data values. The three bad values of `fewbad` leave exit status
+        # 0, and the twelve of `manybad` reach the error limit, which exits 1.
+        "fewbad": [(), ("-r",), ("-b", "-t", "3")],
+        "manybad": [(), ("-r",)],
+        # Division whose precision multiplier wraps, as in Release 2.07.
+        # `dividezero` stops at the error limit, and `dividenested` evaluates a
+        # comparison to false for every case.
+        "divide5000": [(), ("-r",), ("-b", "-t", "3")],
+        "divideneg": [(), ("-r",), ("-b", "-t", "3")],
+        "dividemin": [(), ("-r",)],
+        "dividezero": [(), ("-r",)],
+        "divideint": [(), ("-r",)],
+        "dividenested": [(), ("-r",)],
+        # A quotient that Release 2.07 rounds in double precision.
+        "dividefloat": [(), ("-r",)],
+        # Leaves of 22,203 cases whose error estimate loses digits in float.
+        "pruneleaves": [(), ("-g",), ("-r",)],
+        # A subset test whose case count has 8 digits, and timestamps far
+        # from the base year, both of which print differently in float.
+        "widenames": [("-s",)],
+        "farstamps": [(), ("-r",)],
     }
     cases: list[Case] = []
     for dataset, option_lists in options_by_dataset.items():
