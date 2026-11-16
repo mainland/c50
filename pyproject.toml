@@ -1,0 +1,21 @@
+# Copyright 2026 Geoffrey Mainland.
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+[dependency-groups]
+dev = ["pre-commit==4.7.0", "pydoclint==0.12.0"]
+
+[tool.codespell]
+# The fixtures and expected outputs hold generated text and bytes that the
+# project compares exactly. `ExtraC`, `aLow`, `DElt`, and `StreamIn` are
+# identifiers of the imported sources, and `non-existant`, `compexity`, and
+# `Tabluate` are misspellings in their comments.
+skip = "tests/expected/*,tests/fixtures/*,tests/fuzz/corpus/*"
+ignore-words-list = "extrac,alow,delt,streamin,non-existant,compexity,tabluate"
+
+[tool.pydoclint]
+style = "google"
+skip-checking-short-docstrings = false
+arg-type-hints-in-docstring = false
+check-return-types = false
+check-yield-types = false
