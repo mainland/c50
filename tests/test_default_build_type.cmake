@@ -113,3 +113,24 @@ endif()
 
 # Nothing compiles C, so a missing C compiler must not stop configuration.
 configure_case(no-c-compiler -DCMAKE_C_COMPILER=/nonexistent/cc)
+
+# ThreadSanitizer instruments the native code only. The interpreter cannot load
+# its runtime, so configuration refuses the Python module in that build, before
+# it looks for Python.
+set(directory "${C50_WORK_DIR}/thread-sanitizer-python")
+file(REMOVE_RECURSE "${directory}")
+execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E env ${C50_CLEAN_ENVIRONMENT}
+            "${CMAKE_COMMAND}" -S "${C50_SOURCE_DIR}" -B "${directory}"
+            -G "${C50_GENERATOR}" "-DCMAKE_CXX_COMPILER=${C50_CXX_COMPILER}"
+            -DBUILD_TESTING=OFF -DC50_ENABLE_THREAD_SANITIZER=ON
+            -DC50_BUILD_PYTHON=ON
+    RESULT_VARIABLE result
+    OUTPUT_VARIABLE output
+    ERROR_VARIABLE error
+)
+if(result EQUAL 0 OR NOT "${output}${error}" MATCHES "ThreadSanitizer builds")
+    message(FATAL_ERROR
+            "ThreadSanitizer with the Python module was not refused "
+            "(status ${result})\n${output}${error}")
+endif()

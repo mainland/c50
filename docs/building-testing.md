@@ -193,6 +193,31 @@ environments prevent LeakSanitizer from attaching to the process. This still
 checks AddressSanitizer and UndefinedBehaviorSanitizer, but it does not check
 for leaks. Use the leak-enabled command below for the release gate.
 
+### Python module under the sanitizers
+
+The Python module is supported in a sanitizer build on Linux. Add
+`-DC50_BUILD_PYTHON=ON` and the interpreter options of
+{ref}`the CMake and CTest section <cmake-and-ctest>` to the configuration. The
+interpreter does not link the AddressSanitizer runtime, so CMake preloads the
+shared runtime into `python-api` and `benchmark-smoke` with `LD_PRELOAD`. Plain
+`ctest` then works as in a build without Python. For GCC, CMake preloads
+`libasan.so` and then `libstdc++.so`, because the interpreter does not link
+libstdc++ and the runtime cannot intercept the first C++ exception without it.
+For Clang, CMake links the module with `-shared-libasan` and preloads the
+`libclang_rt.asan` shared library that the compiler reports. Configuration
+fails if the compiler reports no such library or the platform is not Linux.
+
+Leak detection is off for these two tests, because CPython does not free all
+its memory at exit and LeakSanitizer would report the interpreter. CMake sets
+their `ASAN_OPTIONS` to `detect_leaks=0:halt_on_error=1`, which replaces the
+value in the calling environment. The other tests keep the caller's
+`ASAN_OPTIONS`. The type checks `python-typecheck` and `python-stubtest` are
+not registered in a sanitizer build.
+
+The `address-undefined-leak` job of `.github/workflows/sanitizers.yml` runs
+this configuration with Clang. The ThreadSanitizer job tests the native code
+only.
+
 ## LeakSanitizer
 
 On a host where the AddressSanitizer runtime supports LeakSanitizer, reuse the
@@ -247,12 +272,15 @@ The temporary setting relaxes ptrace restrictions system-wide. A value of
 process already running under a tracer; leave the traced session first.
 
 A passing run with `detect_leaks=0` does not establish that leak detection
-passed.
+passed. The Python module tests described above still disable leak detection
+for the interpreter even when the other sanitizer tests enable it.
 
 ## ThreadSanitizer
 
 ThreadSanitizer is a separate configuration and cannot be combined with the
-other sanitizer option:
+other sanitizer option. It builds the native code only. The interpreter cannot
+load the ThreadSanitizer runtime after it starts, so configuration refuses
+`C50_BUILD_PYTHON=ON` with `C50_ENABLE_THREAD_SANITIZER=ON`:
 
 ```sh
 cmake -S . -B build/tsan \
@@ -346,6 +374,8 @@ codespell flags wrongly to `ignore-words-list` in `pyproject.toml`.
 Run `.venv/bin/pre-commit install` once to run the hooks before each commit.
 The hooks check and never rewrite files. Fix a finding with
 `.venv/bin/python -m ruff check --fix` or `.venv/bin/python -m ruff format`.
+
+(cmake-and-ctest)=
 
 ### CMake and CTest
 
