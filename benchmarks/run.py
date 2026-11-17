@@ -50,13 +50,15 @@ REPOSITORY = Path(__file__).resolve().parents[1]
 ARCHIVE_SHA256 = (
     "309db588eda420c06701bf8ae74c06a6c923e9a06e714a598ea761bcadfc5e2e"
 )
-REFERENCE_COMPILER = "gcc"
-# The upstream Makefile compiles the production program with -ffloat-store -O3.
-# This library drops -ffloat-store on 64-bit targets, so a second build without
-# it separates the flag's effect on time from the code's.
-REFERENCE_FLAGS = {
-    "reference": ("-ffloat-store", "-O3"),
-    "reference_o3": ("-O3",),
+REFERENCE_SCRIPT = REPOSITORY / "tests" / "reference" / "build_reference.sh"
+# The reference script compiles the production program as the upstream Makefile
+# does, with -ffloat-store -O3, and adds -ffp-contract=off. This library drops
+# -ffloat-store on 64-bit targets, so a second build without it separates the
+# flag's effect on time from the code's. Each entry holds whether the build
+# keeps -ffloat-store, and the environment variables that select it.
+REFERENCE_VARIANTS: dict[str, tuple[bool, dict[str, str]]] = {
+    "reference": (True, {}),
+    "reference_o3": (False, {"C50_REFERENCE_NO_FLOAT_STORE": "1"}),
 }
 WORKER_COUNTS = (1, 2, 4, 8)
 TIE_ORDERS = ("reference", "stable")
@@ -419,11 +421,11 @@ def build_library(
 
 
 def build_reference(archive: Path, work: Path) -> dict[str, Any]:
-    """Build the imported program with each set of ``REFERENCE_FLAGS``.
+    """Build the imported program once for each of ``REFERENCE_VARIANTS``.
 
-    The Makefile concatenates the sources into one file and compiles it with
-    ``gcc -ffloat-store -O3``. Doing the same here avoids its ``csh``
-    dependency.
+    ``tests/reference/build_reference.sh`` holds the build rule, so the
+    benchmark and the reference comparison compile the same way on every
+    platform.
 
     Args:
         archive: The canonical ``C50.tgz`` archive.
@@ -431,11 +433,10 @@ def build_reference(archive: Path, work: Path) -> dict[str, Any]:
 
     Returns:
         The program path and provenance record of each build, keyed by the
-        names in ``REFERENCE_FLAGS``.
+        names in ``REFERENCE_VARIANTS``.
 
     Raises:
-        SystemExit: The archive digest or upstream source list cannot be
-            verified.
+        SystemExit: The archive digest cannot be verified.
     """
     digest = sha256(archive)
     if digest != ARCHIVE_SHA256:
@@ -447,48 +448,31 @@ def build_reference(archive: Path, work: Path) -> dict[str, Any]:
     source.mkdir(parents=True)
     with tarfile.open(archive) as bundle:
         bundle.extractall(source, filter="data")
-    makefile = (source / "Makefile").read_text()
-    match = re.search(r"^src\s*=\\\n((?:\t.*\n)+)", makefile, re.M)
-    if not match:
-        raise SystemExit(
-            "cannot find the source list in the upstream Makefile"
-        )
-    files = [
-        line.strip().rstrip("\\").strip()
-        for line in match.group(1).splitlines()
-    ]
-    parts = [(source / "defns.i").read_text(errors="surrogateescape")]
-    parts += [
-        (source / name).read_text(errors="surrogateescape") for name in files
-    ]
-    combined = "".join(parts)
-    combined = "\n".join(
-        line
-        for line in combined.split("\n")
-        if not re.search("defns.i|extern.i", line)
-    )
-    (source / "c50gt.c").write_text(combined, errors="surrogateescape")
-    compiler = compiler_version(REFERENCE_COMPILER)
+    compiler = compiler_version("gcc")
     programs: dict[str, Path] = {}
     records: dict[str, dict[str, Any]] = {}
-    for name, flags in REFERENCE_FLAGS.items():
+    # The script adds this flag on Darwin, where finite() is undeclared.
+    darwin = run(["uname", "-s"]).strip() == "Darwin"
+    platform_flags = ["-Dfinite=isfinite"] if darwin else []
+    for name, (float_store, variables) in REFERENCE_VARIANTS.items():
+        flags = [
+            *(["-ffloat-store"] if float_store else []),
+            "-w",
+            "-O3",
+            "-ffp-contract=off",
+            *platform_flags,
+        ]
         program = source / f"c5.0-{name}"
         run(
-            [
-                REFERENCE_COMPILER,
-                *flags,
-                "-o",
-                program,
-                source / "c50gt.c",
-                "-lm",
-            ],
-            cwd=source,
+            [REFERENCE_SCRIPT, source, program],
+            env={**os.environ, **variables},
         )
         programs[name] = program
         records[name] = {
             "archive_sha256": digest,
             "compiler": compiler,
-            "command": " ".join([REFERENCE_COMPILER, *flags]),
+            "command": " ".join(["gcc", *flags]),
+            "script_sha256": sha256(REFERENCE_SCRIPT),
             "program_sha256": sha256(program),
         }
     return {"programs": programs, "records": records}

@@ -14,6 +14,10 @@
 # f97414a56b432baf4547193a47e6d695e5f5229b. A shallow clone
 # that lacks the commit needs SOURCE_DIR or the variable.
 #
+# C50_REFERENCE_NO_FLOAT_STORE=1 omits `-ffloat-store` and keeps every other
+# flag. The benchmark uses it to separate the effect of `-ffloat-store` on time
+# from the effect of the code.
+#
 # C50_REFERENCE_CFLAGS adds compiler flags. `-DVerbOpt` builds the
 # verbose-diagnostics program, `c5.0dbg`.
 
@@ -72,11 +76,27 @@ fi
 output_dir=$(CDPATH= cd "$(dirname "$output")" && pwd)
 output=$output_dir/$(basename "$output")
 
+# Release 2.07 calls finite(), which the macOS headers no longer declare, and
+# Apple Clang rejects calls to undeclared functions. isfinite() gives the same
+# result for every double, so the substitution changes no arithmetic. glibc
+# still declares finite(), so other systems compile the source unchanged.
+platform_flags=
+case $(uname -s) in
+Darwin) platform_flags=-Dfinite=isfinite ;;
+esac
+
+float_store=-ffloat-store
+if test "${C50_REFERENCE_NO_FLOAT_STORE:-0}" = 1; then
+    float_store=
+fi
+
 (
     cd "$source_dir"
     # shellcheck disable=SC2086 # The list holds plain file names.
     cat defns.i $sources | grep -E -v 'defns.i|extern.i' > "$work_dir/c50gt.c"
     # -ffp-contract=off keeps the reference to x86-64 arithmetic on targets
     # with fused multiply-add. It changes nothing on x86-64.
-    gcc -ffloat-store -w -O3 -ffp-contract=off ${C50_REFERENCE_CFLAGS:-} -I. -o "$output" "$work_dir/c50gt.c" -lm
+    # shellcheck disable=SC2086 # The lists hold plain flags.
+    gcc $float_store -w -O3 -ffp-contract=off $platform_flags \
+        ${C50_REFERENCE_CFLAGS:-} -I. -o "$output" "$work_dir/c50gt.c" -lm
 )

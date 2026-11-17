@@ -110,12 +110,16 @@ and LTO when the compiler supports it. Each build has its own recorded
 compiler settings. `--installed-python` uses the installed Python package
 instead and records its version and extension checksum.
 
-The driver builds the reference program as the upstream Makefile builds its
-production `c5.0`, with `gcc -ffloat-store -O3` on the concatenated sources.
-It builds the same source a second time with `gcc -O3`. The library drops
-`-ffloat-store` on 64-bit targets, where it affects only how floating-point
-variables are stored, so the second build separates the flag's effect on time
-from differences in the code.
+The driver builds the reference program through
+`tests/reference/build_reference.sh`, which holds the build rule of the
+reference comparison too. The script builds the upstream Makefile's production
+`c5.0`, with `gcc -ffloat-store -O3` on the concatenated sources, and adds
+`-w`, `-ffp-contract=off`, and its platform substitutions. The driver builds
+the same source a second time with `C50_REFERENCE_NO_FLOAT_STORE=1`, which
+omits only `-ffloat-store`. The library drops `-ffloat-store` on 64-bit
+targets, where it affects only how floating-point variables are stored, so the
+second build separates the flag's effect on time from differences in the code.
+The result records the flags of each build.
 It refuses to measure a working tree with uncommitted changes unless
 `--allow-dirty` is given. Datasets are cached in `~/.cache/c50-benchmarks`
 unless `--cache` names another directory.
