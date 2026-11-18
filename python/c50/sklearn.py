@@ -1161,6 +1161,25 @@ def _weight_is_zero(element: Any) -> bool:
     return bool(element == 0)
 
 
+def _float64_holds(kind: type) -> bool:
+    """Return whether ``float64`` holds every value of an accepted type.
+
+    Such a weight cannot round to infinity, and it rounds to zero only when it
+    is zero. That includes every integer, because an integer that is too large
+    for ``float64`` raises ``OverflowError`` during conversion. Checking the
+    exact value of these weights one by one is slow for a long list.
+
+    Args:
+        kind: Accepted weight type to compare with float64.
+
+    Returns:
+        True if range checks can be skipped for this type.
+    """
+    if issubclass(kind, np.floating):
+        return np.dtype(kind).itemsize <= 8
+    return issubclass(kind, (bool, int, float, np.bool_, np.integer))
+
+
 def _round_weights(weights: _SampleWeight, name: str) -> NDArray[np.float64]:
     """Validate weight types and round to ``float64``.
 
@@ -1196,8 +1215,12 @@ def _round_weights(weights: _SampleWeight, name: str) -> NDArray[np.float64]:
         return weights
     suspect = np.flatnonzero((weights == 0) | np.isinf(weights))
     exact = values.ravel()
+    if all(_float64_holds(kind) for kind in set(map(type, exact[suspect]))):
+        return weights
     for index in suspect:
         element = exact[index]
+        if _float64_holds(type(element)):
+            continue
         if np.isinf(weights.ravel()[index]):
             lost = _weight_is_finite(element)
         else:
