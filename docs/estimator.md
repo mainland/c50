@@ -497,6 +497,14 @@ estimator checks the type before it converts any weight to `float64`:
   floating-point array becomes NaN and raises `ValueError`. A null in a string,
   Boolean, or decimal array, such as a polars `Decimal` or a pyarrow
   `decimal128` array, becomes `None` and raises `TypeError`.
+- A negative weight raises `ValueError`.
+- The estimator rounds each weight to the nearest `float64`. A finite weight
+  that rounds to infinity, or a nonzero weight that rounds to zero, raises
+  `ValueError`. This applies to a Python `int`, a `decimal.Decimal`, a
+  `fractions.Fraction`, a `numpy.longdouble`, a string, and bytes, which can
+  hold values outside the range of `float64`. The other accepted types cannot
+  leave it. A `numpy.longdouble` can leave the range only where it is wider
+  than `float64`, which excludes Windows and macOS on ARM64.
 
 The estimator passes the weights to C5.0 as its case-weight attribute. C5.0
 uses case weights when it counts cases but never tests them in a classifier.
@@ -505,8 +513,10 @@ The native names buffer includes the case-weight attribute when either
 
 C5.0 divides each case weight by the mean weight, so only the ratios between
 weights matter. Multiplying every weight by a constant does not change the
-classifier. The estimator divides the weights by their mean before training.
-The resulting ratios must fit C5.0's single-precision case weights.
+classifier, provided that every weight stays within the range of `float64`
+after rounding. A weight outside that range raises `ValueError` instead of
+changing the ratios. The estimator divides the weights by their mean before
+training. The resulting ratios must fit C5.0's single-precision case weights.
 
 A weight of 2 is therefore not equivalent to repeating a sample. Repetition
 increases the total weight, while C5.0 rescales the weights to the number of
@@ -525,13 +535,15 @@ to weight, in which unlisted classes have weight one, or `"balanced"`, which
 gives each class the weight `n_samples / (n_classes * n_class_samples)`. As in
 scikit-learn, a mapping may name a label that is not a class of `y` only if it
 lists every class, and otherwise `fit` raises `ValueError` and names the
-unlisted classes. The estimator checks each mapping value by the sample-weight
-rules before expanding the weights with scikit-learn's `compute_sample_weight`
-and multiplies them by `sample_weight`, so the rules above apply to the
-products. Only the ratios between class weights matter, and the samples of a
-class with weight zero are removed. Class weights change the training
-distribution, while `cost_matrix` changes the cost of each error. Both may be
-used together.
+unlisted classes. The
+estimator applies the type and `float64` conversion rules above to each weight
+in the mapping before expanding the weights with scikit-learn's
+`compute_sample_weight`. If both weighting parameters are supplied, it
+multiplies the factors before dividing by the mean. The products can fall
+outside the range of `float64` as long as the normalized ratios fit C5.0's
+single-precision case weights. A zero factor removes its samples. Class
+weights change the training distribution, while `cost_matrix` changes the
+cost of each error. Both may be used together.
 
 Cloning and grid search require constructor parameters that can be deep
 copied, and pickling requires serializable parameters. Pass

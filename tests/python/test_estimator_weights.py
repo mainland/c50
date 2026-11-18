@@ -13,7 +13,9 @@ import fractions
 import numbers
 import pickle
 import warnings
+from collections.abc import Callable, Mapping
 from types import MappingProxyType
+from typing import Any
 
 import c50
 import numpy as np
@@ -299,6 +301,29 @@ def test_class_weight_accepts_a_read_only_mapping() -> None:
     np.testing.assert_array_equal(
         fitted.predict_proba(X), expected.predict_proba(X)
     )
+
+
+@pytest.mark.parametrize("mapping_type", [dict, MappingProxyType])
+@pytest.mark.parametrize(
+    "factor",
+    [10**400, decimal.Decimal("1e-400")],
+    ids=["overflow", "underflow"],
+)
+def test_class_weight_factors_must_fit_float64(
+    mapping_type: Callable[[dict[str, Any]], Mapping[str, Any]],
+    factor: Any,
+) -> None:
+    X = np.arange(12).reshape(-1, 1)
+    y = np.tile(["a", "b", "c"], 4)
+    mapping = mapping_type({"a": factor})
+    classifier = C50Classifier(class_weight=mapping)
+    assert classifier.get_params()["class_weight"] is mapping
+
+    with pytest.raises(ValueError, match=r"class_weight.*float64"):
+        classifier.fit(X, y)
+    weights = [factor if label == "a" else 1.0 for label in y]
+    with pytest.raises(ValueError, match=r"sample_weight.*float64"):
+        C50Classifier().fit(X, y, sample_weight=weights)
 
 
 def test_balanced_class_weights_favor_the_minority_class() -> None:
@@ -802,6 +827,185 @@ def test_variable_width_string_missing_sentinels_follow_the_element_rule(
             C50Classifier().fit(X, y, sample_weight=weights)
 
 
+def _three_class_problem() -> tuple[list[list[int]], list[int]]:
+    return [[0]] * 8 + [[1]] * 8 + [[2]] * 8, [0] * 8 + [1] * 8 + [2] * 8
+
+
+@pytest.mark.parametrize(
+    "scale",
+    [
+        decimal.Decimal(1),
+        decimal.Decimal("1e-300"),
+        decimal.Decimal("1e300"),
+        decimal.Decimal("5e-324"),
+        fractions.Fraction(1, 10**300),
+        10**300,
+    ],
+    ids=["1", "1e-300", "1e300", "5e-324", "Fraction 1e-300", "int 1e300"],
+)
+def test_scaled_weights_within_float64_keep_every_class(scale: object) -> None:
+    X, y = _three_class_problem()
+    weights = [scale] * 8 + [5 * scale] * 16  # type: ignore[operator]
+    reference = C50Classifier().fit(X, y, sample_weight=[1.0] * 8 + [5.0] * 16)
+
+    fitted = C50Classifier().fit(X, y, sample_weight=weights)
+
+    assert fitted.classes_.tolist() == [0, 1, 2]
+    np.testing.assert_array_equal(
+        fitted.predict([[0], [1], [2]]), reference.predict([[0], [1], [2]])
+    )
+
+
+# NumPy's longdouble is as narrow as float64 on Windows and on Apple ARM64, and
+# a double-double on PowerPC has float64's exponent range, so the itemsize does
+# not tell. Compare the ranges, overflow and underflow separately.
+_LONGDOUBLE_OVERFLOWS_LATER = (
+    np.finfo(np.longdouble).maxexp > np.finfo(np.float64).maxexp
+)
+_LONGDOUBLE_UNDERFLOWS_LATER = (
+    np.finfo(np.longdouble).smallest_subnormal
+    < np.finfo(np.float64).smallest_subnormal
+)
+
+
+def _longdouble_above_float64() -> np.longdouble:
+    """Return a longdouble that float64 cannot hold, or infinity.
+
+    Returns:
+        Finite out-of-range value when the platform supports one, otherwise
+        infinity.
+    """
+    if _LONGDOUBLE_OVERFLOWS_LATER:
+        return np.longdouble("1e4000")
+    return np.longdouble(np.inf)
+
+
+def _longdouble_below_float64() -> np.longdouble:
+    """Return a longdouble that float64 rounds to zero, or zero.
+
+    Returns:
+        Positive value that underflows float64 on supporting platforms,
+        otherwise zero.
+    """
+    if _LONGDOUBLE_UNDERFLOWS_LATER:
+        return np.longdouble("1e-4000")
+    return np.longdouble(0)
+
+
+def _out_of_range_message(weights: object) -> str:
+    """Return the message that a weight outside float64 raises.
+
+    A longdouble as narrow as float64 holds infinity and zero themselves, so
+    the first is an infinite weight and the second an all-zero array.
+
+    Args:
+        weights: Weights to validate.
+
+    Returns:
+        Expected diagnostic fragment for the platform's representation.
+    """
+    if isinstance(weights, np.floating) and np.isinf(weights):
+        return "must contain only finite values"
+    if (
+        isinstance(weights, np.ndarray)
+        and weights.dtype.kind == "f"
+        and not weights.any()
+    ):
+        return "cannot be zero for every sample"
+    return "rounded to float64"
+
+
+def _out_of_range_weights() -> dict[str, object]:
+    return {
+        "Decimal 1e-324 scale": [decimal.Decimal("1e-324")] * 8
+        + [decimal.Decimal("5e-324")] * 16,
+        "Decimal 1e400": decimal.Decimal("1e400"),
+        "int 10**400": 10**400,
+        "int 10**400 list": [10**400] * 24,
+        "Fraction 10**400": fractions.Fraction(10**400),
+        "Fraction 1 / 10**400": fractions.Fraction(1, 10**400),
+        "string 1e400": "1e400",
+        "string 1e-400": ["1e-400"] * 24,
+        "bytes array 1e-400": np.array([b"1e-400"] * 24),
+        "longdouble 1e4000": _longdouble_above_float64(),
+        "longdouble 1e-4000 array": np.full(24, _longdouble_below_float64()),
+        "object array with one underflow": np.asarray(
+            [1.0] * 23 + [decimal.Decimal("1e-400")], dtype=object
+        ),
+    }
+
+
+@pytest.mark.parametrize("name", sorted(_out_of_range_weights()))
+def test_weights_outside_float64_raise_value_error(name: str) -> None:
+    # A weight that rounds to infinity or to zero would change the ratios
+    # between weights, so scale invariance cannot hold for it.
+    X, y = _three_class_problem()
+    weights = _out_of_range_weights()[name]
+    classifier = C50Classifier()
+
+    with pytest.raises(ValueError, match=_out_of_range_message(weights)):
+        classifier.fit(X, y, sample_weight=weights)
+    assert not hasattr(classifier, "model_")
+
+
+def test_subnormal_float64_weights_keep_their_rescaling() -> None:
+    X, y = _three_class_problem()
+    weights = np.array([5e-324] * 8 + [2.5e-323] * 16)
+    reference = C50Classifier().fit(X, y, sample_weight=[1.0] * 8 + [5.0] * 16)
+
+    fitted = C50Classifier().fit(X, y, sample_weight=weights)
+
+    assert without_date(fitted.model_.serialized_data) == without_date(
+        reference.model_.serialized_data
+    )
+
+
+def _zero_weight_inputs() -> dict[str, object]:
+    """Map a label to weights that hold zeros outside the float64 path.
+
+    Returns:
+        Cases exercising zero weights in several representations.
+    """
+    values = [0, 1, 2, 1, 2, 1, 2, 0]
+    return {
+        "float list": [float(v) for v in values],
+        "int list": values,
+        "string list": [str(v) for v in values],
+        "unicode array": np.array([str(v) for v in values]),
+        "bytes array": np.array([str(v).encode() for v in values]),
+        "Decimal list": [decimal.Decimal(v) for v in values],
+        "Decimal zero among floats": [decimal.Decimal(0), *values[1:]],
+        "Fraction list": [fractions.Fraction(v) for v in values],
+        "Fraction zero among floats": [fractions.Fraction(0), *values[1:]],
+        "longdouble array": np.array(values, dtype=np.longdouble),
+        "longdouble list": [np.longdouble(v) for v in values],
+        "Float64 Series": pd.Series(values, dtype="Float64"),
+        "Int64 Series": pd.Series(values, dtype="Int64"),
+        "object Series": pd.Series([float(v) for v in values], dtype=object),
+    }
+
+
+@pytest.mark.parametrize("name", sorted(_zero_weight_inputs()))
+def test_zero_weights_outside_the_float64_path_remove_samples(
+    name: str,
+) -> None:
+    # Each zero is exact, so it removes its sample instead of raising the range
+    # error that a nonzero weight rounding to zero raises.
+    X = [[0], [1], [2], [3]] * 2
+    y = [0, 0, 1, 1] * 2
+    expected = [0.0, 1.0, 2.0, 1.0, 2.0, 1.0, 2.0, 0.0]
+
+    fitted = C50Classifier().fit(
+        X, y, sample_weight=_zero_weight_inputs()[name]
+    )
+    reference = C50Classifier().fit(X, y, sample_weight=expected)
+
+    assert without_date(fitted.model_.serialized_data) == without_date(
+        reference.model_.serialized_data
+    )
+    np.testing.assert_array_equal(fitted.predict(X), reference.predict(X))
+
+
 class _ForeignReal:
     """A registered real number that is not in the closed list of types.
 
@@ -987,3 +1191,260 @@ def test_numpy_scalar_types_stay_accepted(make: type, container: str) -> None:
     assert without_date(fitted.model_.serialized_data) == without_date(
         reference.model_.serialized_data
     )
+
+
+def _weight_outcome(weights: object) -> tuple[str, str]:
+    """Fit on eight samples and return the model text or the error.
+
+    Args:
+        weights: Weights to validate.
+
+    Returns:
+        Outcome tag paired with serialized model text or a diagnostic.
+    """
+    X = [[0], [1], [2], [3]] * 2
+    y = [0, 0, 1, 1] * 2
+    try:
+        fitted = C50Classifier().fit(X, y, sample_weight=weights)
+    except (TypeError, ValueError) as exc:
+        return type(exc).__name__, str(exc)
+    return "trained", without_date(fitted.model_.serialized_data)
+
+
+@pytest.mark.parametrize("text", ["0\x00", "inf\x00", "1e-400\x00", "0.5\x00"])
+@pytest.mark.parametrize("make", [np.str_, np.bytes_])
+def test_numpy_string_scalars_read_trailing_nuls_as_numpy_does(
+    make: type, text: str
+) -> None:
+    value = make(text if make is np.str_ else text.encode())
+    array = np.array([value] + [make("1" if make is np.str_ else b"1")] * 7)
+    assert array.dtype.kind in "US"
+
+    assert _weight_outcome([value, *[1.0] * 7]) == _weight_outcome(array)
+
+
+def test_python_string_with_a_nul_stays_rejected() -> None:
+    for text in ("0.5\x00", "0\x00"):
+        with pytest.raises(ValueError, match="could not convert"):
+            C50Classifier().fit(
+                [[0], [1], [2], [3]],
+                [0, 0, 1, 1],
+                sample_weight=[text, 1.0, 1.0, 1.0],
+            )
+
+
+_LONGDOUBLE = np.longdouble
+
+# Each type maps to the values that represent 0, 1, and 2, and to the values
+# that round to infinity and to zero, where the type can leave the range.
+_WEIGHT_TYPES: dict[str, tuple[object, object, object, object, object]] = {
+    "bool": (False, True, True, None, None),
+    "int": (0, 1, 2, 10**400, None),
+    "float": (0.0, 1.0, 2.0, None, None),
+    "numpy bool": (
+        np.bool_(False),
+        np.bool_(True),
+        np.bool_(True),
+        None,
+        None,
+    ),
+    "numpy int64": (np.int64(0), np.int64(1), np.int64(2), None, None),
+    "numpy float16": (np.float16(0), np.float16(1), np.float16(2), None, None),
+    "numpy float32": (np.float32(0), np.float32(1), np.float32(2), None, None),
+    "numpy float64": (np.float64(0), np.float64(1), np.float64(2), None, None),
+    "numpy longdouble": (
+        _LONGDOUBLE(0),
+        _LONGDOUBLE(1),
+        _LONGDOUBLE(2),
+        _longdouble_above_float64(),
+        _longdouble_below_float64() if _LONGDOUBLE_UNDERFLOWS_LATER else None,
+    ),
+    "Decimal": (
+        decimal.Decimal(0),
+        decimal.Decimal(1),
+        decimal.Decimal(2),
+        decimal.Decimal("1e400"),
+        decimal.Decimal("1e-400"),
+    ),
+    "Fraction": (
+        fractions.Fraction(0),
+        fractions.Fraction(1),
+        fractions.Fraction(2),
+        fractions.Fraction(10**400),
+        fractions.Fraction(1, 10**400),
+    ),
+    "str": ("0", "1", "2", "1e400", "1e-400"),
+    "bytes": (b"0", b"1", b"2", b"1e400", b"1e-400"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(_WEIGHT_TYPES))
+def test_each_accepted_weight_type_follows_the_range_rule(name: str) -> None:
+    zero, one, two, over, under = _WEIGHT_TYPES[name]
+    X = [[0], [1], [2], [3]] * 2
+    y = [0, 0, 1, 1] * 2
+    weights = [zero, one, two, one, two, one, two, zero]
+    reference = C50Classifier().fit(
+        X,
+        y,
+        sample_weight=[float(w) for w in weights],  # type: ignore[arg-type]
+    )
+
+    # At zero and in range, the weights train the float64 classifier.
+    fitted = C50Classifier().fit(X, y, sample_weight=weights)
+    assert without_date(fitted.model_.serialized_data) == without_date(
+        reference.model_.serialized_data
+    )
+
+    # On either side of the range, a weight that float64 cannot hold raises.
+    for outside in (over, under):
+        if outside is None:
+            continue
+        for held in ([one] * 7 + [outside], outside):
+            with pytest.raises(
+                ValueError, match=_out_of_range_message(outside)
+            ):
+                C50Classifier().fit(X, y, sample_weight=held)
+
+
+ZERO_STRINGS = [
+    "0e1000000000000000000",
+    "0E+1000000000000000000",
+    "0e-1999999999999999998",
+    "0e-3000000000000000000",
+    "0e100000000000000000000000",
+    "+0e1000000000000000000",
+    "-0e1000000000000000000",
+    "-0.00E-3000000000000000000",
+    "0_0e1000000000000000000",
+    " \t0e1000000000000000000\n",
+    "\N{ARABIC-INDIC DIGIT ZERO}e1000000000000000000",
+]
+
+
+def _zero_string_weights() -> dict[str, object]:
+    result: dict[str, object] = {}
+    for text in ZERO_STRINGS:
+        result[f"list {text!r}"] = [text, *["1"] * 7]
+        result[f"unicode array {text!r}"] = np.array([text, *["1"] * 7])
+        if text.isascii():
+            result[f"bytes array {text!r}"] = np.array(
+                [text.encode(), *[b"1"] * 7]
+            )
+    return result
+
+
+@pytest.mark.parametrize("name", sorted(_zero_string_weights()))
+def test_zero_strings_with_huge_exponents_remove_samples(name: str) -> None:
+    # A zero mantissa makes the weight zero whatever the exponent, although
+    # Decimal cannot parse an exponent of this size.
+    X = [[0], [1], [2], [3]] * 2
+    y = [0, 0, 1, 1] * 2
+
+    fitted = C50Classifier().fit(
+        X, y, sample_weight=_zero_string_weights()[name]
+    )
+    reference = C50Classifier().fit(X, y, sample_weight=[0.0] + [1.0] * 7)
+
+    assert without_date(fitted.model_.serialized_data) == without_date(
+        reference.model_.serialized_data
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "1e-3000000000000000000",
+        "1e3000000000000000000",
+        "0.1e-2000000000000000000",
+    ],
+)
+def test_nonzero_strings_with_huge_exponents_still_raise(text: str) -> None:
+    for weights in ([text, *["1"] * 7], np.array([text, *["1"] * 7])):
+        with pytest.raises(ValueError, match="rounded to float64"):
+            C50Classifier().fit(
+                [[0], [1], [2], [3]] * 2,
+                [0, 0, 1, 1] * 2,
+                sample_weight=weights,
+            )
+
+
+@pytest.mark.parametrize("trapped", [True, False])
+def test_string_weights_ignore_the_callers_decimal_context(
+    trapped: bool,
+) -> None:
+    # Decimal reports an unparsable string through the thread's context. With
+    # the trap off it returns NaN, which hid the zero mantissa, and with the
+    # trap on it left the caller's flag set.
+    X = [[0], [1], [2], [3]] * 2
+    y = [0, 0, 1, 1] * 2
+    reference = C50Classifier().fit(X, y, sample_weight=[0.0] + [1.0] * 7)
+    zero = ["0e1000000000000000000"] + ["1"] * 7
+    nonzero = ["1e1000000000000000000"] + ["1"] * 7
+
+    with decimal.localcontext() as context:
+        context.traps[decimal.InvalidOperation] = trapped
+        context.clear_flags()
+        fitted = C50Classifier().fit(X, y, sample_weight=zero)
+        assert not any(context.flags.values())
+        with pytest.raises(ValueError, match="rounded to float64"):
+            C50Classifier().fit(X, y, sample_weight=nonzero)
+        assert not any(context.flags.values())
+        assert context.traps[decimal.InvalidOperation] is trapped
+
+    assert without_date(fitted.model_.serialized_data) == without_date(
+        reference.model_.serialized_data
+    )
+
+
+def test_exact_weight_checks_skip_types_that_float64_holds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A zero of a type that float64 holds exactly is not a lost weight, and a
+    # Python-level call for each of a million zeros made conversion ten times
+    # slower.
+    def fail(element: object) -> bool:
+        raise AssertionError(f"exact check of {element!r}")
+
+    monkeypatch.setattr("c50.sklearn.is_exact_zero", fail)
+    monkeypatch.setattr("c50.sklearn._weight_is_finite", fail)
+    X = [[0], [1], [2], [3]]
+    y = [0, 0, 1, 1]
+
+    for weights in (
+        [0.0, 1.0, 2.0, 1.0],
+        [0, 1, 2, 1],
+        [False, True, True, True],
+        [np.float32(0), 1.0, np.float16(2), np.bool_(True)],
+        [np.int64(0), np.uint8(1), 2, 1.0],
+        pd.Series([0.0, 1.0, 2.0, 1.0], dtype="Float64"),
+    ):
+        C50Classifier().fit(X, y, sample_weight=weights)
+
+
+def _float32_weights(kind: str) -> np.ndarray:
+    weights = np.ones(8, dtype=np.float32)
+    if kind == "signaling":
+        weights.view(np.uint32)[0] = 0x7F800001
+    elif kind == "quiet":
+        weights[0] = np.nan
+    else:
+        weights[0] = np.inf
+    return weights
+
+
+@pytest.mark.parametrize("policy", ["ignore", "warn", "raise"])
+@pytest.mark.parametrize("kind", ["signaling", "quiet", "infinite"])
+def test_nonfinite_float32_weights_raise_value_error_under_any_policy(
+    kind: str, policy: str
+) -> None:
+    X = np.arange(16, dtype=float).reshape(8, 2)
+    y = np.array([0, 1] * 4)
+    weights = _float32_weights(kind)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with np.errstate(all=policy):
+            with pytest.raises(ValueError, match="finite"):
+                C50Classifier().fit(X, y, sample_weight=weights)
+            with pytest.raises(ValueError, match="finite"):
+                C50Classifier(class_weight={0: weights[0], 1: 1.0}).fit(X, y)

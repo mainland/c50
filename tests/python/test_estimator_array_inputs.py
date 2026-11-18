@@ -103,6 +103,28 @@ class _Refusing(_TensorLike):
         raise RuntimeError("cannot convert a device array to NumPy")
 
 
+class _MissingNone(_TensorLike):
+    """Converts to an object array that holds `None`."""
+
+    def __array__(
+        self, dtype: Any = None, copy: bool | None = None
+    ) -> np.ndarray:
+        values = np.asarray(self._values, dtype=object).copy()
+        values[3] = None
+        return values
+
+
+class _MissingNaN(_TensorLike):
+    """Converts to an array that holds NaN."""
+
+    def __array__(
+        self, dtype: Any = None, copy: bool | None = None
+    ) -> np.ndarray:
+        values = np.asarray(self._values, dtype=dtype).copy()
+        values[3] = np.nan
+        return values
+
+
 class _ColumnFrame(_TensorLike):
     """Has `columns`, as a data frame of another library does.
 
@@ -427,6 +449,15 @@ def test_nullable_series_uses_the_feature_shape_check() -> None:
     values = pd.Series(range(8), dtype="Int64")
     with pytest.raises(ValueError, match=r"2D|2-dimensional"):
         C50Classifier().fit(values, [0] * 4 + [1] * 4)
+
+
+def test_missing_weight_in_another_library_raises_its_converted_error() -> (
+    None
+):
+    with pytest.raises(ValueError, match="finite"):
+        _fit(sample_weight=_MissingNaN(W))
+    with pytest.raises(TypeError, match="numbers or strings"):
+        _fit(sample_weight=_MissingNone(W))
 
 
 def test_other_array_weights_hold_their_own_elements() -> None:

@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import decimal
 import math
+import re
 import sys
 import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from numbers import Integral, Real
 from typing import Any, Literal, NamedTuple, TypeAlias, cast
@@ -598,6 +600,79 @@ def _is_not_real(element: object) -> bool:
         # `__getattr__` can raise anything else, as the conversion below can.
         raise _cost_conversion_error(exc) from exc
     return isinstance(dtype, np.dtype) and dtype.kind in "cmM"
+
+
+def exact_text(element: str | bytes) -> str | None:
+    """Return the text of a string value, or ``None`` if it cannot decode.
+
+    NumPy's converter ignores the trailing NULs of a NumPy string or bytes
+    scalar, as it does for the elements of a ``U`` or ``S`` array. The exact
+    checks must read the same text, so they drop them from such a scalar. A
+    Python string keeps them, and ``Decimal`` and ``float`` reject it.
+
+    Args:
+        element: Individual value being validated.
+
+    Returns:
+        Text to parse, or None if the value has no usable text representation.
+    """
+    if isinstance(element, np.str_):
+        return str(element).rstrip("\x00")
+    if isinstance(element, np.bytes_):
+        element = bytes(element).rstrip(b"\x00")
+    if isinstance(element, str):
+        return element
+    try:
+        return element.decode()
+    except UnicodeDecodeError:
+        return None
+
+
+# The context under which a string value is parsed. ``Decimal`` signals an
+# unparsable string through the calling thread's context, so a caller who has
+# untrapped ``InvalidOperation`` would get a NaN instead of the exception that
+# the checks rely on, and every unparsable string would set the caller's flag.
+# Every setting is explicit, so that a change to ``decimal.DefaultContext``
+# does not reach it.
+PARSE_CONTEXT = decimal.Context(
+    prec=28,
+    rounding=decimal.ROUND_HALF_EVEN,
+    Emin=-999999,
+    Emax=999999,
+    capitals=1,
+    clamp=0,
+    flags=[],
+    traps=[InvalidOperation],
+)
+
+
+def is_exact_zero(element: Any) -> bool:
+    """Return whether the exact value of an accepted value is zero.
+
+    ``Decimal`` cannot parse a string with an exponent of very large magnitude,
+    about ``10**18`` or more. Such a string is zero exactly when its mantissa
+    is zero, whatever the exponent.
+
+    Args:
+        element: Individual value being validated.
+
+    Returns:
+        True if the value denotes exactly zero before rounding.
+    """
+    if isinstance(element, (str, bytes)):
+        text = exact_text(element)
+        if text is None:
+            return False
+        with decimal.localcontext(PARSE_CONTEXT):
+            try:
+                return Decimal(text) == 0
+            except InvalidOperation:
+                pass
+            try:
+                return Decimal(re.split("[eE]", text, maxsplit=1)[0]) == 0
+            except InvalidOperation:
+                return False
+    return bool(element == 0)
 
 
 def validate_costs(
