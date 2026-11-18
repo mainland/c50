@@ -261,11 +261,17 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
                 weight is a ``bool``, ``int``, or ``float``, a NumPy boolean,
                 integer, or floating-point number, a ``decimal.Decimal``, a
                 ``fractions.Fraction``, or a string or bytes that parses as a
-                number. Convert any other real number, such as one from an
-                arbitrary-precision library, with ``float`` first. An array of
-                any other kind, or an object of any other type, is rejected,
-                including ``None``, ``pandas.NA``, dates, times, timedeltas,
-                complex numbers, and the marker.
+                number. Each must be of exactly one of these types, so convert
+                a subclass, such as an ``enum.IntEnum`` member, with ``int``,
+                ``float``, or ``str`` first. NumPy's own scalar types are
+                accepted, including ``numpy.str_`` and ``numpy.bytes_``, which
+                subclass ``str`` and ``bytes``. Convert any other real number,
+                such as one from an arbitrary-precision library, with ``float``
+                first. An array of any other kind, or an object of any other
+                type, is rejected, including ``None``, ``pandas.NA``, dates,
+                times, timedeltas, complex numbers, and the marker. A
+                ``numpy.ma.MaskedArray`` is read without its mask, so set a
+                weight to zero to remove its sample.
 
         Returns:
             This fitted estimator.
@@ -277,8 +283,9 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
                 kind, or if a sample or class weight has a type other than
                 ``bool``, ``int``, ``float``, a NumPy boolean, integer, or
                 floating-point number, ``decimal.Decimal``,
-                ``fractions.Fraction``, ``str``, or ``bytes``, including
-                another real number and the marker.
+                ``fractions.Fraction``, ``str``, or ``bytes``, including a
+                subclass of one of these other than ``numpy.str_`` and
+                ``numpy.bytes_``, another real number, and the marker.
             ValueError: If the data, schema, options, or cost matrix is
                 invalid, if an input conversion to NumPy raises an
                 ``Exception`` other than ``MemoryError``, as for a tensor in
@@ -891,15 +898,30 @@ def _class_sample_weight(
     return np.asarray(compute_sample_weight(class_weight, y), dtype=np.float64)
 
 
-def _is_weight_type(kind: type) -> bool:
-    """Return whether objects of a type are acceptable weights.
+_PYTHON_WEIGHT_TYPES: frozenset[type] = frozenset(
+    {bool, int, float, Decimal, Fraction, str, bytes}
+)
+# NumPy's own scalar types: booleans, signed and unsigned integers, and
+# floating-point numbers of every width, and its string and bytes scalars. Some
+# codes name one type on a platform and another elsewhere, so the types come
+# from the dtypes. ``numpy.timedelta64`` is not among them.
+_NUMPY_WEIGHT_TYPES: frozenset[type] = frozenset(
+    {np.dtype(code).type for code in "?" + np.typecodes["AllInteger"] + "efdg"}
+    | {np.str_, np.bytes_}
+)
 
-    The accepted types are a closed list: ``bool``, ``int``, and ``float``,
-    NumPy booleans, integers, and floating-point numbers, ``decimal.Decimal``,
-    ``fractions.Fraction``, ``str``, and ``bytes``. Another real number, even
-    one registered as a ``numbers.Real``, has no finiteness or zero test that
-    the estimator can rely on, so it is not accepted. ``numpy.timedelta64``
-    subclasses ``numpy.signedinteger``, so it needs an explicit exclusion.
+
+def _is_weight_type(kind: type) -> bool:
+    """Return whether objects of exactly one type are acceptable weights.
+
+    The accepted types are a closed list: ``bool``, ``int``, ``float``,
+    ``decimal.Decimal``, ``fractions.Fraction``, ``str``, and ``bytes``, and
+    NumPy's own scalar types for booleans, integers, floating-point numbers,
+    strings, and bytes. A subclass is not accepted, because NumPy converts an
+    object through its own ``__float__``, which can disagree with the value
+    that the exact checks read. Another real number, even one registered as a
+    ``numbers.Real``, has no finiteness or zero test that the estimator can
+    rely on, so it is not accepted either.
 
     Args:
         kind: Python type to check against the accepted weight types.
@@ -907,23 +929,7 @@ def _is_weight_type(kind: type) -> bool:
     Returns:
         True if the exact type is in the supported set.
     """
-    if issubclass(kind, np.timedelta64):
-        return False
-    return issubclass(
-        kind,
-        (
-            bool,
-            int,
-            float,
-            np.bool_,
-            np.integer,
-            np.floating,
-            Decimal,
-            Fraction,
-            str,
-            bytes,
-        ),
-    )
+    return kind in _PYTHON_WEIGHT_TYPES or kind in _NUMPY_WEIGHT_TYPES
 
 
 def _is_weight_number(element: object) -> bool:
@@ -1001,12 +1007,13 @@ def _checked_weight_values(
     ones.
 
     Only a NumPy or pandas object has a ``dtype`` that this function reads. A
-    NumPy array keeps its dtype. Arrays of boolean, integer, unsigned, float,
-    and string kinds pass. A variable-width string array is read as an object
-    array of its elements. In an object array, each element must be of an
-    accepted type. A 0-d array element is replaced by the scalar that it holds,
-    so that its dtype decides. Any other sequence or array element has no
-    accepted type.
+    NumPy array keeps its dtype. A NumPy scalar of a type outside NumPy's own
+    scalar types, such as a user subclass of ``numpy.float64``, is an object
+    like any other. Arrays of boolean, integer, unsigned, float, and string
+    kinds pass. A variable-width string array is read as an object array of its
+    elements. In an object array, each element must be of an accepted type. A
+    0-d array element is replaced by the scalar that it holds, so that its
+    dtype decides. Any other sequence or array element has no accepted type.
 
     A pandas object with an extension dtype, such as ``Int64``, converts its
     missing values to NaN under a default ``numpy.asarray``. It is converted to
@@ -1038,6 +1045,12 @@ def _checked_weight_values(
     ):
         # An extension dtype belongs to a pandas object, which has `to_numpy`.
         values = np.asarray(cast(Any, raw_weights).to_numpy(dtype=object))
+    elif isinstance(raw_weights, np.generic) and (
+        type(raw_weights) not in _NUMPY_WEIGHT_TYPES
+    ):
+        # NumPy would replace the scalar by its base type in an object array.
+        values = np.empty((), dtype=object)
+        values[()] = raw_weights
     elif isinstance(dtype, np.dtype):
         values = np.asarray(raw_weights)
     else:
@@ -1162,12 +1175,13 @@ def _weight_is_zero(element: Any) -> bool:
 
 
 def _float64_holds(kind: type) -> bool:
-    """Return whether ``float64`` holds every value of an accepted type.
+    """Return whether an accepted type cannot lose a weight to ``float64``.
 
-    Such a weight cannot round to infinity, and it rounds to zero only when it
-    is zero. That includes every integer, because an integer that is too large
-    for ``float64`` raises ``OverflowError`` during conversion. Checking the
-    exact value of these weights one by one is slow for a long list.
+    The type is exactly one of the accepted types. Such a weight cannot round
+    to infinity, and it rounds to zero only when it is zero. That includes
+    every integer, because an integer that is too large for ``float64`` raises
+    ``OverflowError`` during conversion. Checking the exact value of these
+    weights one by one is slow for a long list.
 
     Args:
         kind: Accepted weight type to compare with float64.
@@ -1175,9 +1189,32 @@ def _float64_holds(kind: type) -> bool:
     Returns:
         True if range checks can be skipped for this type.
     """
+    if kind in (bool, int, float):
+        return True
     if issubclass(kind, np.floating):
         return np.dtype(kind).itemsize <= 8
-    return issubclass(kind, (bool, int, float, np.bool_, np.integer))
+    return issubclass(kind, (np.bool_, np.integer))
+
+
+def _weight_is_lost(element: Any, overflowed: bool) -> bool:
+    """Return whether rounding an accepted weight to ``float64`` loses it.
+
+    A weight that rounded to infinity is lost if its exact value is finite. One
+    that rounded to zero is lost if its exact value is not zero.
+
+    Args:
+        element: Individual value being validated.
+        overflowed: Whether the conversion overflowed.
+
+    Returns:
+        True if rounding changed a finite weight to infinity or a nonzero
+        weight to zero.
+    """
+    if _float64_holds(type(element)):
+        return False
+    if overflowed:
+        return _weight_is_finite(element)
+    return not _weight_is_zero(element)
 
 
 def _round_weights(weights: _SampleWeight, name: str) -> NDArray[np.float64]:
@@ -1213,19 +1250,27 @@ def _round_weights(weights: _SampleWeight, name: str) -> NDArray[np.float64]:
     kind = values.dtype.kind
     if kind in "biu" or (kind == "f" and values.dtype.itemsize <= 8):
         return weights
-    suspect = np.flatnonzero((weights == 0) | np.isinf(weights))
-    exact = values.ravel()
-    if all(_float64_holds(kind) for kind in set(map(type, exact[suspect]))):
+    flat = weights.ravel()
+    infinite = np.isinf(flat)
+    suspect = np.flatnonzero((flat == 0) | infinite)
+    elements = values.ravel()[suspect]
+    overflows = infinite[suspect]
+    if values.dtype.kind in "US":
+        # Iterating a million NumPy strings is slower than the checks.
+        elements, first = np.unique(elements, return_index=True)
+        overflows = overflows[first]
+    if all(_float64_holds(kind) for kind in set(map(type, elements))):
         return weights
-    for index in suspect:
-        element = exact[index]
-        if _float64_holds(type(element)):
-            continue
-        if np.isinf(weights.ravel()[index]):
-            lost = _weight_is_finite(element)
-        else:
-            lost = not _weight_is_zero(element)
-        if lost:
+    # A weight column holds few distinct zeros and infinities, so decide each
+    # distinct one once. The key holds the type, so that equal objects of
+    # different types, such as ``0`` and ``False`` or ``"0"`` and ``b"0"``,
+    # keep their own answers. Equal objects of one type hold one value.
+    lost: dict[tuple[bool, type, object], bool] = {}
+    for element, overflowed in zip(elements, overflows.tolist(), strict=True):
+        key = (overflowed, type(element), element)
+        if key not in lost:
+            lost[key] = _weight_is_lost(element, overflowed)
+        if lost[key]:
             raise ValueError(message)
     return weights
 
