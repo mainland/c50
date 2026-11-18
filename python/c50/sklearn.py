@@ -7,10 +7,12 @@
 from __future__ import annotations
 
 import dataclasses
+import decimal
 import json
+import re
 import sys
 from collections.abc import Iterator, Mapping, Sequence
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from importlib.metadata import PackageNotFoundError, version
 from numbers import Real
@@ -158,8 +160,8 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
             label to weight or ``"balanced"``, which weights each class by
             ``n_samples / (n_classes * n_class_samples)``. Class weights
             multiply ``sample_weight``, and C5.0 uses the products relative to
-            their mean. Mapping values follow the type and conversion rules for
-            sample weights.
+            their mean. Mapping values follow the same type and conversion
+            rules as ``sample_weight``.
 
     Attributes:
         classes_: Original class labels in probability-column order.
@@ -252,15 +254,17 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
                 converts such tensors and Array API arrays with
                 :func:`numpy.asarray`.
             y: One-dimensional class labels.
-            sample_weight: Optional nonnegative weight for each sample. C5.0
-                uses weights relative to their mean, so multiplying every
-                weight by a constant does not change the classifier. Samples
-                with zero weight are removed before fitting. A weight is a real
-                number, including a ``bool`` or ``decimal.Decimal``, or a
-                string that parses as one. An array of any other kind, or an
-                object that is neither, is rejected, including ``None``,
-                ``pandas.NA``, dates, times, timedeltas, complex numbers, and
-                the marker.
+            sample_weight: Optional weight for each sample, either one finite,
+                nonnegative scalar or one such value per sample. C5.0 uses
+                weights relative to their mean, so multiplying every weight by
+                a constant does not change the classifier, provided that every
+                weight stays within the range of ``float64`` after rounding to
+                it. Samples with zero weight are removed before fitting. A
+                weight is a real number, including a ``bool`` or
+                ``decimal.Decimal``, or a string that parses as one. An array
+                of any other kind, or an object that is neither, is rejected,
+                including ``None``, ``pandas.NA``, dates, times, timedeltas,
+                complex numbers, and the marker.
 
         Returns:
             This fitted estimator.
@@ -273,10 +277,13 @@ class C50Classifier(ClassifierMixin, BaseEstimator):  # type: ignore[misc]
                 not a real number, ``decimal.Decimal``, or string, including
                 the marker.
             ValueError: If the data, schema, options, or cost matrix is
-                invalid, or if an input conversion to NumPy raises an
+                invalid, if an input conversion to NumPy raises an
                 ``Exception`` other than ``MemoryError``, as for a tensor in
-                device memory. An invalid numeric string in ``sample_weight``
-                also raises ``ValueError``.
+                device memory, or if ``sample_weight`` contains a string that
+                does not parse as a number, a NaN, an infinity, or a negative
+                number. A finite weight also raises it when rounding to
+                ``float64`` makes it infinite, or makes it zero although it is
+                not.
             MemoryError: If an input conversion exhausts memory. Other
                 exceptions outside the ``Exception`` hierarchy also propagate.
         """  # noqa: DOC503
@@ -864,9 +871,6 @@ def _class_sample_weight(
 
     Returns:
         Per-sample weights derived from the classes, or None for no weighting.
-
-    Raises:
-        ValueError: A class has a negative or nonfinite weight.
     """
     if class_weight is None:
         return None
@@ -877,13 +881,8 @@ def _class_sample_weight(
             dtype=object,
             count=len(labels),
         )
-        factors = np.asarray(
-            _checked_weight_values(values, "class_weight"), dtype=np.float64
-        )
-        if not np.all(np.isfinite(factors)) or np.any(factors < 0):
-            raise ValueError(
-                "class_weight values must be finite and nonnegative"
-            )
+        factors = _round_weights(values, "class_weight")
+        _check_weight_range(factors, "class_weight")
         # Scikit-learn accepts only dicts for per-class weights.
         class_weight = dict(zip(labels, factors.tolist(), strict=True))
     return np.asarray(compute_sample_weight(class_weight, y), dtype=np.float64)
@@ -1038,6 +1037,169 @@ def _checked_weight_values(
     )
 
 
+def _weight_text(element: str | bytes) -> str | None:
+    """Return the text of a string weight, or ``None`` if it cannot decode.
+
+    NumPy's converter ignores the trailing NULs of a NumPy string or bytes
+    scalar, as it does for the elements of a ``U`` or ``S`` array. The exact
+    checks must read the same text, so they drop them from such a scalar. A
+    Python string keeps them, and ``Decimal`` and ``float`` reject it.
+
+    Args:
+        element: Individual value being validated.
+
+    Returns:
+        Text to parse, or None if the value has no usable text representation.
+    """
+    if isinstance(element, np.str_):
+        return str(element).rstrip("\x00")
+    if isinstance(element, np.bytes_):
+        element = bytes(element).rstrip(b"\x00")
+    if isinstance(element, str):
+        return element
+    try:
+        return element.decode()
+    except UnicodeDecodeError:
+        return None
+
+
+# The context under which a string weight is parsed. ``Decimal`` signals an
+# unparsable string through the calling thread's context, so a caller who has
+# untrapped ``InvalidOperation`` would get a NaN instead of the exception that
+# the checks rely on, and every unparsable string would set the caller's flag.
+# Every setting is explicit, so that a change to ``decimal.DefaultContext``
+# does not reach it.
+_PARSE_CONTEXT = decimal.Context(
+    prec=28,
+    rounding=decimal.ROUND_HALF_EVEN,
+    Emin=-999999,
+    Emax=999999,
+    capitals=1,
+    clamp=0,
+    flags=[],
+    traps=[InvalidOperation],
+)
+
+
+def _weight_is_finite(element: Any) -> bool:
+    """Return whether the exact value of an accepted weight is finite.
+
+    A string that ``Decimal`` cannot parse has an exponent too large for it.
+    Such a string is not NaN or infinite, because ``Decimal`` parses those.
+
+    Args:
+        element: Individual value being validated.
+
+    Returns:
+        True if the weight denotes a finite number before rounding.
+    """
+    if isinstance(element, Decimal):
+        return element.is_finite()
+    if isinstance(element, (str, bytes)):
+        text = _weight_text(element)
+        if text is None:
+            return True
+        with decimal.localcontext(_PARSE_CONTEXT):
+            try:
+                return Decimal(text).is_finite()
+            except InvalidOperation:
+                return True
+    if isinstance(element, (int, Fraction)):
+        return True
+    return bool(np.isfinite(element))
+
+
+def _weight_is_zero(element: object) -> bool:
+    """Return whether the exact value of an accepted weight is zero.
+
+    ``Decimal`` cannot parse a string with an exponent of very large magnitude,
+    about ``10**18`` or more. Such a string is zero exactly when its mantissa
+    is zero, whatever the exponent.
+
+    Args:
+        element: Individual value being validated.
+
+    Returns:
+        True if the weight denotes exactly zero before rounding.
+    """
+    if isinstance(element, (str, bytes)):
+        text = _weight_text(element)
+        if text is None:
+            return False
+        with decimal.localcontext(_PARSE_CONTEXT):
+            try:
+                return Decimal(text) == 0
+            except InvalidOperation:
+                pass
+            try:
+                return Decimal(re.split("[eE]", text, maxsplit=1)[0]) == 0
+            except InvalidOperation:
+                return False
+    return bool(element == 0)
+
+
+def _round_weights(weights: _SampleWeight, name: str) -> NDArray[np.float64]:
+    """Validate weight types and round to ``float64``.
+
+    Each weight is rounded to the nearest ``float64``. A finite weight that
+    rounds to infinity, or a nonzero weight that rounds to zero, makes the
+    ratios between weights unrepresentable, so it raises ``ValueError``. This
+    includes the ``OverflowError`` of a Python integer or a fraction that is
+    too large. Weights that are already ``float64`` or narrower cannot leave
+    the range, and a NaN or infinite weight is left to the caller's check.
+
+    Args:
+        weights: Weights to validate.
+        name: Name used in diagnostics.
+
+    Returns:
+        Weights converted to float64.
+
+    Raises:
+        ValueError: A finite weight overflows or a nonzero weight underflows.
+    """
+    values = _checked_weight_values(weights, name)
+    message = (
+        f"{name} must stay finite, and nonzero where it is nonzero, "
+        "when rounded to float64"
+    )
+    try:
+        with np.errstate(over="ignore", under="ignore"):
+            weights = np.asarray(values, dtype=np.float64)
+    except OverflowError as exc:
+        raise ValueError(message) from exc
+    kind = values.dtype.kind
+    if kind in "biu" or (kind == "f" and values.dtype.itemsize <= 8):
+        return weights
+    suspect = np.flatnonzero((weights == 0) | np.isinf(weights))
+    exact = values.ravel()
+    for index in suspect:
+        element = exact[index]
+        if np.isinf(weights.ravel()[index]):
+            lost = _weight_is_finite(element)
+        else:
+            lost = not _weight_is_zero(element)
+        if lost:
+            raise ValueError(message)
+    return weights
+
+
+def _check_weight_range(weights: NDArray[np.float64], name: str) -> None:
+    """Reject non-finite or negative rounded weights.
+
+    Args:
+        weights: Weights to validate.
+        name: Name used in diagnostics.
+
+    Raises:
+        ValueError: A rounded weight is nonfinite or negative.
+    """
+    if not np.all(np.isfinite(weights)):
+        raise ValueError(f"{name} must contain only finite values")
+    if np.any(weights < 0):
+        raise ValueError(f"{name} must be nonnegative")
+
+
 def _relative_sample_weight(
     sample_weight: _SampleWeight | None,
     class_weights: NDArray[np.float64] | None,
@@ -1065,10 +1227,7 @@ def _relative_sample_weight(
             return None
         weights = class_weights
     else:
-        weights = np.asarray(
-            _checked_weight_values(sample_weight, "sample_weight"),
-            dtype=np.float64,
-        )
+        weights = _round_weights(sample_weight, "sample_weight")
         if weights.ndim == 0:
             weights = np.full(sample_count, weights)
         if weights.shape != (sample_count,):
@@ -1076,10 +1235,7 @@ def _relative_sample_weight(
                 f"sample_weight has shape {weights.shape}, "
                 f"expected ({sample_count},)"
             )
-        if not np.all(np.isfinite(weights)):
-            raise ValueError("sample_weight must contain only finite values")
-        if np.any(weights < 0):
-            raise ValueError("sample_weight must be nonnegative")
+        _check_weight_range(weights, "sample_weight")
     nonzero = weights > 0
     factors = class_weights if sample_weight is not None else None
     if factors is not None:
