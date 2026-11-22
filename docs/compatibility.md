@@ -169,6 +169,59 @@ dictionaries grow with the values read instead of reserving `N` pointer slots
 from the declaration. Input lines may exceed the legacy 9,999-byte read
 buffer. Per-token length checks still apply.
 
+The line number in a diagnostic of the names, data, cases, and costs readers
+has 64 bits, where Release 2.07 holds it in an `int`. Text of more than
+2,147,483,647 lines overflowed that counter, so a diagnostic printed a negative
+line number, and a build with `-fsanitize=undefined` stopped. The line number
+is now correct. The counts of cases and of retained label bytes remain
+`int`, as in Release 2.07, and the readers now test them before the addition.
+A text of more than `INT_MAX` cases, or whose count of case records or label
+bytes would pass `INT_MAX`, ends with the out-of-memory error in place of
+wrapping into a negative size. With `sample_fraction` set, Release 2.07 counts
+the cases of such a text in the same `int`, wraps, and trains on a sample of a
+wrong size. For example, 2,148,483,648 cases with a fraction of 0.001 trained
+on 1,014 cases. Both the library and `c5.0` now end that run with the
+out-of-memory error.
+
+A name that appears more than once in an `attributes included:` or
+`attributes excluded:` list means what one occurrence means. This project
+clears the exclusion bit once, whatever the count.
+
+Release 2.07 behaves differently in an `attributes included:` list. It
+subtracts the bit once for each occurrence, so `k` occurrences change the
+status byte by `2 - 2k`, starting from the declared type. Each subtraction
+past zero borrows from the higher type bits. An even count leaves the
+exclusion bit set, so the attribute is dropped if reading and training
+complete. An odd count of 3 or more clears the bit. With either count, the
+borrowed bits can retype the attribute, make every value invalid, or crash
+Release 2.07. The outcome depends on the declared type and the count:
+
+- Continuous, date, time, and timestamp attributes crash the reader at 2 and
+  3 occurrences. At 4 and 5, every value of the attribute is invalid, so
+  Release 2.07 rejects each one. With 10 or more such values it stops with
+  `Error limit exceeded` and exit status 1. With fewer, it trains with the
+  attribute entirely unknown, which is the classifier without it.
+- A `discrete N` attribute has every value invalid at 2 and 3 occurrences, as
+  a continuous attribute does at 4 and 5. It is dropped at 4 and becomes
+  ordered at 5.
+- An explicit discrete attribute is dropped at 2 and 4, and becomes ordered
+  at 3 and 5. An ordered attribute is dropped at 2 and 4, and becomes
+  unordered at 3 and 5. A retyped attribute can change splits, leaf counts, and
+  confidences.
+- An attribute with a definition can be dropped, retyped, or crash training,
+  depending on the type that the definition yields.
+
+Any such text that Release 2.07 accepts can therefore train a different
+classifier from the one that this project trains. A class attribute that the
+schema declares and the list names twice or three times is rejected by Release
+2.07 with ``target attribute `cls' must be specified by a list of discrete
+values``. This project accepts it. Release 2.07 also accepts the class named 4
+or 5 times.
+
+An `attributes excluded:` list is not affected. Release 2.07 sets the bit
+there, which is idempotent, so both programs give the one-occurrence model for
+every type and count.
+
 ### Implicit definitions
 
 Implicit definitions reject missing and not-applicable literals without a
@@ -178,6 +231,21 @@ date and time recognition remain within the definition buffer. These checks
 make extreme or malformed definitions reject instead of exhausting resources or
 invoking undefined behavior. Accepted definitions within these limits retain
 their existing evaluation behavior.
+
+A definition whose value is a string is rejected with the diagnostic
+for a bad definition, `value must be a number or a logical value`. Such a
+definition is a literal such as `x := "abc".`, or the name of a discrete
+attribute, including an ordered attribute, a `discrete N` attribute, and a
+Boolean attribute that another definition defines. A string has no case value,
+so the imported implementation read the low 32 bits of the address of the
+value's name as a `float`. The learner split on those bits, so the
+classifier differed between runs and between contexts, predictions did not
+match the training cases, and training sometimes failed or crashed. The
+library throws `error_code::parse_error` (`ValueError` in Python) and `c5.0`
+exits 1. Comparisons that yield a logical value, aliases of continuous, date,
+and time attributes, and numeric formulas are unchanged. The only definition
+that Release 2.07 handles meaningfully and this project now rejects is one
+that stays inert: a literal, or an alias that `attributes excluded:` lists.
 
 The evaluator's operand stack grows with the definition, so every definition
 within the nesting limit evaluates, including definitions that leave several
