@@ -84,8 +84,10 @@ The script checks the source tree that holds it, whatever the current
 directory. The test skips outside a Git checkout and where Git tracks no file
 in the source tree, such as a tree extracted inside another checkout.
 
-Native CI configures a C++14 project default to verify that each target
-declares its own C++17 requirement. The platform labels follow the
+Native CI configures a C++14 project default on three entries to verify that
+each target declares its own C++17 requirement, and a C++20 project default on
+the Linux Clang entry to verify that the sources build as C++20. The platform
+labels follow the
 [GitHub-hosted runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
 
 ## Windows
