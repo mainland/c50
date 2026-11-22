@@ -599,6 +599,89 @@ was developed in this project, and the C50 R package has the same code as
 Release 2.07. The `costs-pruning` and `winnow-costs-pruning` fixtures record
 this project's output, because Release 2.07 has none.
 
+## Thresholds near the limits of `float`
+
+A continuous cut lies halfway between two neighboring attribute values. Release
+2.07 scores the split between the two values by the case counts on each side,
+and only then computes the cut from the `float` sum of the values. When both
+values are large and negative, for example `-3e38` and `-2e38`, the sum
+overflows to `-inf` and so does the cut. The split that `Divide` then performs
+is not the split that was scored: every applicable case is above `-inf`, so
+the `<=` branch is empty. Release 2.07 then does one of three things.
+
+- It repeats the node on the same cases, which recurses until the stack
+  overflows, and dies from a segmentation fault. This is the usual outcome,
+  with trees and with rules.
+- It completes because the node has not-applicable cases for the attribute.
+  They form a branch of their own and stay out of the `>` branch, so the node
+  is not repeated. The cases `-3e38` and `-3e38` of class `a`, `-2e38` of class
+  `b`, `0` and `0` of class `a`, and two `N/A` cases of class `b` give
+  `x <= -3e+38: a (0)`, `x = N/A: b (2)`, and `x > -3e+38: a (5/1)`.
+- It completes after a rounding drift. The weights of the unknown cases change
+  by rounding with each repetition of the node. After many repetitions, 1,133
+  in one input, the branch of not-applicable cases reaches its minimum weight
+  or another test wins. The tree that results can test another attribute.
+
+In the runs that complete with the overflowed cut in the tree, the pruned tree
+writes a cut that disagrees with its counts. `AdjustAllThresholds` moves each
+cut to the greatest training value at or below it, and `-inf` has none, so it
+becomes the smallest value. The tree above writes `x <= -3e+38` over an empty
+leaf. The drift outcome has no test on the attribute, so it writes no such cut.
+
+This project uses the lower value for every midpoint that is not in
+`[LowVal, HighVal)`. Release 2.07 already does so for a midpoint at or above
+the upper value, which is the positive overflow. The partition then matches
+the scored split and growth makes progress at every node. A run whose sum
+overflows therefore differs from Release 2.07 where Release 2.07 completes,
+and this is deliberate, because the result of Release 2.07 there depends on a
+rounding path or on how a recursion happens to end. For the cases above, the
+tree is `x = N/A: b (2)`, `x <= -3e+38: a (2)`, and `x > -3e+38: a (3/1)`. A
+run whose midpoint sum is finite is unchanged. The `float-overflow-cut`
+fixture records this project's output for a tree, for rules, and for soft
+thresholds, because Release 2.07 crashes. The
+`float-overflow-cut-not-applicable` and `float-overflow-cut-weight-sum`
+fixtures hold this project's output for runs that Release 2.07 completes with
+another tree, and `float-overflow-cut-drift` holds it for a run that completes
+after a rounding drift. The library and Python tests train on the same values
+with text and dense input.
+
+Soft thresholds (`-p`) compute the same midpoint to place the lower and upper
+bounds of a cut. When the `float` sum of the two values around the cut
+overflows, in either direction, Release 2.07 writes `inf` or `-inf` for the
+midpoint and for a bound. For two cases at `3e38` and `2e38`, `c5.0 -p` then
+classifies every training case above the cut by the lower branch and reports
+5 errors in 10 cases, and the classifier file holds `mid="inf" high="inf"`.
+This project halves each value before it adds them when the sum is not finite,
+so the midpoint and both bounds are finite and the same case set has no
+errors. A sum that is finite gives the midpoint of Release 2.07 unchanged. The
+change alters the classifier only for training values whose `float` sum
+overflows, and it is deliberate: this project's model parser rejects a
+nonfinite property, so a model with such bounds could not be loaded or used
+for prediction. The `float-overflow-bounds` fixture records this project's
+output.
+
+## Evaluation percentages above 21 million cases
+
+`c5.0` prints a percentage beside each error count and attribute usage in its
+evaluation report. Release 2.07 computes each from 100 times a case count in
+`int`, which overflows above 21,474,836 cases. The overflow is undefined
+behavior. A build with `-fsanitize=undefined` stops at the first product, and
+an optimized build prints wrapped values. With 21,500,000
+training cases that all use an attribute, Release 2.07 prints `-99%` for its
+usage. With 22,000,000 test cases that the tree misclassifies, it prints
+`(-95.2%)` for the error rate. From 42,949,673 cases the wrapped product is
+positive again, so 44,000,000 errors print a plausible but wrong percentage.
+The counts printed beside the percentages are correct.
+
+This project forms the product in 64 bits, so `c5.0` prints `100%` and
+`(100.0%)` for those runs. The division and its rounding are those of Release
+2.07, and the output below the limit is byte-identical. The utility bands of
+`-u` take `SNRules * u` in `int`, which overflows for about 215,000 rules,
+and `report` takes the line counts of its `Expecting` messages in `int`. This
+project widens both. The library and the Python bindings do not print these
+lines and are not affected. The `report-percent-large` target runs the
+two cases above, and it is not part of the default tests.
+
 ## Class count
 
 The number of classes is not limited, as in C5.0 Release 2.07. The
