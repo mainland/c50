@@ -660,6 +660,55 @@ nonfinite property, so a model with such bounds could not be loaded or used
 for prediction. The `float-overflow-bounds` fixture records this project's
 output.
 
+## Soft thresholds and values that read as unknown
+
+A continuous value that is stored as the unknown marker is known to the split
+search and to the grouping of cases, because they test the flag that a missing
+value sets, and that flag is clear. Two kinds of value do this. A token that is
+not a number is stored as unknown without setting the flag, in `c5.0` and in
+Release 2.07. A number whose `float` has the bits of the unknown marker, such
+as `1.5777218104420236e-30`, or of the not-applicable marker, such as `1e-45`,
+reaches the same state, in text and in dense input. The threshold adjustment
+tests the stored value, so it skips such a case and can move the cut to the
+smallest known value of the node. Every case of the node is then at or below
+the cut.
+
+Soft thresholds (`-p`) read the case after the last one at the cut to place the
+bounds. When the cut is at the last case of the node, that case lies past the
+node, and Release 2.07 reads the slot of the case array after it. The slot
+holds the first case of a sibling node, a case that cross-validation holds out,
+a case that the loader parsed and then discarded or that the end of the file
+cut short, or nothing that was written. When nothing was written there, Release
+2.07 crashes with a segmentation fault or reads a stray pointer. The `-p`
+option with trees, rules, and boosting crashes this way on two cases with `-m
+1`, and on four cases, two at `5` and two at one such value, with the default
+minimum cases. The C++ dense interface, `c50.train_dense`, and
+`C50Classifier(probabilistic_thresholds=True)` reach the same read on finite
+input.
+
+This project uses the cut for the midpoint and for both bounds whenever the cut
+is at the last case of the node, and does not read the next case. The result of
+Release 2.07 there depends on memory outside the node, so a run with such a cut
+can differ from Release 2.07. The difference starts at the bounds of that cut.
+The bounds change how the training cases classify, so the error counts of a
+single tree can differ even when its model file is the same. With boosting,
+every later trial can differ as well, in its structure, its leaf classes, the
+in-node bounds of its cuts, and its predictions, because boosting reweights the
+cases by classifying them through the softened tree. Release 2.07 can also
+write a bare cut to the model file while it classified with bounds from a case
+outside the node, so the model file alone can hide the difference. For a single
+tree without boosting, the bounds of a cut whose next case lies in the node are
+the same as before, by reading the code. The trees that Release 2.07 trains
+without `-p` are unchanged, including a tree that misclassifies every training
+case, because those runs do not read the case. The `soft-threshold-bad-value`,
+`soft-threshold-unknown-bits`, and `soft-threshold-smallest-denormal` fixtures
+record this project's output, because Release 2.07 has none. The
+`soft-threshold-next-case`, `soft-threshold-held-out-case`,
+`soft-threshold-discarded-case`, and `soft-threshold-sampled-case` fixtures
+record this project's bare cut where Release 2.07 writes bounds from a sibling
+node, from a held-out case, and from a discarded case. The library and Python
+tests train on the same values with text and dense input.
+
 ## Evaluation percentages above 21 million cases
 
 `c5.0` prints a percentage beside each error count and attribute usage in its
