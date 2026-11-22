@@ -297,3 +297,57 @@ def test_text_ignores_the_decimal_context_of_the_caller(
                 context.clamp,
                 dict(context.traps),
             )
+
+
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
+
+
+def _trainable_fixtures() -> list[tuple[str, str]]:
+    """List the fixtures that rules can train.
+
+    Returns:
+        The names text and the data text of each such fixture.
+    """
+    result = []
+    for directory in sorted(FIXTURES.iterdir()):
+        names = list(directory.glob("*.names"))
+        data = list(directory.glob("*.data"))
+        if len(names) != 1 or len(data) != 1:
+            continue
+        try:
+            Model.train(
+                names[0].read_text(encoding="utf-8"),
+                data[0].read_text(encoding="utf-8"),
+                ModelKind.RULES,
+            )
+        except (ValueError, UnicodeDecodeError):
+            continue
+        result.append((names[0].read_text(), data[0].read_text()))
+    return result
+
+
+def _native_lifts(model: Model) -> list[str]:
+    return re.findall(r'lift="([^"]*)"', model.serialized_data)
+
+
+def _printed_lifts(model: Model) -> list[str]:
+    return re.findall(r"lift=([^,)]*)", export_text(model.inspect()))
+
+
+def test_text_lift_is_the_lift_that_the_native_writer_prints() -> None:
+    fixtures = _trainable_fixtures()
+    compared = 0
+    for names, data in fixtures:
+        for trials in (1, 3):
+            options = Options()
+            options.trials = trials
+            trained = Model.train(names, data, ModelKind.RULES, options)
+            loaded = Model.load(
+                trained.names_data, trained.serialized_data, ModelKind.RULES
+            )
+            for model in (trained, loaded):
+                native = _native_lifts(model)
+                assert _printed_lifts(model) == native
+                compared += len(native)
+    assert len(fixtures) > 20
+    assert compared > 100
