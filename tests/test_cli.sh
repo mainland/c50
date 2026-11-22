@@ -934,6 +934,7 @@ run_case winnow-costs-pruning winnow tree --with-costs -w -c 5
 # project.
 run_case float-overflow-cut tree tree
 run_case float-overflow-cut rules rules -r
+run_case float-overflow-cut soft-thresholds tree -p
 # The same overflow when the node has not-applicable cases. Release 2.07
 # completes with an empty branch for the lowest value, because the cut it
 # writes, the lowest value, differs from the infinite cut that it counted
@@ -973,6 +974,11 @@ run_case float-overflow-cut-winnow tree tree -w
 # attribute that the gain chose. The expected files come from this project.
 run_case float-overflow-cut-drift tree tree
 run_case float-overflow-cut-drift rules rules -r
+# The soft bounds of two large positive values. Release 2.07 sums them in
+# float, which overflows, and writes an infinite midpoint and upper bound that
+# misclassify every case above the cut. The expected files come from this
+# project.
+run_case float-overflow-bounds soft-thresholds tree -p
 run_case implicit implicit tree
 run_case implicit-unknown tree tree
 run_case implicit-literals tree tree
