@@ -135,6 +135,61 @@ void bound_at_largest_float_loads(c50::context &context)
     }
 }
 
+/* A value whose float has the bits of an unknown or a not-applicable marker
+   is read as known by the split and as missing by the threshold adjustment,
+   so every case of the node can end up below the adjusted cut. Softening the
+   cut then must not read past the node. */
+const char *const marker_values[] = {"1.5777218104420236e-30", "1e-45"};
+
+void soft_thresholds_train_on_marker_values(c50::context &context)
+{
+    c50::options options;
+    options.probabilistic_thresholds = true;
+    const std::string marker_names = "no, yes.\n\nx: continuous.\n";
+    for (const char *marker : marker_values) {
+        const std::string value = marker;
+        const std::string data =
+            "5,no\n5,no\n" + value + ",yes\n" + value + ",yes\n";
+        for (const auto kind :
+             {c50::model_kind::tree, c50::model_kind::rules}) {
+            const c50::model text = c50::model::train(
+                context, kind, marker_names, data, options);
+            require(text.serialized_data().size() > 0, "a serialized model");
+        }
+
+        const double dense_value = std::stod(value);
+        const std::vector<double> values = {5, 5, dense_value, dense_value};
+        const std::vector<std::size_t> classes = {0, 0, 1, 1};
+        const c50::dense_dataset dense(values.data(), values.size(), 1,
+                                       classes.data());
+        for (const auto kind :
+             {c50::model_kind::tree, c50::model_kind::rules}) {
+            const c50::model model = c50::model::train(
+                context, kind, marker_names, dense, options);
+            require(model.serialized_data().size() > 0,
+                    "a model from dense data");
+        }
+    }
+}
+
+/* A value that is not a number is stored as unknown. Text training rejects it
+   with a parse error, and must not read past the node on the way. */
+void soft_thresholds_reject_a_bad_value(c50::context &context)
+{
+    c50::options options;
+    options.probabilistic_thresholds = true;
+    const std::string marker_names = "no, yes.\n\nx: continuous.\n";
+    bool rejected = false;
+    try {
+        (void) c50::model::train(context, c50::model_kind::tree,
+                                 marker_names,
+                                 "5,no\n5,no\nbad,yes\nbad,yes\n", options);
+    } catch (const c50::exception &error) {
+        rejected = error.code() == c50::error_code::parse_error;
+    }
+    require(rejected, "a bad value is rejected as a parse error");
+}
+
 /* Two large negative values whose float sum overflows are not a valid cut, so
    the cut is the lower value. A node with not-applicable cases keeps the two
    cases that the gain counted below the cut, where Release 2.07 leaves that
@@ -235,6 +290,71 @@ void overflowed_cut_with_markers_and_boosting(c50::context &context)
                 "the loaded model predicts as the trained one does");
 }
 
+/* When the cut is at the last case of a node, the case after it lies past the
+   node. Release 2.07 reads whatever the case array holds there, so this
+   project does not read it and uses the cut for the midpoint and both bounds.
+   A value that has the bits of the not-applicable marker puts the lowest case
+   of the first node there. The inner cut on x must have no bounds, in text and
+   in dense input. */
+void soft_thresholds_use_the_bare_cut_at_the_last_case(c50::context &context)
+{
+    const std::string next_names =
+        "no, yes.\n\nx: continuous.\ny: continuous.\n";
+    const std::string data =
+        "5,0,no\n5,0,no\n1e-45,0,yes\n1e-45,0,yes\n"
+        "9,10,yes\n9,10,yes\n9,10,yes\n9,10,yes\n";
+    const std::vector<double> values = {5, 0,  5,  0,  1e-45, 0,  1e-45, 0,
+                                        9, 10, 9,  10, 9,     10, 9,     10};
+    const std::vector<std::size_t> classes = {0, 0, 1, 1, 1, 1, 1, 1};
+    const c50::dense_dataset dense(values.data(), classes.size(), 2,
+                                   classes.data());
+    c50::options options;
+    options.probabilistic_thresholds = true;
+    const c50::model from_text = c50::model::train(
+        context, c50::model_kind::tree, next_names, data, options);
+    const c50::model from_dense = c50::model::train(
+        context, c50::model_kind::tree, next_names, dense, options);
+    for (const c50::model *model : {&from_text, &from_dense}) {
+        require(model->serialized_data().find(
+                    "att=\"x\" forks=\"3\" cut=\"5\"\n") != std::string::npos,
+                "the inner cut has no bounds");
+    }
+}
+
+/* The loader parses a case into the next slot before it decides to keep it.
+   Release 2.07 reads a discarded case there when it softens the cut at the
+   last kept case, and this project does not. With a sample of half the
+   cases and a seed of 6, the cases `7` and `8` are left out, and the cut at 5
+   has no bounds. A context that trained on other data first, as dense data,
+   must give the same result. */
+void soft_thresholds_ignore_a_discarded_case(c50::context &context)
+{
+    const std::string sampled_names = "no, yes.\n\nx: continuous.\n";
+    const std::string data = "5,no\n1e-45,yes\n5,no\n1e-45,yes\n7,no\n8,yes\n";
+    const std::vector<double> values = {5, 1e-45};
+    const std::vector<std::size_t> classes = {0, 1};
+    const c50::dense_dataset dense(values.data(), 2, 1, classes.data());
+    c50::options options;
+    options.probabilistic_thresholds = true;
+    options.minimum_cases = 1;
+    for (int round = 0; round < 2; ++round) {
+        const c50::model unsampled = c50::model::train(
+            context, c50::model_kind::tree, sampled_names, dense, options);
+        require(unsampled.serialized_data().find("low=") == std::string::npos,
+                "the dense cut has no bounds");
+        options.sample_fraction = 0.5;
+        options.random_seed = 6;
+        const c50::model model = c50::model::train(
+            context, c50::model_kind::tree, sampled_names, data, options);
+        options.sample_fraction = 0;
+        require(model.serialized_data().find("cut=\"5\"\n") !=
+                    std::string::npos,
+                "the sampled cut is at 5");
+        require(model.serialized_data().find("low=") == std::string::npos,
+                "the sampled cut has no bounds");
+    }
+}
+
 } // namespace
 
 int main()
@@ -255,8 +375,12 @@ int main()
         }
         bounds_at_largest_float_are_finite(context);
         bound_at_largest_float_loads(context);
+        soft_thresholds_train_on_marker_values(context);
+        soft_thresholds_reject_a_bad_value(context);
         overflowed_cut_trains_on_every_node_shape(context);
         overflowed_cut_with_markers_and_boosting(context);
+        soft_thresholds_use_the_bare_cut_at_the_last_case(context);
+        soft_thresholds_ignore_a_discarded_case(context);
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
         return 1;
