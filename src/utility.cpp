@@ -525,7 +525,7 @@ void ErrorContext(c50_context *Context, int ErrNo, const char *S1,
 	    break;
 
 	case TOOMANYVALS:
-	    AppendFormatted(Buffer, E_TOOMANYVALS(S1, (int) (intptr_t) S2));
+	    AppendFormatted(Buffer, E_TOOMANYVALS(S1, atoi(S2)));
 	    break;
 
 	case BADDISCRETE:
@@ -577,24 +577,24 @@ void ErrorContext(c50_context *Context, int ErrNo, const char *S1,
 	    break;
 
 	case BADDEF1:
-	    AppendFormatted(Buffer, E_BADDEF1(Context->schema.attribute_names[Context->schema.max_attribute], S1, S2));
+	    AppendFormatted(Buffer, E_BADDEF1(Context->schema.attribute_names[Context->schema.max_attribute].c_str(), S1, S2));
 	    break;
 
 	case BADDEF2:
-	    AppendFormatted(Buffer, E_BADDEF2(Context->schema.attribute_names[Context->schema.max_attribute], S1, S2));
+	    AppendFormatted(Buffer, E_BADDEF2(Context->schema.attribute_names[Context->schema.max_attribute].c_str(), S1, S2));
 	    break;
 
 	case SAMEATT:
-	    AppendFormatted(Buffer, E_SAMEATT(Context->schema.attribute_names[Context->schema.max_attribute], S1));
+	    AppendFormatted(Buffer, E_SAMEATT(Context->schema.attribute_names[Context->schema.max_attribute].c_str(), S1));
 	    WarningOnly = true;
 	    break;
 
 	case BADDEF3:
-	    AppendFormatted(Buffer, E_BADDEF3, Context->schema.attribute_names[Context->schema.max_attribute]);
+	    AppendFormatted(Buffer, E_BADDEF3, Context->schema.attribute_names[Context->schema.max_attribute].c_str());
 	    break;
 
 	case BADDEF4:
-	    AppendFormatted(Buffer, E_BADDEF4, Context->schema.attribute_names[Context->schema.max_attribute]);
+	    AppendFormatted(Buffer, E_BADDEF4, Context->schema.attribute_names[Context->schema.max_attribute].c_str());
 	    WarningOnly = true;
 	    break;
 

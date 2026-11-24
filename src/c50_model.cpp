@@ -338,7 +338,7 @@ static void ValidateDenseSchema(c50_context *Context,
     }
     ForEach(Att, 1, Context->schema.max_attribute)
     {
-        if ( Context->schema.attribute_definitions[Att] )
+        if ( Context->schema.attribute_definitions[Att].defined() )
         {
             DenseError(Context, c50::error_code::unsupported,
                        "dense data does not support implicit attributes");
@@ -671,7 +671,7 @@ static void PredictParsedModel(c50_context *Context, void *user_data)
     state->predictions = std::make_unique<c50_predictions>();
     predictions = state->predictions.get();
     ForEach(class_number, 1, Context->schema.max_class)
-        predictions->class_names.emplace_back(Context->schema.class_names[class_number]);
+        predictions->class_names.emplace_back(Context->schema.class_name(class_number));
 
     const size_t row_count = Context->cases.max_case + 1;
     const size_t class_count = predictions->class_names.size();

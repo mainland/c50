@@ -1020,7 +1020,7 @@ void SetDefaultClass(c50_context *Context)
     ForEach(c, 1, Context->schema.max_class)
     {
 	Verbosity(1, c50_diagnostic_printf(Context->io.output, "\t%s (%.2f): %.1f\n",
-			    Context->schema.class_names[c], Context->training.class_frequencies[c] / (Context->cases.max_case + 1.0),
+			    Context->schema.class_name(c), Context->training.class_frequencies[c] / (Context->cases.max_case + 1.0),
 			    UncoveredWeight[c]));
 
 	Context->class_sum[c] = (UncoveredWeight[c] + 1) / (TotUncovered + 2.0) +

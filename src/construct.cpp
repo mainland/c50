@@ -206,7 +206,7 @@ void ConstructClassifiers(c50_context *Context)
 
 	    PrintRules(Context, Context->rules.sets[Context->trees.trial], T_Rules);
 	    c50_diagnostic_printf(Context->io.output, "\n" T_Default_class ": %s\n",
-			Context->schema.class_names[Context->rules.sets[Context->trees.trial]->SDefault]);
+			Context->schema.class_name(Context->rules.sets[Context->trees.trial]->SDefault));
 
 	    FreeTree(Context->trees.pruned[Context->trees.trial]);			Context->trees.pruned[Context->trees.trial] = Nil;
 	}
@@ -871,7 +871,8 @@ void RecordAttUsage(c50_context *Context, DataRec Case, int *Usage)
 	{
 	    Usage[Att]++;
 
-	    if ( Context->schema.attribute_definitions[Att] )
+	    if ( Context->schema.attribute_definitions[Att].defined() &&
+		 ! Context->schema.attribute_definition_uses[Att].empty() )
 	    {
 		ForEach(i, 1, Context->schema.attribute_definition_uses[Att][0])
 		{

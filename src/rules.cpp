@@ -444,7 +444,7 @@ void PrintRule(c50_context *Context, CRule R)
     }
 
     c50_diagnostic_printf(Context->io.output, "\t->  " T_class " %s  [%.3f]\n",
-		Context->schema.class_names[R->Rhs], R->Vote/1000.0);
+		Context->schema.class_name(R->Rhs), R->Vote/1000.0);
 }
 
 
@@ -468,7 +468,7 @@ void PrintCondition(c50_context *Context, Condition C)
     v   = C->TestValue;
     Att = C->Tested;
 
-    c50_diagnostic_printf(Context->io.output, "\t%s", Context->schema.attribute_names[Att]);
+    c50_diagnostic_printf(Context->io.output, "\t%s", Context->schema.attribute_names[Att].c_str());
 
     if ( v < 0 )
     {
@@ -479,7 +479,7 @@ void PrintCondition(c50_context *Context, Condition C)
     switch ( C->NodeType )
     {
 	case BrDiscr:
-	    c50_diagnostic_printf(Context->io.output, " = %s\n", Context->schema.attribute_value_names[Att][v]);
+	    c50_diagnostic_printf(Context->io.output, " = %s\n", Context->schema.attribute_value_names[Att][v].c_str());
 	    break;
 
 	case BrThresh:
@@ -500,7 +500,7 @@ void PrintCondition(c50_context *Context, Condition C)
 	    Values = Elements(Context, Att, C->Subset, &Last);
 	    if ( Values == 1 )
 	    {
-		c50_diagnostic_printf(Context->io.output, " = %s\n", Context->schema.attribute_value_names[Att][Last]);
+		c50_diagnostic_printf(Context->io.output, " = %s\n", Context->schema.attribute_value_names[Att][Last].c_str());
 		break;
 	    }
 
@@ -512,20 +512,20 @@ void PrintCondition(c50_context *Context, Condition C)
 		    ;
 
 		c50_diagnostic_printf(Context->io.output, " %s [%s-%s]\n", T_InRange,
-			Context->schema.attribute_value_names[Att][pv], Context->schema.attribute_value_names[Att][Last]);
+			Context->schema.attribute_value_names[Att][pv].c_str(), Context->schema.attribute_value_names[Att][Last].c_str());
 		break;
 	    }
 
 	    /*  Must keep track of position to break long lines  */
 
 	    c50_diagnostic_printf(Context->io.output, " %s {", T_ElementOf);
-	    Col = Base = CharWidth(Context->schema.attribute_names[Att]) + CharWidth(T_ElementOf) + 11;
+	    Col = Base = CharWidth(Context->schema.attribute_names[Att].c_str()) + CharWidth(T_ElementOf) + 11;
 
 	    ForEach(pv, 1, Context->schema.max_attribute_value[Att])
 	    {
 		if ( In(pv, C->Subset) )
 		{
-		    Entry = CharWidth(Context->schema.attribute_value_names[Att][pv]);
+		    Entry = CharWidth(Context->schema.attribute_value_names[Att][pv].c_str());
 
 		    if ( First )
 		    {
@@ -543,7 +543,7 @@ void PrintCondition(c50_context *Context, Condition C)
 			Col += 2;
 		    }
 
-		    c50_diagnostic_printf(Context->io.output, "%s", Context->schema.attribute_value_names[Att][pv]);
+		    c50_diagnostic_printf(Context->io.output, "%s", Context->schema.attribute_value_names[Att][pv].c_str());
 		    Col += Entry;
 		}
 	    }

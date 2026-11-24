@@ -471,7 +471,7 @@ void FormTree(c50_context *Context, CaseNo Fp, CaseNo Lp, int Level,
     else
     {
 	Verbosity(1,
-	    c50_diagnostic_printf(Context->io.output, "\tbest attribute %s", Context->schema.attribute_names[BestAtt]);
+	    c50_diagnostic_printf(Context->io.output, "\tbest attribute %s", Context->schema.attribute_names[BestAtt].c_str());
 	    if ( Continuous(BestAtt) )
 	    {
 		c50_diagnostic_printf(Context->io.output, " cut %.3f", Context->splits.thresholds[BestAtt]);
@@ -516,7 +516,7 @@ void FormTree(c50_context *Context, CaseNo Fp, CaseNo Lp, int Level,
 	{
 	    Verbosity(1,
 		c50_diagnostic_printf(Context->io.output, "<%d> Collapse tree for %d cases to leaf %s\n",
-			    Level, No(Fp,Lp), Context->schema.class_names[BestLeaf]))
+			    Level, No(Fp,Lp), Context->schema.class_name(BestLeaf)))
 
 	    UnSprout(Node);
 	}

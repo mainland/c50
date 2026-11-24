@@ -100,7 +100,7 @@ static void predict(c50_context *Context, void *arguments)
     printf("case,actual,predicted,confidence");
     ForEach(c, 1, Context->schema.max_class)
     {
-        printf(",score(%s)", Context->schema.class_names[c]);
+        printf(",score(%s)", Context->schema.class_name(c));
     }
     putchar('\n');
 
@@ -108,8 +108,8 @@ static void predict(c50_context *Context, void *arguments)
     {
         Actual = Class(Context->cases.records[i]);
         Predicted = Classify(Context, Context->cases.records[i]);
-        printf("%d,%s,%s,%.7g", i+1, Context->schema.class_names[Actual],
-               Context->schema.class_names[Predicted], Context->confidence);
+        printf("%d,%s,%s,%.7g", i+1, Context->schema.class_name(Actual),
+               Context->schema.class_name(Predicted), Context->confidence);
         ForEach(c, 1, Context->schema.max_class)
         {
             printf(",%.7g", Context->class_sum[c]);

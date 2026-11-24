@@ -223,7 +223,7 @@ DataRec GetDataRecInput(c50_context *Context, c50_input *Input, Boolean Train)
 	Context->cases.records[Context->cases.max_case] = DVec = NewCase(Context);
 	ForEach(Att, 1, Context->schema.max_attribute)
 	{
-	    if ( Context->schema.attribute_definitions[Att] )
+	    if ( Context->schema.attribute_definitions[Att].defined() )
 	    {
 		DVec[Att] = EvaluateDef(Context, Context->schema.attribute_definitions[Att], DVec);
 
@@ -245,7 +245,7 @@ DataRec GetDataRecInput(c50_context *Context, c50_input *Input, Boolean Train)
 
 	    if ( ! FirstValue && ! ReadNameInput(Context, Input, Name, 1000, '\00') )
 	    {
-		XError(HITEOF, Context->schema.attribute_names[Att], "");
+		XError(HITEOF, Context->schema.attribute_names[Att].c_str(), "");
 		FreeLastCase(Context, DVec);
 		return Nil;
 	    }
@@ -291,19 +291,22 @@ DataRec GetDataRecInput(c50_context *Context, c50_input *Input, Boolean Train)
 			    /*  Add value to list  */
 
 			    if ( Context->schema.max_attribute_value[Att] >=
-				 (intptr_t) Context->schema.attribute_value_names[Att][0] )
+				 Context->schema.dynamic_value_bound[Att] )
 			    {
-				XError(TOOMANYVALS, Context->schema.attribute_names[Att],
-					 (char *) Context->schema.attribute_value_names[Att][0] - 1);
+				const std::string MaxValues =
+				    std::to_string(Context->schema.dynamic_value_bound[Att] - 1);
+
+				XError(TOOMANYVALS, Context->schema.attribute_names[Att].c_str(),
+					 MaxValues.c_str());
 				Dv = Context->schema.max_attribute_value[Att];
 			    }
 			    else
 			    {
 				Dv = Context->schema.max_attribute_value[Att] + 1;
 				EnsureDynamicValueSpace(Context, Att, Dv);
-				Context->schema.attribute_value_names[Att][Dv]   = Pstrdup(Context, Name);
+				Context->schema.attribute_value_names[Att][Dv]   = c50_make_string(Context, Name);
 				Context->schema.attribute_value_names[Att][Dv+1] =
-				    Context->schema.other_attribute_value_name; /* no free */
+				    c50_make_string(Context, Context->schema.other_attribute_value_name);
 				Context->schema.max_attribute_value[Att] = Dv;
 			    }
 			    if ( Dv > Context->schema.max_discrete_value )
@@ -320,7 +323,7 @@ DataRec GetDataRecInput(c50_context *Context, c50_input *Input, Boolean Train)
 		    }
 		    else
 		    {
-			XError(BADATTVAL, Context->schema.attribute_names[Att], Name);
+			XError(BADATTVAL, Context->schema.attribute_names[Att].c_str(), Name);
 			Dv = UNKNOWN;
 		    }
 		}
@@ -335,7 +338,7 @@ DataRec GetDataRecInput(c50_context *Context, c50_input *Input, Boolean Train)
 		    CVal(DVec, Att) = Cv = TStampToMins(Context, Name);
 		    if ( Cv >= 1E9 )	/* long time in future */
 		    {
-			XError(BADTSTMP, Context->schema.attribute_names[Att], Name);
+			XError(BADTSTMP, Context->schema.attribute_names[Att].c_str(), Name);
 			DVal(DVec, Att) = UNKNOWN;
 		    }
 		}
@@ -345,7 +348,7 @@ DataRec GetDataRecInput(c50_context *Context, c50_input *Input, Boolean Train)
 		    CVal(DVec, Att) = Cv = DateToDay(Name);
 		    if ( Cv < 1 )
 		    {
-			XError(BADDATE, Context->schema.attribute_names[Att], Name);
+			XError(BADDATE, Context->schema.attribute_names[Att].c_str(), Name);
 			DVal(DVec, Att) = UNKNOWN;
 		    }
 		}
@@ -355,7 +358,7 @@ DataRec GetDataRecInput(c50_context *Context, c50_input *Input, Boolean Train)
 		    CVal(DVec, Att) = Cv = TimeToSecs(Name);
 		    if ( Cv < 0 )
 		    {
-			XError(BADTIME, Context->schema.attribute_names[Att], Name);
+			XError(BADTIME, Context->schema.attribute_names[Att].c_str(), Name);
 			DVal(DVec, Att) = UNKNOWN;
 		    }
 		}
@@ -364,7 +367,7 @@ DataRec GetDataRecInput(c50_context *Context, c50_input *Input, Boolean Train)
 		    CVal(DVec, Att) = strtod(Name, &EndName);
 		    if ( EndName == Name || *EndName != '\0' )
 		    {
-			XError(BADATTVAL, Context->schema.attribute_names[Att], Name);
+			XError(BADATTVAL, Context->schema.attribute_names[Att].c_str(), Name);
 			DVal(DVec, Att) = UNKNOWN;
 		    }
 		}
@@ -405,7 +408,7 @@ DataRec GetDataRecInput(c50_context *Context, c50_input *Input, Boolean Train)
 		return Nil;
 	    }
 
-	    if ( (Class(DVec) = Dv = Which(Name, Context->schema.class_names, 1, Context->schema.max_class)) == 0 )
+	    if ( (Class(DVec) = Dv = Context->schema.find_class(Name)) == 0 )
 	    {
 		if ( strcmp(Name, "?") ) XError(BADCLASS, "", Name);
 	    }
@@ -585,7 +588,7 @@ void CheckValue(c50_context *Context, DataRec DVec, Attribute Att)
     Cv = CVal(DVec, Att);
     if ( ! std::isfinite(Cv) )
     {
-	Error(Context, BADNUMBER, Context->schema.attribute_names[Att], "");
+	Error(Context, BADNUMBER, Context->schema.attribute_names[Att].c_str(), "");
 
 	CVal(DVec, Att) = UNKNOWN;
     }

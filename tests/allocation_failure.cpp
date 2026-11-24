@@ -245,6 +245,33 @@ int main(int argc, char **argv)
                 "y: 1, 2.\ny: continuous.\nx: continuous.\n",
                 "entries=\"1\"\ntype=\"0\" class=\"y <= 1\" freq=\"1,0,0\"\n");
         });
+        const std::string class_attribute_names = "k.\nx: continuous.\nk: lo, mid, hi.\n";
+        const std::string class_attribute_data =
+            "1, lo\n2, lo\n3, mid\n4, mid\n5, hi\n6, hi\n";
+        exercise("class attribute", context, [&] {
+            c50::model::train(context, c50::model_kind::tree,
+                              class_attribute_names, class_attribute_data);
+        });
+        const std::string segment_names = "y: 1, 2.\ny: continuous.\nx: continuous.\n";
+        const std::string segment_data =
+            "1, 0.5\n2, 0.7\n3, 1.5\n4, 1.6\n5, 2.5\n6, 2.9\n";
+        exercise("segmented class", context, [&] {
+            c50::model::train(context, c50::model_kind::tree,
+                              segment_names, segment_data);
+        });
+        const std::string dynamic_names = "no, yes.\ncolor: discrete 4.\n";
+        const std::string dynamic_data =
+            "red, no\nred, no\nblue, yes\nblue, yes\ngreen, no\ngreen, no\n";
+        for (auto kind : {c50::model_kind::tree, c50::model_kind::rules}) {
+            exercise("dynamic values", context, [&] {
+                c50::model::train(context, kind, dynamic_names, dynamic_data);
+            });
+            const auto saved =
+                c50::model::train(context, kind, dynamic_names, dynamic_data).serialized_data();
+            exercise("load dynamic values", context, [&] {
+                c50::model::load(context, kind, dynamic_names, saved);
+            });
+        }
         c50::options winnowed;
         winnowed.winnow = true;
         for (auto kind : {c50::model_kind::tree, c50::model_kind::rules})

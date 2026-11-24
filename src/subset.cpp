@@ -107,7 +107,7 @@ void EvalSubset(c50_context *Context, SplitWorkspace &Workspace, SplitResult &Re
     if ( ! Workspace.ReasonableSubsets )
     {
 	Verbosity(2,
-	    c50_diagnostic_printf(Context->io.output, "\tAtt %s: poor initial split\n", Context->schema.attribute_names[Att]))
+	    c50_diagnostic_printf(Context->io.output, "\tAtt %s: poor initial split\n", Context->schema.attribute_names[Att].c_str()))
 
 	return;
     }
@@ -122,7 +122,7 @@ void EvalSubset(c50_context *Context, SplitWorkspace &Workspace, SplitResult &Re
     PrevInfo = TotalInfo(Workspace.ValFreq, 0, Context->schema.max_attribute_value[Att]) / Cases;
     BestVal  = PrevGain / PrevInfo;
 
-    Verbosity(2, c50_diagnostic_printf(Context->io.output, "\tAtt %s", Context->schema.attribute_names[Att]))
+    Verbosity(2, c50_diagnostic_printf(Context->io.output, "\tAtt %s", Context->schema.attribute_names[Att].c_str()))
     Verbosity(3, PrintDistribution(Context, Att, 0, Context->schema.max_attribute_value[Att], Workspace.Freq,
 				   Workspace.ValFreq, true))
     Verbosity(2,
@@ -577,7 +577,7 @@ void PrintSubset(c50_context *Context, Attribute Att, Set Ss)
 		c50_diagnostic_printf(Context->io.output, ", ");
 	    }
 
-	    c50_diagnostic_printf(Context->io.output, "%s", Context->schema.attribute_value_names[Att][V1]);
+	    c50_diagnostic_printf(Context->io.output, "%s", Context->schema.attribute_value_names[Att][V1].c_str());
 	}
     }
 }

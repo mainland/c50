@@ -50,6 +50,8 @@
 #include <stdlib.h>
 #include <time.h>
 #include <ctype.h>
+#include <string>
+#include <vector>
 #include <limits.h>
 #include <float.h>
 
@@ -64,6 +66,8 @@
 namespace c50::core {
 
 using c50_context = c50::detail::context_state;
+
+struct c50_definition;
 
 
 
@@ -257,20 +261,6 @@ typedef	 float	ContValue;	/* continuous attribute value */
 #endif
 
 
-typedef  union	 _def_val
-	 {
-	    String	_s_val;		/* att val for comparison */
-	    ContValue	_n_val;		/* number for arith */
-	 }
-	 DefVal;
-
-typedef  struct  _def_elt
-	 {
-	    short	_op_code;	/* type of element */
-	    DefVal	_operand;	/* string or numeric value */
-	 }
-	 DefElt, *Definition;
-
 typedef  struct  _elt_rec
 	 {
 	    int		Fi,		/* index of first char of element */
@@ -280,6 +270,7 @@ typedef  struct  _elt_rec
 	 EltRec;
 
 #define	 DefOp(DE)	DE._op_code
+#define	 DefAVal(DE)	DE._operand._a_val
 #define	 DefSVal(DE)	DE._operand._s_val
 #define	 DefNVal(DE)	DE._operand._n_val
 
@@ -498,7 +489,8 @@ void	    GetNames(c50_context *Context, c50_input *Nf);
 void	    ExplicitAtt(c50_context *Context, c50_input *Nf);
 void	    EnsureDynamicValueSpace(c50_context *Context, Attribute Att,
 				    DiscrValue Value);
-int	    Which(String Val, String *List, int First, int Last);
+int	    Which(const char *Val, const std::vector<std::string> &List,
+		  int First, int Last);
 void	    ListAttsUsed(c50_context *Context);
 void	    FreeNames(c50_context *Context);
 int	    InChar(c50_context *Context, c50_input *f);
@@ -522,12 +514,15 @@ Attribute   FindAttName(c50_context *Context);
 void	    DefSyntaxError(c50_context *Context, const char *Msg);
 void	    DefSemanticsError(c50_context *Context, int Fi, const char *Msg,
 			      int OpCode);
-void	    Dump(c50_context *Context, char OpCode, ContValue F, String S,
-		     int Fi);
+void	    Dump(c50_context *Context, char OpCode, ContValue F, int Fi);
+void	    DumpAttribute(c50_context *Context, Attribute Att, int Fi);
+void	    DumpString(c50_context *Context, std::string Text, int Fi);
+void	    DumpUnknownString(c50_context *Context, int Fi);
 void	    DumpOp(c50_context *Context, char OpCode, int Fi);
-Boolean	    UpdateTStack(c50_context *Context, char OpCode, ContValue F,
-			 String S, int Fi);
-AttValue    EvaluateDef(c50_context *Context, Definition D, DataRec Case);
+Boolean	    UpdateTStack(c50_context *Context, char OpCode, Attribute Att,
+			 int Fi);
+AttValue    EvaluateDef(c50_context *Context, const c50_definition &D,
+			DataRec Case);
 
 	/* getdata.c */
 

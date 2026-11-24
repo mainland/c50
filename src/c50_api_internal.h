@@ -11,10 +11,12 @@
 
 #include <c50/c50.hpp>
 #include <cstddef>
+#include <cstring>
 #include <optional>
 #include <string>
 #include <vector>
 
+#include "c50_alloc.h"
 #include "c50_input.h"
 #include "c50_locale.h"
 #include "c50_output.h"
@@ -26,7 +28,6 @@ struct c50_implicit_state;
 struct _datablockrec;
 struct _split_workspace;
 union _attribute_value;
-struct _def_elt;
 struct _condrec;
 struct _rulerec;
 struct _rulesetrec;
@@ -47,6 +48,40 @@ struct c50_state_record
     c50_state_record &operator=(const c50_state_record &) = delete;
 };
 
+/* One element of a defined attribute's reverse polish expression. The operand
+ * has the type that the opcode selects: an attribute number for OP_ATT, a
+ * number for OP_NUM, and an index into the definition's strings for OP_STR,
+ * where -1 stands for the unknown string. */
+union _def_val
+{
+    int _a_val;
+    c50_continuous_value _n_val;
+    int _s_val;
+};
+
+struct _def_elt
+{
+    short _op_code;
+    _def_val _operand;
+};
+
+using DefElt = _def_elt;
+
+/* The expression of a defined attribute, ended by an OP_END element, and the
+ * strings that its OP_STR elements name. An attribute without a definition has
+ * an empty expression. */
+struct c50_definition
+{
+    std::vector<DefElt> elements;
+    std::vector<std::string> strings;
+
+    bool defined() const noexcept { return !elements.empty(); }
+};
+
+/* Names and types of the classes and attributes, read from the names file.
+ * Every vector indexed by class or attribute number has an unused slot 0, so
+ * that numbers 1..max_class and 1..max_attribute index it directly. The schema
+ * owns all of it. */
 struct c50_schema_state : c50_state_record
 {
     int class_attribute = 0;
@@ -54,18 +89,74 @@ struct c50_schema_state : c50_state_record
     int case_weight_attribute = 0;
     int max_attribute = 0;
     int max_class = 0;
-    int owned_class_names = 0;
     int max_discrete_value = 0;
     char unknown_class_name[2]{};
     char other_attribute_value_name[8]{};
-    char **class_names = nullptr;
-    char **attribute_names = nullptr;
-    char ***attribute_value_names = nullptr;
-    int *max_attribute_value = nullptr;
-    char *special_status = nullptr;
-    struct _def_elt **attribute_definitions = nullptr;
-    int **attribute_definition_uses = nullptr;
-    c50_continuous_value *class_thresholds = nullptr;
+    /* Class names when the class is not an attribute with named values, and
+     * the segment names of a thresholded class. */
+    std::vector<std::string> own_class_names;
+    /* True when the class names are the value names of class_attribute. The
+     * names are then read through the attribute, never copied. */
+    bool class_names_from_attribute = false;
+    std::vector<std::string> attribute_names;
+    /* Value names of each discrete attribute, from 1 to max_attribute_value. A
+     * "discrete N" attribute also holds the name of its "other" value in the
+     * slot after the last value. */
+    std::vector<std::vector<std::string>> attribute_value_names;
+    std::vector<int> max_attribute_value;
+    /* For a "discrete N" attribute, N + 1, the bound on its values. Zero for
+     * other attributes. */
+    std::vector<int> dynamic_value_bound;
+    std::vector<char> special_status;
+    std::vector<c50_definition> attribute_definitions;
+    /* Element 0 is the number of attributes used, followed by the attributes.
+     * Empty when the attribute has no definition or uses none. */
+    std::vector<std::vector<int>> attribute_definition_uses;
+    /* Thresholds from 1 to the number of classes less one. A nonempty vector
+     * marks a continuous class attribute. */
+    std::vector<c50_continuous_value> class_thresholds;
+
+    bool thresholded_class() const noexcept { return !class_thresholds.empty(); }
+
+    /* The name of class c: "?" for 0, the unknown class. */
+    const char *class_name(int c) const
+    {
+        if (c == 0) return unknown_class_name;
+        if (class_names_from_attribute)
+            return attribute_value_names[class_attribute][c].c_str();
+        return own_class_names[c].c_str();
+    }
+
+    /* The class number named by text, or 0. */
+    int find_class(const char *text) const
+    {
+        for (int c = 1; c <= max_class; ++c)
+            if (!std::strcmp(text, class_name(c))) return c;
+        return 0;
+    }
+
+    /* The name of value v of discrete attribute a, or null when the slot holds
+     * none. Values 1 to max_attribute_value are named. A "discrete N"
+     * attribute also names its "other" value once it has a value of its own.
+     * The slots beyond are unset, which differs from a name that is the empty
+     * string: an empty field read as a value of a "discrete N" attribute is
+     * such a name. */
+    const char *value_name(int a, int v) const;
+
+    /* Release the schema's vectors. The counts stay. */
+    void clear_names() noexcept
+    {
+        c50_release_vector(own_class_names);
+        class_names_from_attribute = false;
+        c50_release_vector(attribute_names);
+        c50_release_vector(attribute_value_names);
+        c50_release_vector(max_attribute_value);
+        c50_release_vector(dynamic_value_bound);
+        c50_release_vector(special_status);
+        c50_release_vector(attribute_definitions);
+        c50_release_vector(attribute_definition_uses);
+        c50_release_vector(class_thresholds);
+    }
 };
 
 struct c50_case_state : c50_state_record

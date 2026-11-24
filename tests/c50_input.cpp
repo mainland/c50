@@ -125,6 +125,42 @@ static int check_read_error(c50_context *context)
     return status;
 }
 
+static int check_wide_schema_cleanup(c50_context *context)
+{
+    constexpr int width = 1000;
+    std::string names = "x0: 0.5, 1.5.\n";
+    for ( int n = 0; n < width; ++n )
+        names += "x" + std::to_string(n) + ": continuous.\n";
+
+    c50_input input;
+    c50_input_init_memory(&input, names.data(), names.size());
+    GetNames(context, &input);
+    const auto &schema = context->schema;
+    if ( schema.max_attribute != width || schema.max_class != 3 ||
+         ! schema.thresholded_class() ) return 1;
+
+    Cleanup(context);
+    if ( schema.own_class_names.capacity() ||
+         schema.attribute_names.capacity() ||
+         schema.attribute_value_names.capacity() ||
+         schema.max_attribute_value.capacity() ||
+         schema.dynamic_value_bound.capacity() ||
+         schema.special_status.capacity() ||
+         schema.attribute_definitions.capacity() ||
+         schema.attribute_definition_uses.capacity() ||
+         schema.class_thresholds.capacity() )
+    {
+        fputs("cleanup retained schema storage\n", stderr);
+        return 1;
+    }
+    if ( schema.max_attribute != width || schema.max_class != 3 )
+    {
+        fputs("cleanup reset schema counts\n", stderr);
+        return 1;
+    }
+    return 0;
+}
+
 int main(int argc, char *argv[])
 {
     static const unsigned char text[] = "first\nsecond";
@@ -165,14 +201,16 @@ int main(int argc, char *argv[])
     if ( c50_input_getc(&input) != EOF ) return 1;
 
     context->io.output = stderr;
+    if ( check_wide_schema_cleanup(context) ) return 1;
+
     c50_input_init_memory(&input, names, sizeof(names) - 1);
     GetNames(context, &input);
     if ( context->schema.max_class != 2 || context->schema.max_attribute != 2 ) return 1;
-    if ( strcmp(context->schema.class_names[1], "low") || strcmp(context->schema.class_names[2], "high") )
+    if ( strcmp(context->schema.class_name(1), "low") || strcmp(context->schema.class_name(2), "high") )
     {
         return 1;
     }
-    if ( strcmp(context->schema.attribute_names[1], "signal") || strcmp(context->schema.attribute_names[2], "group") )
+    if ( context->schema.attribute_names[1] != "signal" || context->schema.attribute_names[2] != "group" )
     {
         return 1;
     }
