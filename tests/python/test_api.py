@@ -231,8 +231,23 @@ def test_training_rejects_invalid_worker_count(workers: int) -> None:
 
 
 def test_dense_array_shapes_are_validated() -> None:
-    with pytest.raises(ValueError, match="two-dimensional"):
-        c50.train_dense(NAMES, DENSE_TRAINING.ravel(), DENSE_CLASSES)
+    message = "values must be a two-dimensional array"
+    model = c50.train(NAMES, TRAINING)
+    predictor = model.prepare_predictor()
+    flat = DENSE_TRAINING.ravel()
+    entry_points: list[Callable[[np.ndarray], object]] = [
+        lambda a: c50.train_dense(NAMES, a, DENSE_CLASSES),
+        lambda a: c50.Model.train_dense(
+            NAMES, a, DENSE_CLASSES, c50.ModelKind.RULES
+        ),
+        model.predict_details_dense,
+        model.attribute_usage_dense,
+        predictor.predict_details_dense,
+    ]
+    for call in entry_points:
+        for bad in (flat, DENSE_TRAINING[np.newaxis]):
+            with pytest.raises(ValueError, match=f"^{message}$"):
+                call(bad)
     with pytest.raises(ValueError, match="inconsistent row counts"):
         c50.train_dense(NAMES, DENSE_TRAINING, DENSE_CLASSES[:-1])
 

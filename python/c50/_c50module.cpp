@@ -701,6 +701,54 @@ private:
     const unsigned char *data_ = nullptr;
 };
 
+// Return the matrix of a dense call after checking that it has two
+// dimensions. Every dense entry point applies this one check.
+const dense_values<double> &checked_matrix(const dense_values<double> &values)
+{
+    if ( values.ndim() != 2 )
+    {
+        throw py::value_error("values must be a two-dimensional array");
+    }
+    return values;
+}
+
+// A dense case matrix for one prediction or usage call. It validates the
+// dimensions, copies the values, and builds the mask with a private copy, so
+// that the native call reads memory no other thread can modify while the GIL
+// is released. The object owns both buffers and must outlive every dataset()
+// view and the native call that uses it. It is neither copyable nor movable,
+// because the view points into its members. Training does not use it, since
+// training can borrow the caller's arrays when copy is false.
+class dense_input
+{
+public:
+    dense_input(const dense_values<double> &values,
+                const std::optional<py::array> &not_applicable)
+        : mask_(not_applicable, checked_matrix(values), true),
+          values_(static_cast<std::size_t>(values.size())),
+          rows_(static_cast<std::size_t>(values.shape(0))),
+          features_(static_cast<std::size_t>(values.shape(1)))
+    {
+        std::copy_n(values.data(), values_.size(), values_.data());
+    }
+
+    dense_input(const dense_input &) = delete;
+    dense_input &operator=(const dense_input &) = delete;
+
+    // The view is valid while this object lives.
+    c50::dense_dataset dataset() const
+    {
+        return c50::dense_dataset(values_.data(), rows_, features_, nullptr, 0,
+                                  mask_.data());
+    }
+
+private:
+    mask_argument mask_;
+    std::vector<double> values_;
+    std::size_t rows_;
+    std::size_t features_;
+};
+
 template<class T>
 std::vector<std::size_t> copy_checked_classes(const dense_values<T> &classes)
 {
@@ -813,14 +861,8 @@ public:
         const dense_values<double> &values,
         const std::optional<py::array> &not_applicable)
     {
-        if ( values.ndim() != 2 )
-            throw py::value_error("values must be a two-dimensional array");
-        const mask_argument mask(not_applicable, values, true);
-        std::vector<double> copy(static_cast<std::size_t>(values.size()));
-        std::copy_n(values.data(), copy.size(), copy.data());
-        const c50::dense_dataset dataset(copy.data(), static_cast<std::size_t>(values.shape(0)),
-                                        static_cast<std::size_t>(values.shape(1)),
-                                        nullptr, 0, mask.data());
+        const dense_input input(values, not_applicable);
+        const c50::dense_dataset dataset = input.dataset();
         py::gil_scoped_release release;
         std::lock_guard<std::mutex> lock(mutex_);
         return predictor_.predict(dataset);
@@ -942,11 +984,7 @@ public:
                                     bool copy,
                                     const std::optional<py::array> &not_applicable)
     {
-        const dense_values<double> &values = matrix.array();
-        if ( values.ndim() != 2 )
-        {
-            throw py::value_error("values must be a two-dimensional array");
-        }
+        const dense_values<double> &values = checked_matrix(matrix.array());
         if ( class_indices.ndim() != 1 )
         {
             throw py::value_error("class_indices must be a one-dimensional array");
@@ -1025,18 +1063,8 @@ public:
         const dense_values<double> &values,
         const std::optional<py::array> &not_applicable) const
     {
-        if ( values.ndim() != 2 )
-        {
-            throw py::value_error("values must be a two-dimensional array");
-        }
-        const mask_argument mask(not_applicable, values, true);
-
-        std::vector<double> value_copy(static_cast<std::size_t>(values.size()));
-        std::copy_n(values.data(), value_copy.size(), value_copy.data());
-        const c50::dense_dataset dataset(
-            value_copy.data(), static_cast<std::size_t>(values.shape(0)),
-            static_cast<std::size_t>(values.shape(1)), nullptr, 0,
-            mask.data());
+        const dense_input input(values, not_applicable);
+        const c50::dense_dataset dataset = input.dataset();
         c50::context context;
         py::gil_scoped_release release;
         return model_.predict(context, dataset);
@@ -1053,18 +1081,8 @@ public:
         const dense_values<double> &values,
         const std::optional<py::array> &not_applicable) const
     {
-        if ( values.ndim() != 2 )
-        {
-            throw py::value_error("values must be a two-dimensional array");
-        }
-        const mask_argument mask(not_applicable, values, true);
-
-        std::vector<double> value_copy(static_cast<std::size_t>(values.size()));
-        std::copy_n(values.data(), value_copy.size(), value_copy.data());
-        const c50::dense_dataset dataset(
-            value_copy.data(), static_cast<std::size_t>(values.shape(0)),
-            static_cast<std::size_t>(values.shape(1)), nullptr, 0,
-            mask.data());
+        const dense_input input(values, not_applicable);
+        const c50::dense_dataset dataset = input.dataset();
         c50::context context;
         py::gil_scoped_release release;
         return model_.attribute_usage(context, dataset);
