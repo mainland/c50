@@ -11,6 +11,7 @@
 
 #include <c50/c50.hpp>
 #include <cstddef>
+#include <cstdlib>
 #include <cstring>
 #include <optional>
 #include <string>
@@ -210,12 +211,16 @@ struct c50_tree_state : c50_state_record
 
 struct c50_rule_state : c50_state_record
 {
-    struct _rulerec **rules = nullptr;
+    /* The rules of the ruleset under construction, indexed from 1, with slot 0
+     * unused, and sized to the capacity that grows by 100 whenever count + 1
+     * reaches it. The context owns the rules until a ruleset takes them with
+     * release(), so a rule is never owned here and by a ruleset at once. The
+     * vector is empty outside rule construction. */
+    std::vector<core::c50_rule_owner> rules;
     /* Rulesets of each trial, indexed from 0 and sized trials + 1 when the
      * model uses rules, and empty otherwise. */
     std::vector<core::c50_ruleset_owner> sets;
     int count = 0;
-    int capacity = 0;
 };
 
 struct c50_cost_state : c50_state_record
@@ -342,34 +347,61 @@ struct c50_split_state : c50_state_record
     int waiting_count = 0;
 };
 
+/* Frees what Alloc returns, for an owner of one record made with Alloc. */
+struct c50_alloc_deleter
+{
+    void operator()(void *block) const noexcept { free(block); }
+};
+
+/* The data for forming rules from a tree and selecting among them. Arrays are
+ * empty until the phase that needs them allocates them, so emptiness means
+ * that they are not allocated. FreeFormRuleData and FreeSiftRuleData release
+ * them at the end of their phase. */
 struct c50_rule_build_state : c50_state_record
 {
     float attribute_test_bits = 0;
-    float *branch_bits = nullptr;
-    int *attribute_values = nullptr;
-    unsigned char **fires = nullptr;
-    unsigned char *compression_buffer = nullptr;
-    int *coverage_counts = nullptr;
-    int *list = nullptr;
-    double *log_case_count = nullptr;
-    double *log_factorial = nullptr;
-    double *condition_errors = nullptr;
-    double *condition_totals = nullptr;
-    float *pessimistic_errors = nullptr;
-    float *condition_costs = nullptr;
-    unsigned char **condition_failed_by = nullptr;
-    unsigned char *deleted_conditions = nullptr;
-    struct _condrec **condition_stack = nullptr;
+    /* Bits of a test of each attribute, and the number of values of each
+     * discrete attribute that appear in the cases, both from index 0 to
+     * max_attribute. Empty until FindTestCodes runs, so emptiness means that
+     * the test codes are not yet found. */
+    std::vector<float> branch_bits;
+    std::vector<int> attribute_values;
+    /* For each rule, indexed like rules.rules, the compressed list of the
+     * cases that it covers. A slot is empty until its rule is added. */
+    std::vector<std::vector<unsigned char>> fires;
+    std::vector<unsigned char> compression_buffer;
+    std::vector<int> coverage_counts;
+    std::vector<int> list;
+    /* Logarithms of 0 to MaxN+1 and of their factorials. They persist across
+     * the trials of one operation, and Cleanup releases them. */
+    std::vector<double> log_case_count;
+    std::vector<double> log_factorial;
+    /* Per condition of the rule being pruned, indexed from 0 to
+     * max_rule_depth+1. */
+    std::vector<double> condition_errors;
+    std::vector<double> condition_totals;
+    std::vector<float> pessimistic_errors;
+    std::vector<float> condition_costs;
+    /* Per condition, the flag of each case that fails it. */
+    std::vector<std::vector<unsigned char>> condition_failed_by;
+    std::vector<unsigned char> deleted_conditions;
+    /* The records that condition_stack points to. */
+    std::vector<std::unique_ptr<struct _condrec, c50_alloc_deleter>>
+        condition_records;
+    /* The conditions on the path from the root, indexed from 0, borrowing
+     * their records from condition_records. The records borrow the subsets of
+     * the tree being scanned. */
+    std::vector<struct _condrec *> condition_stack;
     int max_rule_depth = 0;
     int condition_count = 0;
     int best_condition = 0;
     int target_class = 0;
-    short *failure_count = nullptr;
-    short *local_failure_count = nullptr;
+    std::vector<short> failure_count;
+    std::vector<short> local_failure_count;
     int fail_zero = 0;
     int fail_one = 0;
     int fail_many = 0;
-    int *successors = nullptr;
+    std::vector<int> successors;
 };
 
 struct c50_rule_tree_state : c50_state_record
@@ -382,20 +414,27 @@ struct c50_rule_tree_state : c50_state_record
     unsigned char *tests_used = nullptr;
 };
 
+/* The data for choosing a subset of the rules. */
 struct c50_rule_selection_state : c50_state_record
 {
-    float *delta_errors = nullptr;
-    float *rule_bits = nullptr;
+    std::vector<float> delta_errors;
+    std::vector<float> rule_bits;
     float error_bits = 0;
     float correct_bits = 0;
-    int **total_votes = nullptr;
-    int *top_classes = nullptr;
-    int *alternate_classes = nullptr;
-    unsigned char *rules_included = nullptr;
-    unsigned char *covered_cases = nullptr;
-    unsigned char *coverage_block = nullptr;
-    unsigned char **coverage_pointers = nullptr;
-    int *last_covering_rule = nullptr;
+    /* The votes for each class of each case, with rows indexed by case and
+     * entries by class from 1. The rows borrow equal runs of total_vote_block,
+     * which is never resized after the rows are set. */
+    std::vector<int> total_vote_block;
+    std::vector<int *> total_votes;
+    std::vector<int> top_classes;
+    std::vector<int> alternate_classes;
+    std::vector<unsigned char> rules_included;
+    std::vector<unsigned char> covered_cases;
+    /* The compressed rule lists of the cases, one after another, and the start
+     * of each case's list. The pointers borrow coverage_block, which is only
+     * ever shortened without reallocating, so they stay valid. */
+    std::vector<unsigned char> coverage_block;
+    std::vector<unsigned char *> coverage_pointers;
 };
 
 struct c50_pruning_state : c50_state_record

@@ -71,37 +71,48 @@ CRuleSet FormRules(c50_context *Context, Tree T)
 
     Context->rule_build.max_rule_depth = TreeDepth(T);
 
-    Context->rule_build.condition_errors	 = AllocZero(Context->rule_build.max_rule_depth+2, double);
-    Context->rule_build.condition_totals	 = AllocZero(Context->rule_build.max_rule_depth+2, double);
-
-    Context->rule_build.pessimistic_errors	 = AllocZero(Context->rule_build.max_rule_depth+2, float);
-    Context->rule_build.condition_costs	 = AllocZero(Context->rule_build.max_rule_depth+2, float);
-
-    Context->rule_build.condition_failed_by = AllocZero(Context->rule_build.max_rule_depth+2, Boolean *);
-    Context->rule_build.deleted_conditions	 = AllocZero(Context->rule_build.max_rule_depth+2, Boolean);
-
-    Context->rule_build.condition_stack	 = AllocZero(Context->rule_build.max_rule_depth+2, Condition);
-
-    ForEach(i, 0, Context->rule_build.max_rule_depth+1)
     {
-	Context->rule_build.condition_stack[i]	= Alloc(1, CondRec);
-	Context->rule_build.condition_failed_by[i] = AllocZero(Context->cases.max_case+1, Boolean);
+	const size_t Levels = static_cast<size_t>(Context->rule_build.max_rule_depth) + 2;
+	const size_t Cases  = static_cast<size_t>(Context->cases.max_case + 1);
+
+	Context->rule_build.condition_errors	 = c50_make_vector<double>(Context, Levels);
+	Context->rule_build.condition_totals	 = c50_make_vector<double>(Context, Levels);
+
+	Context->rule_build.pessimistic_errors	 = c50_make_vector<float>(Context, Levels);
+	Context->rule_build.condition_costs	 = c50_make_vector<float>(Context, Levels);
+
+	Context->rule_build.deleted_conditions	 = c50_make_vector<Boolean>(Context, Levels);
+
+	Context->rule_build.condition_stack	 = c50_make_vector<Condition>(Context, Levels);
+	Context->rule_build.condition_records.clear();
+	c50_resize_vector(Context, Context->rule_build.condition_records, Levels);
+
+	Context->rule_build.condition_failed_by = c50_make_table<Boolean>(Context, Levels, Cases);
+
+	ForEach(i, 0, Context->rule_build.max_rule_depth+1)
+	{
+	    Context->rule_build.condition_records[i].reset(Alloc(1, CondRec));
+	    Context->rule_build.condition_stack[i] = Context->rule_build.condition_records[i].get();
+	}
+
+	Context->rule_build.failure_count	 = c50_make_vector<short>(Context, Cases);
+	Context->rule_build.local_failure_count	 = c50_make_vector<short>(Context, Cases);
+
+	Context->rule_build.coverage_counts	 = c50_make_vector<int>(Context, Cases + 1);
+
+	Context->rule_build.list	 = c50_make_vector<CaseNo>(Context, Cases + 1);
+	Context->rule_build.successors	 = c50_make_vector<CaseNo>(Context, Cases);
+
+	Context->rule_build.compression_buffer	 = c50_make_vector<Byte>(Context,
+	    4 + Cases + Cases/128);
     }
 
-    Context->rule_build.failure_count	 = AllocZero(Context->cases.max_case+1, short);
-    Context->rule_build.local_failure_count	 = AllocZero(Context->cases.max_case+1, short);
-
-    Context->rule_build.coverage_counts	 = AllocZero(Context->cases.max_case+2, int);
-
-    Context->rule_build.list	 = Alloc(Context->cases.max_case+2, CaseNo);
-    Context->rule_build.successors	 = Alloc(Context->cases.max_case+1, CaseNo);
-
-    Context->rule_build.compression_buffer	 = Alloc(4 + (Context->cases.max_case+1) + (Context->cases.max_case+1)/128, Byte);
-
-    Context->rules.count = Context->rules.capacity = 0;
+    c50_release_vector(Context->rules.rules);
+    c50_release_vector(Context->rule_build.fires);
+    Context->rules.count = 0;
     FindClassFreq(Context, Context->training.class_frequencies.data(), 0, Context->cases.max_case);
 
-    if ( ! Context->rule_build.branch_bits )
+    if ( Context->rule_build.branch_bits.empty() )
     {
 	GenerateLogs(Context,
 	    Max(Context->cases.max_case+1,
@@ -137,8 +148,17 @@ CRuleSet FormRules(c50_context *Context, Tree T)
     c50_ruleset_owner Owner(Alloc(1, RuleSetRec));
     CRuleSet RS = Owner.get();
 
+    /*  The ruleset takes the rules.  Its array is allocated first, so
+	that an allocation failure leaves them with the context.  Nothing
+	after the loop can fail before the ruleset owns them.  */
+
+    RS->SRule    = Alloc(Context->rules.count+1, CRule);
+    ForEach(i, 1, Context->rules.count)
+    {
+	RS->SRule[i] = Context->rules.rules[i].release();
+    }
     RS->SNRules  = Context->rules.count;
-    RS->SRule    = Context->rules.rules;				Context->rules.rules = Nil;
+    c50_release_vector(Context->rules.rules);
     RS->SDefault = Context->default_class;
 
     ConstructRuleTree(Context, RS);
@@ -298,10 +318,10 @@ void Scan(c50_context *Context, Tree T)
     if ( Context->rule_build.condition_count > 0 && T->Cases >= 1 )
     {
 
-	memcpy(Context->rule_build.local_failure_count, Context->rule_build.failure_count, (Context->cases.max_case + 1) * sizeof(short));
+	memcpy(Context->rule_build.local_failure_count.data(), Context->rule_build.failure_count.data(), (Context->cases.max_case + 1) * sizeof(short));
 
 	Context->rule_build.target_class = T->Leaf;
-	PruneRule(Context, Context->rule_build.condition_stack);
+	PruneRule(Context, Context->rule_build.condition_stack.data());
 
 	if ( ! T->NodeType ) Progress(Context, T->Cases);
     }
@@ -320,13 +340,15 @@ void PushCondition(c50_context *Context)
 /*   -------------  */
 {
     int i;
+    Boolean *FailedBy = Context->rule_build.condition_failed_by[Context->rule_build.condition_count].data();
+    short *FailureCount = Context->rule_build.failure_count.data();
 
     ForEach(i, 0, Context->cases.max_case)
     {
-	if ( (Context->rule_build.condition_failed_by[Context->rule_build.condition_count][i] =
+	if ( (FailedBy[i] =
 	      ! Satisfies(Context, Context->cases.records[i], Context->rule_build.condition_stack[Context->rule_build.condition_count])) )
 	{
-	    Context->rule_build.failure_count[i]++;
+	    FailureCount[i]++;
 	}
     }
 }
@@ -337,12 +359,14 @@ void PopCondition(c50_context *Context)
 /*   -------------  */
 {
     int i;
+    const Boolean *FailedBy = Context->rule_build.condition_failed_by[Context->rule_build.condition_count].data();
+    short *FailureCount = Context->rule_build.failure_count.data();
 
     ForEach(i, 0, Context->cases.max_case)
     {
-	if ( Context->rule_build.condition_failed_by[Context->rule_build.condition_count][i] )
+	if ( FailedBy[i] )
 	{
-	    Context->rule_build.failure_count[i]--;
+	    FailureCount[i]--;
 	}
     }
 }
@@ -524,7 +548,7 @@ void PruneRule(c50_context *Context, Condition Cond[])
 
 	if ( (RealCorrect + 1) / ((RealTotal + 2) * Prior) >= 0.95 )
 	{
-	    NewRule(Context, Cond, Context->rule_build.condition_count, Context->rule_build.target_class, Context->rule_build.deleted_conditions, Nil,
+	    NewRule(Context, Cond, Context->rule_build.condition_count, Context->rule_build.target_class, Context->rule_build.deleted_conditions.data(), Nil,
 		    RealTotal, RealCorrect, Prior);
 	}
     }
@@ -558,14 +582,14 @@ void ProcessLists(c50_context *Context)
 	{
 	    if ( ! Context->rule_build.local_failure_count[i] )
 	    {
-		Increment(Context, 0, i, Context->rule_build.condition_totals, Context->rule_build.condition_errors);
+		Increment(Context, 0, i, Context->rule_build.condition_totals.data(), Context->rule_build.condition_errors.data());
 		AddToList(Context, &Context->rule_build.fail_zero, i);
 	    }
 	    else
 	    if ( Context->rule_build.local_failure_count[i] == 1 )
 	    {
 		d = SingleFail(Context, i);
-		Increment(Context, d, i, Context->rule_build.condition_totals, Context->rule_build.condition_errors);
+		Increment(Context, d, i, Context->rule_build.condition_totals.data(), Context->rule_build.condition_errors.data());
 		AddToList(Context, &Context->rule_build.fail_one, i);
 	    }
 	    else
@@ -607,7 +631,7 @@ void ProcessLists(c50_context *Context)
 	    if ( Context->rule_build.condition_failed_by[Context->rule_build.best_condition][i] && --Context->rule_build.local_failure_count[i] == 1 )
 	    {
 		d = SingleFail(Context, i);
-		Increment(Context, d, i, Context->rule_build.condition_totals, Context->rule_build.condition_errors);
+		Increment(Context, d, i, Context->rule_build.condition_totals.data(), Context->rule_build.condition_errors.data());
 
 		DeleteFromList(Context, Prev, i);
 		AddToList(Context, &Context->rule_build.fail_one, i);
@@ -708,16 +732,17 @@ void Increment(c50_context *Context, int d, CaseNo i,
 void FreeFormRuleData(c50_context *Context)
 /*   ----------------  */
 {
-    FreeVector((void **) Context->rule_build.condition_failed_by, 0, Context->rule_build.max_rule_depth+1);	Context->rule_build.condition_failed_by = Nil;
-    FreeVector((void **) Context->rule_build.condition_stack, 0, Context->rule_build.max_rule_depth+1);		Context->rule_build.condition_stack = Nil;
-    Free(Context->rule_build.deleted_conditions);					Context->rule_build.deleted_conditions = Nil;
-    Free(Context->rule_build.pessimistic_errors);					Context->rule_build.pessimistic_errors = Nil;
-    Free(Context->rule_build.condition_costs);					Context->rule_build.condition_costs = Nil;
-    Free(Context->rule_build.condition_totals);					Context->rule_build.condition_totals = Nil;
-    Free(Context->rule_build.condition_errors);					Context->rule_build.condition_errors = Nil;
-    Free(Context->rule_build.failure_count);					Context->rule_build.failure_count = Nil;
-    Free(Context->rule_build.local_failure_count);					Context->rule_build.local_failure_count = Nil;
-    Free(Context->rule_build.successors);						Context->rule_build.successors = Nil;
+    c50_release_vector(Context->rule_build.condition_failed_by);
+    c50_release_vector(Context->rule_build.condition_stack);
+    c50_release_vector(Context->rule_build.condition_records);
+    c50_release_vector(Context->rule_build.deleted_conditions);
+    c50_release_vector(Context->rule_build.pessimistic_errors);
+    c50_release_vector(Context->rule_build.condition_costs);
+    c50_release_vector(Context->rule_build.condition_totals);
+    c50_release_vector(Context->rule_build.condition_errors);
+    c50_release_vector(Context->rule_build.failure_count);
+    c50_release_vector(Context->rule_build.local_failure_count);
+    c50_release_vector(Context->rule_build.successors);
 }
 
 }  // namespace c50::core
