@@ -583,6 +583,15 @@ results. This project's `report` prints `Cannot write the summary` on standard
 error and exits with status 1. `xval` then prints a message, keeps the
 `.xsum` file that holds the fold results, and exits with status 1.
 
+Release 2.07's `report` also accepted a fold line with a negative error count,
+an error count above the number of cases in the fold, or a negative size, and
+included it in the mean. A fold of ten cases with `-1` or `11` errors printed
+`-10.0%` or `110.0%`. This project rejects such a line as it rejects a line
+that does not parse, with `Cannot parse line` and status 1. It rejects a
+negative cost per case in the same way, although `c5.0 -X` cannot write one,
+because the costs file rejects a negative cost. The output for valid lines is
+unchanged.
+
 ## Pruning with two-class costs
 
 With two classes and a costs file, C5.0 weights each training case by a
