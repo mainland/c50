@@ -999,7 +999,7 @@ void Check(c50_context *Context, float Val, float Low, float High)
 
 /*************************************************************************/
 /*									 */
-/*	Deallocate all dynamic storage					 */
+/*	End an operation: close its files and reset its phases		 */
 /*									 */
 /*************************************************************************/
 
@@ -1009,6 +1009,10 @@ void Cleanup(c50_context *Context)
 {
     NotifyStage(Context, CLEANUP);
 
+    /*  Close the files in the order that they were opened.  Cleanup ignores
+	a close error.  The command-line program checks the status of the
+	classifier output when it closes it after saving the model.  */
+
     Context->progress.update_file.reset();
     if ( Context->classifier_output_active )
     {
@@ -1016,55 +1020,27 @@ void Cleanup(c50_context *Context)
 	Context->classifier_output_active = false;
     }
 
-    /*  Boost voting (construct.c)  */
+    /*  Reset each phase to the state of a new context.  Its owners release
+	their storage, so the order does not matter.  Options, the buffers
+	that operations reuse (property_value, active_rules, line_buffer),
+	and the values that each operation sets before it reads them stay.  */
 
-    c50_release_vector(Context->training.boost_vote_block);
-    c50_release_vector(Context->training.wrong_predictions);
-
-    /*  Stuff from attribute winnowing  */
-
-    c50_release_vector(Context->cases.saved_records);
-    c50_release_vector(Context->training.attribute_importance);
-    c50_release_vector(Context->training.split_attributes);
-    c50_release_vector(Context->training.used_attributes);
-
-    FreeFormRuleData(Context);
-    FreeSiftRuleData(Context);
-
-    c50_release_vector(Context->cross_validation.blocked_cases);
-    c50_release_vector(Context->cross_validation.results);
-    c50_release_vector(Context->cross_validation.confusion_matrix);
-
-    FreeData(Context);
-
-    c50_release_vector(Context->costs.normalized_matrix);
-    c50_release_vector(Context->costs.matrix);
-    c50_release_vector(Context->costs.weight_multipliers);
-
-    /*  The rules of an incomplete ruleset go with the vector  */
-
-    c50_release_vector(Context->rules.rules);
-    c50_release_vector(Context->rule_build.log_case_count);
-    c50_release_vector(Context->rule_build.log_factorial);
-
-    c50_release_vector(Context->pruning.possible_values);
-    c50_release_vector(Context->pruning.minimum_cost_subtrees);
-
-    FreeTreeData(Context);
-
-    c50_release_vector(Context->evaluation.utility_errors);
-    c50_release_vector(Context->evaluation.utility_bands);
-    c50_release_vector(Context->evaluation.utility_costs);
-
-    c50_release_vector(Context->cases.some_missing);
-    c50_release_vector(Context->cases.some_not_applicable);
-
-    FreeNames(Context);
-
-    c50_release_vector(Context->trees.printed_subtrees);
-    Context->cases.max_case = -1;
-
-    NotifyStage(Context, 0);
+    Context->schema.clear_names();
+    Context->cases = c50_case_state();
+    c50_release_vector(Context->ignored_values);
+    Context->ignored_values_offset = 0;
+    Context->trees = c50_tree_state();
+    Context->rules = c50_rule_state();
+    Context->costs = c50_cost_state();
+    Context->training = c50_training_state();
+    Context->evaluation = c50_evaluation_state();
+    Context->splits = c50_split_state();
+    Context->rule_build = c50_rule_build_state();
+    Context->rule_tree = c50_rule_tree_state();
+    Context->rule_selection = c50_rule_selection_state();
+    Context->pruning = c50_pruning_state();
+    Context->cross_validation = c50_cross_validation_state();
+    Context->progress = c50_progress_state();
 }
 
 

@@ -252,39 +252,6 @@ void InitialiseTreeData(c50_context *Context)
 }
 
 
-void FreeTreeData(c50_context *Context)
-/*   ------------  */
-{
-    c50_release_vector(Context->trees.raw);
-    c50_release_vector(Context->trees.pruned);
-    Context->trees.winnow.reset();
-    c50_release_vector(Context->rules.sets);
-
-    c50_release_vector(Context->splits.tested_attributes);
-
-    c50_release_vector(Context->splits.gain);
-    c50_release_vector(Context->splits.information);
-    c50_release_vector(Context->splits.thresholds);
-
-    c50_release_vector(Context->splits.estimated_max_gain_ratio);
-
-    c50_release_vector(Context->splits.bell_numbers);
-    c50_release_vector(Context->splits.subsets);
-    c50_release_vector(Context->splits.subset_counts);
-
-    c50_release_vector(Context->splits.discrete_attributes);
-    c50_release_vector(Context->splits.discrete_frequencies);
-
-    c50_release_vector(Context->training.class_frequencies);
-    c50_release_vector(Context->splits.possible_cuts);
-
-    Context->training.environment.reset();
-
-    c50_release_vector(Context->splits.waiting_attributes);
-}
-
-
-
 /*************************************************************************/
 /*									 */
 /*	Set threshold on minimum gain as follows:			 */

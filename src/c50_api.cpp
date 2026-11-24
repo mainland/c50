@@ -26,19 +26,6 @@ c50::exception::exception(error_code code, const std::string &message)
     : std::runtime_error(message), code_(code) {}
 c50::error_code c50::exception::code() const noexcept { return code_; }
 
-c50::detail::context_state::~context_state()
-{
-    /* Each operation cleans up after itself, which leaves this a no-op. An
-     * operation that stopped before its cleanup could run, or whose cleanup
-     * failed, leaves its allocations for this call. A destructor must not
-     * throw, so a failure here ends the release and leaks what remains. */
-    try {
-        Cleanup(this);
-    } catch (...) {
-    }
-    c50_clear_prediction_state(this);
-}
-
 namespace c50::core {
 
 std::unique_ptr<c50_context> c50_make_context()
@@ -51,14 +38,11 @@ std::unique_ptr<c50_context> c50_make_context()
     snprintf(context->schema.other_attribute_value_name,
              sizeof(context->schema.other_attribute_value_name),
              "%s", "<other>");
-    context->cases.max_case = -1;
-    context->costs.unit_weights = 1;
     context->options.trials = 1;
     context->options.folds = 10;
     context->options.global_pruning = 1;
     context->options.minimum_cases = 2;
     context->options.confidence_factor = 0.25f;
-    context->splits.sample_fraction = 1;
     context->io.file_stem = "undefined";
     context->io.option_index = 1;
     return context;

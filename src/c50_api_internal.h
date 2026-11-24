@@ -39,13 +39,16 @@ typedef double c50_continuous_value;
 typedef float c50_continuous_value;
 #endif
 
-/* Base of the context's state records. They hold raw pointers that the
- * context owns, so copying one would duplicate that ownership. */
+/* Base of the context's state records. They own their storage, so copying one
+ * would duplicate it, but assigning a default record resets a phase, which is
+ * how Cleanup ends an operation. */
 struct c50_state_record
 {
     c50_state_record() = default;
     c50_state_record(const c50_state_record &) = delete;
     c50_state_record &operator=(const c50_state_record &) = delete;
+    c50_state_record(c50_state_record &&) = default;
+    c50_state_record &operator=(c50_state_record &&) = default;
 };
 
 /* One element of a defined attribute's reverse polish expression. The operand
@@ -185,7 +188,8 @@ struct c50_case_state : c50_state_record
 {
     std::vector<_attribute_value *> records;
     std::vector<_attribute_value *> saved_records;
-    int max_case = 0;
+    /* The index of the last case, or -1 when there are none. */
+    int max_case = -1;
     std::vector<c50_case_block> memory_blocks;
     int block_size = 0;
     std::vector<unsigned char> some_missing;
@@ -239,7 +243,7 @@ struct c50_cost_state : c50_state_record
     /* Case weight multipliers of the two classes of a binary problem, indexed
      * from 1. Empty unless cost weighting is in use. */
     std::vector<float> weight_multipliers;
-    unsigned char unit_weights = 0;
+    unsigned char unit_weights = 1;
     unsigned char weighted = 0;
 
     bool has_costs() const noexcept { return !matrix.empty(); }
@@ -321,7 +325,7 @@ struct c50_split_state : c50_state_record
     /* Bell numbers, row n holding entries 1 to n. Empty unless subset splits
      * are in use. */
     std::vector<std::vector<double>> bell_numbers;
-    float sample_fraction = 0;
+    float sample_fraction = 1;
     /* Candidate cuts of each continuous attribute. Empty unless building
      * rules, so emptiness means that cuts are not counted. */
     std::vector<int> possible_cuts;
@@ -530,12 +534,10 @@ struct c50::detail::model_access
 
 struct c50::detail::context_state
 {
-    context_state() = default;
-    /* Releases everything that an interrupted operation left allocated. */
-    ~context_state();
-    context_state(const context_state &) = delete;
-    context_state &operator=(const context_state &) = delete;
-
+    /* The context owns everything that it holds, so its members release it and
+     * no constructor or destructor is declared. An operation that stops before
+     * its cleanup runs leaves the release to them. The context is not
+     * copyable, because its state records are not. */
     std::optional<c50::error_code> error;
     std::string error_message;
     int operation_active = 0;
@@ -634,8 +636,10 @@ struct c50_set_vector_deleter
     void operator()(unsigned char **Vector) const noexcept;
 };
 
-/* Release every allocation that the context still holds. Cleanup, defined in
- * utility.cpp, frees what operations leave behind and is safe to repeat. */
+/* End an operation: close its progress file and classifier output, ignoring
+ * any close error, and reset the state of each phase to that of a new context.
+ * The schema releases its storage and keeps its counts. Options and reusable
+ * buffers stay. Cleanup is safe to repeat. */
 void Cleanup(c50_context *Context);
 void c50_clear_prediction_state(c50_context *context);
 std::unique_ptr<c50_context> c50_make_context();
