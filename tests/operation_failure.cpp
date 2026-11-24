@@ -47,7 +47,7 @@ static void leave_allocations(c50_context *context, void *)
     context->evaluation.utility_errors.resize(16);
     context->cross_validation.results.resize(4);
     context->pruning.minimum_cost_subtrees.resize(16);
-    context->class_sum = static_cast<float *>(malloc(16 * sizeof(float)));
+    context->class_sum.resize(16);
     context->ignored_values.resize(16);
 }
 int main()
