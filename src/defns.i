@@ -50,6 +50,8 @@
 #include <stdlib.h>
 #include <time.h>
 #include <ctype.h>
+#include <string>
+#include <vector>
 #include <limits.h>
 #include <float.h>
 
@@ -500,7 +502,8 @@ void	    EnsureDynamicValueSpace(c50_context *Context, Attribute Att,
 				    DiscrValue Value);
 Boolean	    AppendDynamicValue(c50_context *Context, Attribute Att,
 			       const char *Name, DiscrValue &Value);
-int	    Which(String Val, String *List, int First, int Last);
+int	    Which(const char *Val, const std::vector<std::string> &List,
+		  int First, int Last);
 void	    ListAttsUsed(c50_context *Context);
 void	    FreeNames(c50_context *Context);
 int	    InChar(c50_context *Context, c50_input *f);

@@ -138,7 +138,7 @@ void WinnowAtts(c50_context *Context)
 	    {
 		Context->training.attribute_importance[Att] = 1;
 		Context->schema.special_status[Att] ^= SKIP;
-		Verbosity(1, c50_diagnostic_printf(Context->io.output, "  re-including %s\n", Context->schema.attribute_names[Att]))
+		Verbosity(1, c50_diagnostic_printf(Context->io.output, "  re-including %s\n", Context->schema.attribute_names[Att].c_str()))
 	    }
 	}
 
@@ -194,17 +194,17 @@ void WinnowAtts(c50_context *Context)
 		{
 		    c50_diagnostic_printf(Context->io.output, "%7d%%  %s\n",
 			    (int) (Percentage + 0.5),
-			    Context->schema.attribute_names[Best]);
+			    Context->schema.attribute_names[Best].c_str());
 		}
 		else
 		{
 		    c50_diagnostic_printf(Context->io.output, "%7s%%  %s\n", "inf",
-			    Context->schema.attribute_names[Best]);
+			    Context->schema.attribute_names[Best].c_str());
 		}
 	    }
 	    else
 	    {
-		c50_diagnostic_printf(Context->io.output, "     <1%%  %s\n", Context->schema.attribute_names[Best]);
+		c50_diagnostic_printf(Context->io.output, "     <1%%  %s\n", Context->schema.attribute_names[Best].c_str());
 	    }
 	    Context->training.attribute_importance[Best] = 0;
 	}
@@ -319,7 +319,7 @@ float TrialTreeCost(c50_context *Context, Boolean FirstTime)
 		Verbosity(1,
 		    if ( Att != Context->schema.class_attribute && ! Skip(Att) )
 		    {
-			c50_diagnostic_printf(Context->io.output, "  %s not used\n", Context->schema.attribute_names[Att]);
+			c50_diagnostic_printf(Context->io.output, "  %s not used\n", Context->schema.attribute_names[Att].c_str());
 		    })
 
 		if ( Context->training.split_attributes[Att] )
@@ -342,7 +342,7 @@ float TrialTreeCost(c50_context *Context, Boolean FirstTime)
 		  Cost > 0 ? std::numeric_limits<float>::infinity() : 1 );
 	    Verbosity(1,
 		c50_diagnostic_printf(Context->io.output, "  error cost without %s = %g%s\n",
-			    Context->schema.attribute_names[Att], Cost,
+			    Context->schema.attribute_names[Att].c_str(), Cost,
 			    ( Cost < Base ? " - excluded" : "" )))
 
 	    Context->schema.special_status[Att] ^= SKIP;

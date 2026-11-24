@@ -222,7 +222,7 @@ void EstimateErrs(c50_context *Context, Tree T, CaseNo Fp, CaseNo Lp,
 	    {
 		LocalVerbosity(3,
 		    Intab(Sh);
-		    c50_diagnostic_printf(Context->io.output, "%s (%.2f:%.2f/%.2f)\n", Context->schema.class_names[T->Leaf],
+		    c50_diagnostic_printf(Context->io.output, "%s (%.2f:%.2f/%.2f)\n", Context->schema.class_name(T->Leaf),
 			    T->Cases, LeafErrs, T->Errors))
 	    }
 	}
@@ -372,7 +372,7 @@ void EstimateErrs(c50_context *Context, Tree T, CaseNo Fp, CaseNo Lp,
     LocalVerbosity(2,
 	Intab(Sh);
 	c50_diagnostic_printf(Context->io.output, "%s:  [%d%%  N=%.2f  tree=%.2f  leaf=%.2f+%.2f",
-		Context->schema.attribute_names[T->Tested],
+		Context->schema.attribute_names[T->Tested].c_str(),
 		(int) ((TreeErrs * 100) / (T->Cases + 0.001)),
 		T->Cases, TreeErrs, LeafErrs, ExtraLeafErrs);
 	if ( BestBr )
@@ -397,7 +397,7 @@ void EstimateErrs(c50_context *Context, Tree T, CaseNo Fp, CaseNo Lp,
     {
 	LocalVerbosity(2,
 	    Intab(Sh);
-	    c50_diagnostic_printf(Context->io.output, "Replaced with leaf %s\n", Context->schema.class_names[T->Leaf]))
+	    c50_diagnostic_printf(Context->io.output, "Replaced with leaf %s\n", Context->schema.class_name(T->Leaf)))
 
 	UnSprout(T);
 	T->Errors = LeafErrs + ExtraLeafErrs;

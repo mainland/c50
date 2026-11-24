@@ -50,6 +50,47 @@ namespace c50::core {
 
 static constexpr DiscrValue DynamicValueChunk = 100;
 
+/* Give each vector indexed by attribute a slot for attribute number
+   max_attribute. The new slots are empty, unset, and zero. */
+
+static void GrowAttributes(c50_context *Context)
+{
+    c50_schema_state &Schema = Context->schema;
+    const size_t Size = static_cast<size_t>(Schema.max_attribute) + 1;
+
+    c50_resize_vector(Context, Schema.attribute_names, Size);
+    c50_resize_vector(Context, Schema.attribute_value_names, Size);
+    c50_resize_vector(Context, Schema.max_attribute_value, Size);
+    c50_resize_vector(Context, Schema.dynamic_value_bound, Size);
+    c50_resize_vector(Context, Schema.special_status, Size);
+}
+
+const char *c50_schema_state::value_name(int a, int v) const
+{
+    const int Max = max_attribute_value[a];
+    const auto &Names = attribute_value_names[a];
+
+    const bool Named = ( v >= 1 && v <= Max ) ||
+		       ( v == Max + 1 && ( special_status[a] & DISCRETE ) &&
+			 Max >= 2 );
+    if ( ! Named || static_cast<size_t>(v) >= Names.size() ) return nullptr;
+    return Names[v].c_str();
+}
+
+/* Append a value name to a discrete attribute and count it. */
+
+static void AppendValueName(c50_context *Context, Attribute Att,
+			    const char *Name)
+{
+    c50_schema_state &Schema = Context->schema;
+    auto &Names = Schema.attribute_value_names[Att];
+    const size_t Value = static_cast<size_t>(Schema.max_attribute_value[Att]) + 1;
+
+    if ( Names.size() < Value + 1 ) c50_resize_vector(Context, Names, Value + 1);
+    Names[Value] = c50_make_string(Context, Name);
+    Schema.max_attribute_value[Att] = static_cast<DiscrValue>(Value);
+}
+
 /*************************************************************************/
 /*									 */
 /*	Read a name from file f into string s, setting the delimiter.	 */
@@ -168,7 +209,8 @@ Boolean ReadNameInput(c50_context *Context, c50_input *f, String s, int n,
 /*									 */
 /*	Read names of classes, attributes and legal attribute values.	 */
 /*	On completion, names are stored in:				 */
-/*	  Context->schema.class_names	-	class names				 */
+/*	  Context->schema.class_name(c)	-	class names		 */
+/*					(see c50_schema_state)		 */
 /*	  Context->schema.attribute_names	-	attribute names				 */
 /*	  Context->schema.attribute_value_names	-	attribute value names			 */
 /*	with:								 */
@@ -188,7 +230,7 @@ void GetNames(c50_context *Context, c50_input *Nf)
 /*   --------  */
 {
     char	Buffer[1000]="", *EndBuff;
-    int		AttCeiling=100, ClassCeiling=100;
+    int		AttCeiling=100;
     Attribute	Att;
     ClassNo	c;
 
@@ -203,7 +245,9 @@ void GetNames(c50_context *Context, c50_input *Nf)
     Context->line_buffer_position = 0;
 
     Context->schema.max_attribute = 0;
-    Context->schema.owned_class_names = 0;
+    Context->schema.class_names_from_attribute = false;
+    Context->schema.own_class_names.clear();
+    Context->schema.class_thresholds.clear();
     Context->schema.max_class = Context->schema.class_attribute = Context->schema.label_attribute = Context->schema.case_weight_attribute = 0;
 
     /*  Get class names from names file.  This entry can be:
@@ -212,18 +256,15 @@ void GetNames(c50_context *Context, c50_input *Nf)
 	- the name of a continuous attribute followed by a colon and
 	  a comma-separated list of thresholds used to segment it  */
 
-    Context->schema.class_names = AllocZero(ClassCeiling, String);
+    c50_resize_vector(Context, Context->schema.own_class_names, 1);
     do
     {
 	ReadNameInput(Context, Nf, Buffer, 1000, ':');
 
-	if ( Context->schema.max_class + 1 >= ClassCeiling)
-	{
-	    ClassCeiling += 100;
-	    Realloc(Context->schema.class_names, ClassCeiling, String);
-	}
-        Context->schema.class_names[Context->schema.max_class + 1] = Pstrdup(Context, Buffer);
-        Context->schema.owned_class_names = ++Context->schema.max_class;
+	c50_resize_vector(Context, Context->schema.own_class_names,
+			  static_cast<size_t>(Context->schema.max_class) + 2);
+        Context->schema.own_class_names[Context->schema.max_class + 1] = c50_make_string(Context, Buffer);
+        ++Context->schema.max_class;
     }
     while ( Context->delimiter == ',' );
 
@@ -231,18 +272,16 @@ void GetNames(c50_context *Context, c50_input *Nf)
     {
 	/*  Thresholds for continuous class attribute  */
 
-	Context->schema.class_thresholds = Alloc(ClassCeiling, ContValue);
+	c50_resize_vector(Context, Context->schema.class_thresholds, 1);
 	Context->schema.max_class = 0;
 
 	do
 	{
 	    ReadNameInput(Context, Nf, Buffer, 1000, ':');
 
-	    if ( ++Context->schema.max_class >= ClassCeiling)
-	    {
-		ClassCeiling += 100;
-		Realloc(Context->schema.class_thresholds, ClassCeiling, ContValue);
-	    }
+	    ++Context->schema.max_class;
+	    c50_resize_vector(Context, Context->schema.class_thresholds,
+			      static_cast<size_t>(Context->schema.max_class) + 1);
 
 	    Context->schema.class_thresholds[Context->schema.max_class] = strtod(Buffer, &EndBuff);
 	    if ( EndBuff == Buffer || *EndBuff != '\0' ||
@@ -262,14 +301,11 @@ void GetNames(c50_context *Context, c50_input *Nf)
 
     /*  Get attribute and attribute value names from names file  */
 
-    Context->schema.attribute_names	  = AllocZero(AttCeiling, String);
-    Context->schema.max_attribute_value	  = AllocZero(AttCeiling, DiscrValue);
-    Context->schema.attribute_value_names	  = AllocZero(AttCeiling, String *);
-    Context->schema.special_status = AllocZero(AttCeiling, char);
     Context->schema.attribute_definitions	  = AllocZero(AttCeiling, Definition);
     Context->schema.attribute_definition_uses	  = AllocZero(AttCeiling, Attribute *);
 
     Context->schema.max_attribute = 0;
+    GrowAttributes(Context);
     while ( ReadNameInput(Context, Nf, Buffer, 1000, ':') )
     {
 	if ( Context->delimiter != ':' && Context->delimiter != '=' )
@@ -321,26 +357,19 @@ void GetNames(c50_context *Context, c50_input *Nf)
 	if ( Context->schema.max_attribute + 1 >= AttCeiling )
 	{
 	    AttCeiling += 100;
-	    Realloc(Context->schema.attribute_names, AttCeiling, String);
-	    Realloc(Context->schema.max_attribute_value, AttCeiling, DiscrValue);
-	    Realloc(Context->schema.attribute_value_names, AttCeiling, String *);
-	    Realloc(Context->schema.special_status, AttCeiling, char);
 	    Realloc(Context->schema.attribute_definitions, AttCeiling, Definition);
 	    Realloc(Context->schema.attribute_definition_uses, AttCeiling, Attribute *);
 	}
 
         ++Context->schema.max_attribute;
-        Context->schema.attribute_names[Context->schema.max_attribute] = Nil;
-        Context->schema.attribute_value_names[Context->schema.max_attribute] = Nil;
-	Context->schema.special_status[Context->schema.max_attribute] = Nil;
+	GrowAttributes(Context);
+        Context->schema.attribute_names[Context->schema.max_attribute] = c50_make_string(Context, Buffer);
 	Context->schema.attribute_definitions[Context->schema.max_attribute]        = Nil;
-	Context->schema.max_attribute_value[Context->schema.max_attribute]     = 0;
 	Context->schema.attribute_definition_uses[Context->schema.max_attribute]    = Nil;
-        Context->schema.attribute_names[Context->schema.max_attribute] = Pstrdup(Context, Buffer);
 
 	if ( Context->delimiter == '=' )
 	{
-	    if ( Context->schema.max_class == 1 && ! strcmp(Context->schema.class_names[1], Context->schema.attribute_names[Context->schema.max_attribute]) )
+	    if ( Context->schema.max_class == 1 && Context->schema.own_class_names[1] == Context->schema.attribute_names[Context->schema.max_attribute] )
 	    {
 		ErrorContext(Context, BADDEF3, Nil, Nil);
 	    }
@@ -355,7 +384,7 @@ void GetNames(c50_context *Context, c50_input *Nf)
 
 	/*  Check for case weight attribute, which must be type continuous  */
 
-	if (  ! strcmp(Context->schema.attribute_names[Context->schema.max_attribute], "case weight") )
+	if (  Context->schema.attribute_names[Context->schema.max_attribute] == "case weight" )
 	{
 	    Context->schema.case_weight_attribute = Context->schema.max_attribute;
 
@@ -368,72 +397,72 @@ void GetNames(c50_context *Context, c50_input *Nf)
 
     /*  Check whether class is one of the attributes  */
 
-    if ( Context->schema.max_class == 1 || Context->schema.class_thresholds )
+    if ( Context->schema.max_class == 1 || Context->schema.thresholded_class() )
     {
 	/*  Class attribute must be present and must be either
 	    a discrete attribute or a thresholded continuous attribute  */
 
-	Context->schema.class_attribute = Which(Context->schema.class_names[1], Context->schema.attribute_names, 1, Context->schema.max_attribute);
+	const std::string TargetName = Context->schema.own_class_names[1];
+
+	Context->schema.class_attribute = Which(TargetName.c_str(), Context->schema.attribute_names, 1, Context->schema.max_attribute);
 
 	if ( Context->schema.class_attribute <= 0 || Exclude(Context->schema.class_attribute) )
 	{
-	    Error(Context, NOTARGET, Context->schema.class_names[1], "");
+	    Error(Context, NOTARGET, TargetName.c_str(), "");
 	}
 	else
-	if ( Context->schema.class_thresholds &&
+	if ( Context->schema.thresholded_class() &&
 	     ( ! Continuous(Context->schema.class_attribute) ||
 	       StatBit(Context->schema.class_attribute, DATEVAL|STIMEVAL|TSTMPVAL) ) )
 	{
-	    Error(Context, BADCTARGET, Context->schema.class_names[1], "");
+	    Error(Context, BADCTARGET, TargetName.c_str(), "");
 	}
 	else
-	if ( ! Context->schema.class_thresholds &&
+	if ( ! Context->schema.thresholded_class() &&
 	     ( Continuous(Context->schema.class_attribute) || StatBit(Context->schema.class_attribute, DISCRETE) ) )
 	{
-	    Error(Context, BADDTARGET, Context->schema.class_names[1], "");
+	    Error(Context, BADDTARGET, TargetName.c_str(), "");
 	}
 
-        FreeVector((void **) Context->schema.class_names, 1, Context->schema.owned_class_names);
-        Context->schema.class_names = Nil;
-        Context->schema.owned_class_names = 0;
+        Context->schema.own_class_names.clear();
 
-	if ( ! Context->schema.class_thresholds )
+	if ( ! Context->schema.thresholded_class() )
 	{
+	    /*  The class names are the class attribute's value names,
+		read through the attribute  */
+
 	    Context->schema.max_class  = Context->schema.max_attribute_value[Context->schema.class_attribute];
-	    Context->schema.class_names = Context->schema.attribute_value_names[Context->schema.class_attribute];
-            Context->schema.owned_class_names = Context->schema.max_class;
+	    Context->schema.class_names_from_attribute = true;
 	}
 	else
 	{
 	    /*  Set up class names as segments of continuous target att  */
 
 	    Context->schema.max_class++;
-            Context->schema.class_names = AllocZero(Context->schema.max_class+1, String);
+            c50_resize_vector(Context, Context->schema.own_class_names,
+			      static_cast<size_t>(Context->schema.max_class) + 1);
 
             if (snprintf(Buffer, sizeof(Buffer), "%s <= %g",
-                         Context->schema.attribute_names[Context->schema.class_attribute],
+                         Context->schema.attribute_names[Context->schema.class_attribute].c_str(),
                          Context->schema.class_thresholds[1]) >= (int) sizeof(Buffer))
                 Error(Context, LONGNAME, "", "");
-	    Context->schema.class_names[1] = Pstrdup(Context, Buffer);
-            Context->schema.owned_class_names = 1;
+	    Context->schema.own_class_names[1] = c50_make_string(Context, Buffer);
 
 	    ForEach(c, 2, Context->schema.max_class-1)
 	    {
                 if (snprintf(Buffer, sizeof(Buffer), "%g < %s <= %g",
                              Context->schema.class_thresholds[c-1],
-                             Context->schema.attribute_names[Context->schema.class_attribute],
+                             Context->schema.attribute_names[Context->schema.class_attribute].c_str(),
                              Context->schema.class_thresholds[c]) >= (int) sizeof(Buffer))
                     Error(Context, LONGNAME, "", "");
-		Context->schema.class_names[c] = Pstrdup(Context, Buffer);
-                Context->schema.owned_class_names = c;
+		Context->schema.own_class_names[c] = c50_make_string(Context, Buffer);
 	    }
 
             if (snprintf(Buffer, sizeof(Buffer), "%s > %g",
-                         Context->schema.attribute_names[Context->schema.class_attribute],
+                         Context->schema.attribute_names[Context->schema.class_attribute].c_str(),
                          Context->schema.class_thresholds[Context->schema.max_class-1]) >= (int) sizeof(Buffer))
                 Error(Context, LONGNAME, "", "");
-	    Context->schema.class_names[Context->schema.max_class] = Pstrdup(Context, Buffer);
-            Context->schema.owned_class_names = Context->schema.max_class;
+	    Context->schema.own_class_names[Context->schema.max_class] = c50_make_string(Context, Buffer);
 	}
     }
 
@@ -452,8 +481,6 @@ void GetNames(c50_context *Context, c50_input *Nf)
 	}
     }
 
-    Context->schema.class_names[0] = Context->schema.unknown_class_name;
-
     if ( Context->io.error_count > 0 ) Goodbye(1);
 }
 
@@ -471,7 +498,7 @@ void ExplicitAtt(c50_context *Context, c50_input *Nf)
 {
     char	Buffer[1000]="", *p;
     DiscrValue	v;
-    int		ValCeiling=100, BaseYear;
+    int		BaseYear;
     time_t	clock;
     struct tm	Now;
 
@@ -479,7 +506,7 @@ void ExplicitAtt(c50_context *Context, c50_input *Nf)
 
     if ( ! ( ReadNameInput(Context, Nf, Buffer, 1000, ':') ) )
     {
-	Error(Context, EOFINATT, Context->schema.attribute_names[Context->schema.max_attribute], "");
+	Error(Context, EOFINATT, Context->schema.attribute_names[Context->schema.max_attribute].c_str(), "");
     }
 
     Context->schema.max_attribute_value[Context->schema.max_attribute] = 0;
@@ -538,16 +565,17 @@ void ExplicitAtt(c50_context *Context, c50_input *Nf)
             if (errno == ERANGE || end == &Buffer[8] || *end ||
                 capacity < 2 || capacity > INT_MAX - 3)
             {
-                Error(Context, BADDISCRETE, Context->schema.attribute_names[Context->schema.max_attribute], "");
+                Error(Context, BADDISCRETE, Context->schema.attribute_names[Context->schema.max_attribute].c_str(), "");
                 Goodbye(1);
             }
             v = static_cast<DiscrValue>(capacity);
 
             const DiscrValue allocation =
                 v + 3 < DynamicValueChunk ? v + 3 : DynamicValueChunk;
-            Context->schema.attribute_value_names[Context->schema.max_attribute] = Alloc(allocation, String);
-            Context->schema.attribute_value_names[Context->schema.max_attribute][0] = (String) (intptr_t) (v+1);
-            Context->schema.attribute_value_names[Context->schema.max_attribute][(Context->schema.max_attribute_value[Context->schema.max_attribute]=1)] = Pstrdup(Context, "N/A");
+            Context->schema.attribute_value_names[Context->schema.max_attribute] =
+                c50_make_vector<std::string>(Context, static_cast<size_t>(allocation));
+            Context->schema.dynamic_value_bound[Context->schema.max_attribute] = v+1;
+            AppendValueName(Context, Context->schema.max_attribute, "N/A");
 	}
 	else
 	if ( ! strcmp(Buffer, "ignore") )
@@ -564,20 +592,21 @@ void ExplicitAtt(c50_context *Context, c50_input *Nf)
 	{
 	    /*  Cannot have only one discrete value for an attribute  */
 
-	    Error(Context, SINGLEATTVAL, Context->schema.attribute_names[Context->schema.max_attribute], Buffer);
+	    Error(Context, SINGLEATTVAL, Context->schema.attribute_names[Context->schema.max_attribute].c_str(), Buffer);
 	}
     }
     else
     {
 	/*  Discrete attribute with explicit values  */
 
-	Context->schema.attribute_value_names[Context->schema.max_attribute] = AllocZero(ValCeiling, String);
+	Context->schema.attribute_value_names[Context->schema.max_attribute] =
+	    c50_make_vector<std::string>(Context, 1);
 
 	/*  Add "N/A" unless this attribute is the class  */
 
-	if ( Context->schema.max_class > 1 || strcmp(Context->schema.class_names[1], Context->schema.attribute_names[Context->schema.max_attribute]) )
+	if ( Context->schema.max_class > 1 || Context->schema.own_class_names[1] != Context->schema.attribute_names[Context->schema.max_attribute] )
 	{
-	    Context->schema.attribute_value_names[Context->schema.max_attribute][(Context->schema.max_attribute_value[Context->schema.max_attribute]=1)] = Pstrdup(Context, "N/A");
+	    AppendValueName(Context, Context->schema.max_attribute, "N/A");
 	}
 	else
 	{
@@ -598,7 +627,7 @@ void ExplicitAtt(c50_context *Context, c50_input *Nf)
 
 	/*  Record first real explicit value  */
 
-	Context->schema.attribute_value_names[Context->schema.max_attribute][++Context->schema.max_attribute_value[Context->schema.max_attribute]] = Pstrdup(Context, p);
+	AppendValueName(Context, Context->schema.max_attribute, p);
 
 	/*  Record remaining values  */
 
@@ -606,17 +635,10 @@ void ExplicitAtt(c50_context *Context, c50_input *Nf)
 	{
 	    if ( ! ( ReadNameInput(Context, Nf, Buffer, 1000, ':') ) )
 	    {
-		Error(Context, EOFINATT, Context->schema.attribute_names[Context->schema.max_attribute], "");
+		Error(Context, EOFINATT, Context->schema.attribute_names[Context->schema.max_attribute].c_str(), "");
 	    }
 
-	    if ( Context->schema.max_attribute_value[Context->schema.max_attribute] + 1 >= ValCeiling )
-	    {
-		ValCeiling += 100;
-		Realloc(Context->schema.attribute_value_names[Context->schema.max_attribute], ValCeiling, String);
-	    }
-
-            Context->schema.attribute_value_names[Context->schema.max_attribute][Context->schema.max_attribute_value[Context->schema.max_attribute] + 1] = Pstrdup(Context, Buffer);
-            ++Context->schema.max_attribute_value[Context->schema.max_attribute];
+	    AppendValueName(Context, Context->schema.max_attribute, Buffer);
 	}
 	while ( Context->delimiter == ',' );
 
@@ -644,24 +666,15 @@ void EnsureDynamicValueSpace(c50_context *Context, Attribute Att,
 /*   -----------------------  */
 {
     constexpr size_t Chunk = DynamicValueChunk;
-    String *Values = Context->schema.attribute_value_names[Att];
-    const size_t Limit = static_cast<size_t>(
-        reinterpret_cast<intptr_t>(Values[0]));
-    const size_t FullSize = Limit + 2;
+    auto &Names = Context->schema.attribute_value_names[Att];
+    const size_t FullSize = static_cast<size_t>(
+        Context->schema.dynamic_value_bound[Att]) + 2;
     const size_t Required = static_cast<size_t>(Value) + 2;
 
-    if ( FullSize <= Chunk ) return;
+    if ( Required <= Names.size() || Names.size() >= FullSize ) return;
 
-    const size_t Used = static_cast<size_t>(
-        Context->schema.max_attribute_value[Att]) + 2;
-    size_t Allocated = ((Used + Chunk - 1) / Chunk) * Chunk;
-    if ( Allocated < Chunk ) Allocated = Chunk;
-    if ( Required <= Allocated || Allocated >= FullSize ) return;
-
-    const size_t NewSize =
-        Allocated + Chunk < FullSize ? Allocated + Chunk : FullSize;
-    Context->schema.attribute_value_names[Att] = static_cast<String *>(
-        Prealloc(Context, Values, NewSize * sizeof(String)));
+    const size_t Rounded = ((Required + Chunk - 1) / Chunk) * Chunk;
+    c50_resize_vector(Context, Names, Rounded < FullSize ? Rounded : FullSize);
 }
 
 
@@ -676,17 +689,16 @@ Boolean AppendDynamicValue(c50_context *Context, Attribute Att,
 
     auto &Schema = Context->schema;
 
-    if ( Schema.max_attribute_value[Att] >=
-         (intptr_t) Schema.attribute_value_names[Att][0] )
+    if ( Schema.max_attribute_value[Att] >= Schema.dynamic_value_bound[Att] )
     {
         return false;
     }
 
     Value = Schema.max_attribute_value[Att] + 1;
     EnsureDynamicValueSpace(Context, Att, Value);
-    Schema.attribute_value_names[Att][Value] = Pstrdup(Context, Name);
+    Schema.attribute_value_names[Att][Value] = c50_make_string(Context, Name);
     Schema.attribute_value_names[Att][Value+1] =
-        Schema.other_attribute_value_name; /* no free */
+        c50_make_string(Context, Schema.other_attribute_value_name);
     Schema.max_attribute_value[Att] = Value;
     if ( Value > Schema.max_discrete_value ) Schema.max_discrete_value = Value;
     return true;
@@ -701,12 +713,13 @@ Boolean AppendDynamicValue(c50_context *Context, Attribute Att,
 /*************************************************************************/
 
 
-int Which(String Val, String *List, int First, int Last)
+int Which(const char *Val, const std::vector<std::string> &List, int First,
+	  int Last)
 /*  -----  */
 {
     int	n=First;
 
-    while ( n <= Last && strcmp(Val, List[n]) ) n++;
+    while ( n <= Last && List[n] != Val ) n++;
 
     return ( n <= Last ? n : First-1 );
 }
@@ -783,21 +796,7 @@ void FreeNames(c50_context *Context)
     Attribute a, t;
 
 
-    if (Context->schema.attribute_value_names) ForEach(a, 1, Context->schema.max_attribute)
-    {
-	if ( Context->schema.attribute_value_names[a] != Context->schema.class_names )
-	{
-	    FreeVector((void **) Context->schema.attribute_value_names[a], 1, Context->schema.max_attribute_value[a]);
-	}
-    }
-    FreeUnlessNil(Context->schema.attribute_value_names);				Context->schema.attribute_value_names = Nil;
-    FreeUnlessNil(Context->schema.max_attribute_value);				Context->schema.max_attribute_value = Nil;
-    FreeUnlessNil(Context->schema.class_thresholds);				Context->schema.class_thresholds = Nil;
-    FreeVector((void **) Context->schema.attribute_names, 1, Context->schema.max_attribute);		Context->schema.attribute_names = Nil;
-    FreeVector((void **) Context->schema.class_names, 1, Context->schema.owned_class_names);	Context->schema.class_names = Nil;
-
-    FreeUnlessNil(Context->schema.special_status);			Context->schema.special_status = Nil;
-
+    Context->schema.clear_names();
     /*  Definitions (if any)  */
 
     if ( Context->schema.attribute_definitions )

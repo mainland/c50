@@ -60,13 +60,13 @@ void GetMCostsInput(c50_context *Context, c50_input *Cf)
 
     while ( ReadNameInput(Context, Cf, Name, 1000, ':') )
     {
-	if ( ! (Pred = Which(Name, Context->schema.class_names, 1, Context->schema.max_class)) )
+	if ( ! (Pred = Context->schema.find_class(Name)) )
 	{
 	    Error(Context, BADCOSTCLASS, Name, "");
 	}
 
 	if ( ! ReadNameInput(Context, Cf, Name, 1000, ':') ||
-	     ! (Real = Which(Name, Context->schema.class_names, 1, Context->schema.max_class)) )
+	     ! (Real = Context->schema.find_class(Name)) )
 	{
 	    Error(Context, BADCOSTCLASS, Name, "");
 	}

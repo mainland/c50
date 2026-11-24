@@ -123,7 +123,7 @@ typedef  union  _xstack_elt
          {
             DiscrValue  _discr_val;
             ContValue   _cont_val;
-            String      _string_val;
+            const char  *_string_val;
          }
 	 XStackElt;
 
@@ -196,10 +196,10 @@ void ImplicitAtt(c50_context *Context, c50_input *Nf)
 	}
 	else
 	if ( Context->implicit_state->definition_position == 1 && DefOp(Context->schema.attribute_definitions[Context->schema.max_attribute][0]) == OP_ATT &&
-	     strcmp(Context->schema.attribute_names[Context->schema.max_attribute], "case weight") )
+	     Context->schema.attribute_names[Context->schema.max_attribute] != "case weight" )
 	{
 	    ErrorContext(Context, SAMEATT,
-		  Context->schema.attribute_names[ (Attribute) (intptr_t) DefSVal(Context->schema.attribute_definitions[Context->schema.max_attribute][0]) ],
+		  Context->schema.attribute_names[ (Attribute) (intptr_t) DefSVal(Context->schema.attribute_definitions[Context->schema.max_attribute][0]) ].c_str(),
 		  Nil);
 	}
 
@@ -208,10 +208,11 @@ void ImplicitAtt(c50_context *Context, c50_input *Nf)
 	    /*  Defined attributes should never have a value N/A  */
 
 	    Context->schema.max_attribute_value[Context->schema.max_attribute] = 3;
-	    Context->schema.attribute_value_names[Context->schema.max_attribute] = AllocZero(4, String);
-	    Context->schema.attribute_value_names[Context->schema.max_attribute][1] = Pstrdup(Context, "??");
-	    Context->schema.attribute_value_names[Context->schema.max_attribute][2] = Pstrdup(Context, "t");
-	    Context->schema.attribute_value_names[Context->schema.max_attribute][3] = Pstrdup(Context, "f");
+	    auto &Names = Context->schema.attribute_value_names[Context->schema.max_attribute];
+	    Names = c50_make_vector<std::string>(Context, 4);
+	    Names[1] = c50_make_string(Context, "??");
+	    Names[2] = c50_make_string(Context, "t");
+	    Names[3] = c50_make_string(Context, "f");
 	}
 	else
 	{
@@ -551,7 +552,7 @@ Boolean Atom(c50_context *Context)
     else
     if ( (Att = FindAttName(Context)) )
     {
-	Context->implicit_state->buffer_position += strlen(Context->schema.attribute_names[Att]);
+	Context->implicit_state->buffer_position += Context->schema.attribute_names[Att].size();
 
 	Dump(Context, OP_ATT, 0, (String) (intptr_t) Att, Fi);
     }
@@ -722,18 +723,18 @@ Attribute FindAttName(c50_context *Context)
 
     ForEach(Att, 1, Context->schema.max_attribute-1)
     {
-	if ( ! Exclude(Att) && Find(Context, Context->schema.attribute_names[Att]) )
+	if ( ! Exclude(Att) && Find(Context, Context->schema.attribute_names[Att].c_str()) )
 	{
 	    if ( ! LongestAtt ||
-		 strlen(Context->schema.attribute_names[Att]) > strlen(Context->schema.attribute_names[LongestAtt]) )
+		 Context->schema.attribute_names[Att].size() > Context->schema.attribute_names[LongestAtt].size() )
 	    {
 		LongestAtt = Att;
 	    }
 	}
     }
 
-    if ( LongestAtt && ( Context->schema.max_class == 1 || Context->schema.class_thresholds ) &&
-	 ! strcmp(Context->schema.class_names[1], Context->schema.attribute_names[LongestAtt]) )
+    if ( LongestAtt && ( Context->schema.max_class == 1 || Context->schema.thresholded_class() ) &&
+	 Context->schema.own_class_names[1] == Context->schema.attribute_names[LongestAtt] )
     {
 	ErrorContext(Context, BADDEF4, Nil, Nil);
     }
@@ -1078,7 +1079,7 @@ AttValue EvaluateDef(c50_context *Context, Definition D, DataRec Case)
     XStack.reserve(MaxExpressionDepth);
     int		XSN=0, DN, bv1, bv2;
     double	cv1, cv2, Mult;
-    String	sv1, sv2;
+    const char	*sv1, *sv2;
     Attribute	Att;
     DefElt	DElt;
     AttValue	ReturnVal;
@@ -1098,7 +1099,7 @@ AttValue EvaluateDef(c50_context *Context, Definition D, DataRec Case)
 		    {
 			StackPush(XStack, XSN).sval =
 			    ( Unknown(Case, Att) && ! NotApplic(Context, Case, Att) ? 0 :
-			      Context->schema.attribute_value_names[Att][XDVal(Case, Att)] );
+			      Context->schema.value_name(Att, XDVal(Case, Att)) );
 		    }
 		    break;
 

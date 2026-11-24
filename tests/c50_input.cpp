@@ -168,11 +168,11 @@ int main(int argc, char *argv[])
     c50_input_init_memory(&input, names, sizeof(names) - 1);
     GetNames(context, &input);
     if ( context->schema.max_class != 2 || context->schema.max_attribute != 2 ) return 1;
-    if ( strcmp(context->schema.class_names[1], "low") || strcmp(context->schema.class_names[2], "high") )
+    if ( strcmp(context->schema.class_name(1), "low") || strcmp(context->schema.class_name(2), "high") )
     {
         return 1;
     }
-    if ( strcmp(context->schema.attribute_names[1], "signal") || strcmp(context->schema.attribute_names[2], "group") )
+    if ( context->schema.attribute_names[1] != "signal" || context->schema.attribute_names[2] != "group" )
     {
         return 1;
     }

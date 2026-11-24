@@ -8,6 +8,7 @@
 #include <memory>
 #include <new>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace c50::detail {
@@ -86,6 +87,21 @@ void c50_resize_vector(c50_context *context, std::vector<T> &vector,
         vector.resize(count);
         return 0;
     });
+}
+
+/* A copy of text, with a failure to allocate it reported as for a vector. */
+inline std::string c50_make_string(c50_context *context, const char *text)
+{
+    return c50_allocate_or_report(context, [text] {
+        return std::string(text);
+    });
+}
+
+/* Free the storage of vector, which clear() alone keeps. */
+template<class T>
+void c50_release_vector(std::vector<T> &vector) noexcept
+{
+    std::vector<T>().swap(vector);
 }
 
 /* A table of rows vectors of columns value-initialized elements each. The

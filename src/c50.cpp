@@ -324,7 +324,7 @@ void Run(c50_context *Context, void *UserData)
 
     if ( Context->schema.class_attribute )
     {
-	c50_diagnostic_printf(Context->io.output, T_ClassVar, Context->schema.attribute_names[Context->schema.class_attribute]);
+	c50_diagnostic_printf(Context->io.output, T_ClassVar, Context->schema.attribute_names[Context->schema.class_attribute].c_str());
     }
 
     NotifyStage(Context, READDATA);
@@ -377,7 +377,7 @@ void Run(c50_context *Context, void *UserData)
 		 Att != Context->schema.case_weight_attribute &&
 		 ( StatBit(Att, SKIP) > 0 ) == ( Context->io.attribute_exclusions == -1 ) )
 	    {
-		c50_diagnostic_printf(Context->io.output, "    %s\n", Context->schema.attribute_names[Att]);
+		c50_diagnostic_printf(Context->io.output, "    %s\n", Context->schema.attribute_names[Att].c_str());
 	    }
 	}
     }

@@ -397,7 +397,7 @@ void PruneRule(c50_context *Context, Condition Cond[])
 
     /*  Find conditions to delete  */
 
-    Verbosity(1, c50_diagnostic_printf(Context->io.output, "\n  Pruning rule for %s", Context->schema.class_names[Context->rule_build.target_class]))
+    Verbosity(1, c50_diagnostic_printf(Context->io.output, "\n  Pruning rule for %s", Context->schema.class_name(Context->rule_build.target_class)))
 
     while (true )
     {
