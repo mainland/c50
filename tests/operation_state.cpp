@@ -464,6 +464,111 @@ static void rule_selection_follows_each_training()
     }
 }
 
+/* What a model predicts for data: for each case, the class, the confidence,
+   and the score of every class. */
+static std::vector<double> prediction_values(const c50::predictions &result)
+{
+    std::vector<double> values;
+    for (std::size_t row = 0; row < result.size(); ++row) {
+        values.push_back(static_cast<double>(result.class_index(row)));
+        values.push_back(result.confidence(row));
+        for (std::size_t index = 0; index < result.class_count(); ++index)
+            values.push_back(result.score(row, index));
+    }
+    return values;
+}
+
+/* The scores, votes, and active rules of one prediction must not reach the
+   next on the same context, whatever model that is.  Problems of two and
+   four classes, each with a tree, a ruleset, and boosted ensembles of both,
+   train, load, and predict in turn on one context, through the model, a
+   loaded copy, and a prepared predictor, and each must give what a fresh
+   context gives. */
+static void prediction_state_follows_each_model()
+{
+    struct problem {
+        std::string names;
+        std::string data;
+        int classes;
+    };
+    std::string two, four;
+    for (int row = 0; row < 200; ++row) {
+        const int size = (row * 7) % 53;
+        const int color = row % 6;
+        two += std::to_string(size) + ", " + std::string(1, 'a' + color) +
+               (((color % 4 == 1 || size > 40) != (row % 11 == 0)) ? ", yes\n"
+                                                                    : ", no\n");
+        const int label = (size / 14 + (row % 13 == 0 ? 1 : 0)) % 4;
+        four += std::to_string(size) + ", " + std::string(1, 'a' + color) +
+                ", " + std::string(1, 'w' + label) + "\n";
+    }
+    const problem problems[] = {
+        {"no, yes.\nsize: continuous.\ncolor: a, b, c, d, e, f.\n", two, 2},
+        {"w, x, y, z.\nsize: continuous.\ncolor: a, b, c, d, e, f.\n", four, 4},
+    };
+    c50::options plain;
+    c50::options boosted;
+    boosted.trials = 4;
+    const c50::options settings[] = {plain, boosted};
+
+    struct item {
+        const problem *shape;
+        c50::model_kind kind;
+        const c50::options *setting;
+        std::vector<double> expected;
+        c50::model model;
+    };
+    std::vector<item> items;
+    for (const auto &shape : problems)
+        for (auto kind : {c50::model_kind::tree, c50::model_kind::rules})
+            for (const auto &setting : settings) {
+                c50::context fresh;
+                auto model = c50::model::train(fresh, kind, shape.names,
+                                               shape.data, setting);
+                auto expected = prediction_values(model.predict(fresh, shape.data));
+                require(expected.size() ==
+                            200 * (2 + static_cast<std::size_t>(shape.classes)),
+                        "prediction size");
+                items.push_back({&shape, kind, &setting, std::move(expected),
+                                 std::move(model)});
+            }
+
+    const std::size_t count = items.size();
+    for (std::size_t start = 0; start < count; ++start) {
+        c50::context reused;
+        /* Visit every model, beginning at start and stepping by a stride
+           that is coprime to the count, so that neighbors differ. */
+        for (std::size_t step = 0; step < count; ++step) {
+            const auto &entry = items[(start + 3 * step) % count];
+            const auto &shape = *entry.shape;
+
+            const auto direct = entry.model.predict(reused, shape.data);
+            require(prediction_values(direct) == entry.expected,
+                    "prediction after a prediction with another model");
+
+            const auto trained = c50::model::train(reused, entry.kind,
+                                                   shape.names, shape.data,
+                                                   *entry.setting);
+            require(prediction_values(trained.predict(reused, shape.data)) ==
+                        entry.expected,
+                    "prediction after a training");
+
+            const auto loaded = c50::model::load(reused, entry.kind,
+                                                 shape.names,
+                                                 entry.model.serialized_data());
+            require(prediction_values(loaded.predict(reused, shape.data)) ==
+                        entry.expected,
+                    "prediction of a loaded model");
+
+            auto predictor = entry.model.prepare_predictor();
+            for (int batch = 0; batch < 2; ++batch)
+                require(prediction_values(predictor.predict(shape.data)) ==
+                            entry.expected,
+                        "prediction of a prepared predictor");
+        }
+    }
+}
+
 /* A diagnostic names the input being read, whatever the context did before. */
 static void diagnostics_name_their_input()
 {
@@ -558,6 +663,7 @@ int main()
     failures += run("split tables per training", split_tables_follow_each_training);
     failures += run("classifiers per training", classifiers_follow_each_training);
     failures += run("rule selection per training", rule_selection_follows_each_training);
+    failures += run("prediction state per model", prediction_state_follows_each_model);
     failures += run("diagnostics", diagnostics_name_their_input);
     failures += run("dense range", dense_range_message);
 #ifdef C50_FIXED_CLOCK

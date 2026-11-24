@@ -1009,7 +1009,7 @@ void Cleanup(c50_context *Context)
 {
     NotifyStage(Context, CLEANUP);
 
-    CheckClose(Context->progress.update_file);					Context->progress.update_file = Nil;
+    Context->progress.update_file.reset();
     if ( Context->classifier_output_active )
     {
 	c50_output_close(&Context->classifier_output);
@@ -1061,9 +1061,7 @@ void Cleanup(c50_context *Context)
 
     FreeNames(Context);
 
-    FreeUnlessNil(Context->trees.printed_subtrees);
-    Context->trees.printed_subtrees = Nil;
-    Context->trees.printed_subtree_capacity = 0;
+    c50_release_vector(Context->trees.printed_subtrees);
     Context->cases.max_case = -1;
 
     NotifyStage(Context, 0);

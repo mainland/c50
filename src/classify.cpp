@@ -433,10 +433,9 @@ Boolean Matches(c50_context *Context, CRule R, DataRec Case)
 void CheckActiveSpace(c50_context *Context, int N)
 /*   ----------------  */
 {
-    if ( Context->active_rule_capacity <= N )
+    if ( Context->active_rules.size() <= (size_t) N )
     {
-        Realloc(Context->active_rules, N + 1, RuleNo);
-        Context->active_rule_capacity = N + 1;
+        c50_resize_vector(Context, Context->active_rules, (size_t) N + 1);
     }
 }
 

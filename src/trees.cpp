@@ -141,17 +141,10 @@ void Show(c50_context *Context, Tree T, int Sh)
 
 	if ( Sh && Sh * TabSize + MaxLine(Context, T) > Width )
 	{
-	    if ( ++Context->trees.printed_subtree_count >= Context->trees.printed_subtree_capacity )
+	    if ( (size_t) ++Context->trees.printed_subtree_count >= Context->trees.printed_subtrees.size() )
 	    {
-		Context->trees.printed_subtree_capacity += 100;
-		if ( Context->trees.printed_subtrees )
-		{
-		    Realloc(Context->trees.printed_subtrees, Context->trees.printed_subtree_capacity, Tree);
-		}
-		else
-		{
-		    Context->trees.printed_subtrees = Alloc(Context->trees.printed_subtree_capacity, Tree);
-		}
+		c50_resize_vector(Context, Context->trees.printed_subtrees,
+				  Context->trees.printed_subtrees.size() + 100);
 	    }
 
 	    Context->trees.printed_subtrees[Context->trees.printed_subtree_count] = T;

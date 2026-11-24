@@ -14,7 +14,8 @@ namespace c50::core {
    file on every exit, including an exception that unwinds the scope that holds
    the owner. A file cannot be copied. Passing an owner by value moves the file
    into the callee, which then closes it. The owner does not report a close
-   error, so use it for files that were only read. */
+   error. Use it for files that were only read, and for a file whose write and
+   close errors the program ignores, such as the progress file. */
 class c50_file
 {
 public:

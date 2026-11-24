@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "c50_alloc.h"
+#include "c50_file.h"
 #include "c50_input.h"
 #include "c50_locale.h"
 #include "c50_output.h"
@@ -203,9 +204,11 @@ struct c50_tree_state : c50_state_record
     core::c50_tree_owner winnow;
     int trial = 0;
     int max_tree = 0;
+    /* The subtrees that the printed tree refers to as [S1], [S2], and so on,
+     * in entries 1 to printed_subtree_count of a vector that grows by 100
+     * entries. The entries borrow nodes of the tree being printed. */
     int printed_subtree_count = 0;
-    int printed_subtree_capacity = 0;
-    struct _treerec **printed_subtrees = nullptr;
+    std::vector<struct _treerec *> printed_subtrees;
     std::vector<unsigned char> last_branches;
 };
 
@@ -408,14 +411,21 @@ struct c50_rule_build_state : c50_state_record
     std::vector<int> successors;
 };
 
+/* The tests of the rule tree under construction. The vectors are empty outside
+ * ConstructRuleTree. */
 struct c50_rule_tree_state : c50_state_record
 {
-    struct _condrec **tests = nullptr;
+    /* The distinct tests, in the first test_count entries from 0, in a vector
+     * that grows by 1000 entries. The entries borrow conditions of the rules
+     * being indexed. */
+    std::vector<struct _condrec *> tests;
     int test_count = 0;
-    int test_capacity = 0;
-    int *test_occurrences = nullptr;
-    int *rule_conditions_satisfied = nullptr;
-    unsigned char *tests_used = nullptr;
+    /* Per test, from 0 to test_count-1, how often it occurs among the rules
+     * being partitioned and whether the path to the node uses it. */
+    std::vector<int> test_occurrences;
+    std::vector<unsigned char> tests_used;
+    /* Per rule, indexed from 1, the conditions satisfied on the path. */
+    std::vector<int> rule_conditions_satisfied;
 };
 
 /* The data for choosing a subset of the rules. */
@@ -472,7 +482,11 @@ struct c50_cross_validation_state : c50_state_record
 
 struct c50_progress_state : c50_state_record
 {
-    FILE *update_file = nullptr;
+    /* The file that progress messages go to, opened for stage 1 by the command
+     * line, and closed by Cleanup. Its write and close errors are ignored.
+     * Empty in the library, which writes no progress file, and then messages
+     * are discarded. */
+    c50_file update_file;
     float total = 0;
     float current = 0;
     int twentieth = 0;
@@ -570,16 +584,25 @@ struct c50::detail::context_state
     const char *last_model_extension = nullptr;
     int model_entry = 0;
     std::string property_name;
-    char *property_value = nullptr;
+    /* The value of the property being read from a model, with room for
+     * property_value_size characters and three more. Empty until the first
+     * property is read. */
+    std::vector<char> property_value;
     int property_value_size = 0;
-    int *active_rules = nullptr;
+    /* The rules that match the case being classified, in the first
+     * active_rule_count entries from 0. The vector grows as needed. */
+    std::vector<int> active_rules;
     int active_rule_count = 0;
-    int active_rule_capacity = 0;
     float confidence = 0;
-    float *class_sum = nullptr;
-    float *votes = nullptr;
-    int *trial_predictions = nullptr;
-    struct _rulerec **most_specific_rules = nullptr;
+    /* Prediction state, each indexed by class from 0 to max_class, except
+     * trial_predictions, which has an entry per trial. The vectors follow the
+     * model of the last training or prediction, and c50_clear_prediction_state
+     * releases them. The entries of most_specific_rules borrow rules of the
+     * ruleset. */
+    std::vector<float> class_sum;
+    std::vector<float> votes;
+    std::vector<int> trial_predictions;
+    std::vector<struct _rulerec *> most_specific_rules;
     int default_class = 0;
     KRState random{};
     Drand48State held_out_random{};

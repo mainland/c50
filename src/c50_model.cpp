@@ -502,7 +502,6 @@ static void TrainModel(c50_context *Context, void *user_data)
     size_t serialized_size;
 
     Context->io.output = NULL;
-    Context->progress.update_file = NULL;
     Context->io.file_stem = "memory";
     Context->io.attribute_exclusions = 0;
     Context->io.random_initial_seed = (int) state->options.random_seed;
@@ -612,7 +611,6 @@ static void CleanupTraining(c50_context *Context, void *user_data)
 {
     (void) user_data;
 
-    Context->progress.update_file = NULL;
     Cleanup(Context);
     c50_clear_prediction_state(Context);
     Context->io.output = NULL;
@@ -638,12 +636,12 @@ static void PredictParsedModel(c50_context *Context, void *user_data)
         Context, Context->schema.max_attribute + 1);
     Context->cases.some_not_applicable = c50_make_vector<unsigned char>(
         Context, Context->schema.max_attribute + 1);
-    if ( Context->options.rules ) Context->most_specific_rules = Alloc(Context->schema.max_class + 1, CRule);
+    if ( Context->options.rules ) Context->most_specific_rules = c50_make_vector<CRule>(Context, static_cast<size_t>(Context->schema.max_class) + 1);
     Context->default_class =
         ( Context->options.rules ? Context->rules.sets[0]->SDefault : Context->trees.pruned[0]->Leaf );
-    Context->class_sum = AllocZero(Context->schema.max_class + 1, float);
-    Context->votes = AllocZero(Context->schema.max_class + 1, float);
-    Context->trial_predictions = AllocZero(Context->options.trials, ClassNo);
+    Context->class_sum = c50_make_vector<float>(Context, static_cast<size_t>(Context->schema.max_class) + 1);
+    Context->votes = c50_make_vector<float>(Context, static_cast<size_t>(Context->schema.max_class) + 1);
+    Context->trial_predictions = c50_make_vector<ClassNo>(Context, static_cast<size_t>(Context->options.trials));
 
     if ( state->dense_dataset )
     {

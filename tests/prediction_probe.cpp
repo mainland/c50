@@ -78,7 +78,8 @@ static void predict(c50_context *Context, void *arguments)
             InRulesAt(Context, &ModelInput, Read.get());
             Context->rules.sets[Context->trees.trial] = Read.take();
         }
-        Context->most_specific_rules = Alloc(Context->schema.max_class+1, CRule);
+        Context->most_specific_rules = c50_make_vector<CRule>(
+            Context, static_cast<size_t>(Context->schema.max_class) + 1);
     }
     else
     {
@@ -94,9 +95,12 @@ static void predict(c50_context *Context, void *arguments)
 
     Context->default_class =
         ( Context->options.rules ? Context->rules.sets[0]->SDefault : Context->trees.pruned[0]->Leaf );
-    Context->class_sum = AllocZero(Context->schema.max_class+1, float);
-    Context->votes = AllocZero(Context->schema.max_class+1, float);
-    Context->trial_predictions = AllocZero(Context->options.trials, ClassNo);
+    Context->class_sum = c50_make_vector<float>(
+        Context, static_cast<size_t>(Context->schema.max_class) + 1);
+    Context->votes = c50_make_vector<float>(
+        Context, static_cast<size_t>(Context->schema.max_class) + 1);
+    Context->trial_predictions = c50_make_vector<ClassNo>(
+        Context, static_cast<size_t>(Context->options.trials));
 
     if ( ! (F = GetFile(Context, ".test", "r")) ) Error(Context, NOFILE, "", "");
     GetData(Context, c50_file(F), false, false);

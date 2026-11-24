@@ -37,8 +37,6 @@ c50::detail::context_state::~context_state()
     } catch (...) {
     }
     c50_clear_prediction_state(this);
-    free(active_rules);
-    free(property_value);
 }
 
 namespace c50::core {
@@ -85,14 +83,10 @@ namespace c50::core {
 
 void c50_clear_prediction_state(c50_context *context)
 {
-    free(context->class_sum);
-    free(context->votes);
-    free(context->trial_predictions);
-    free(context->most_specific_rules);
-    context->class_sum = nullptr;
-    context->votes = nullptr;
-    context->trial_predictions = nullptr;
-    context->most_specific_rules = nullptr;
+    c50_release_vector(context->class_sum);
+    c50_release_vector(context->votes);
+    c50_release_vector(context->trial_predictions);
+    c50_release_vector(context->most_specific_rules);
 }
 
 void c50_record_error(c50_context *context, c50::error_code code,

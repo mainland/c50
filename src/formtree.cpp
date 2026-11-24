@@ -209,17 +209,17 @@ void InitialiseTreeData(c50_context *Context)
     }
 
     Context->training.class_frequencies = c50_make_vector<double>(Context, static_cast<size_t>(Context->schema.max_class) + 1);
-    Context->class_sum  = Alloc(Context->schema.max_class+1, float);
+    Context->class_sum  = c50_make_vector<float>(Context, static_cast<size_t>(Context->schema.max_class) + 1);
 
     if ( Context->options.boosting )
     {
-	Context->votes      = Alloc(Context->schema.max_class+1, float);
-	Context->trial_predictions = Alloc(Context->options.trials, ClassNo);
+	Context->votes      = c50_make_vector<float>(Context, static_cast<size_t>(Context->schema.max_class) + 1);
+	Context->trial_predictions = c50_make_vector<ClassNo>(Context, static_cast<size_t>(Context->options.trials));
     }
 
     if ( Context->options.rules )
     {
-	Context->most_specific_rules     = Alloc(Context->schema.max_class+1, CRule);
+	Context->most_specific_rules     = c50_make_vector<CRule>(Context, static_cast<size_t>(Context->schema.max_class) + 1);
 	Context->splits.possible_cuts = c50_make_vector<int>(Context, AttributeSlots);
     }
 
