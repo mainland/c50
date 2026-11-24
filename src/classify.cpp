@@ -267,7 +267,7 @@ ClassNo RuleClassify(c50_context *Context, DataRec Case, CRuleSet RS)
 
     /*  Must sort rules if using utility bands  */
 
-    if ( Context->evaluation.utility_bands )
+    if ( ! Context->evaluation.utility_bands.empty() )
     {
 	SortActive(Context);
     }
@@ -286,7 +286,7 @@ ClassNo RuleClassify(c50_context *Context, DataRec Case, CRuleSet RS)
 		Context->splits.tested_attributes[R->Lhs[d]->Tested] = true;	/* for usage */
 	    }
 	}
-	if ( Context->evaluation.utility_bands )
+	if ( ! Context->evaluation.utility_bands.empty() )
 	{
 	    CheckUtilityBand(Context, &u, r, Class(Case), RS->SDefault);
 	}
@@ -307,7 +307,7 @@ ClassNo RuleClassify(c50_context *Context, DataRec Case, CRuleSet RS)
 
     /*  Flush any remaining utility bands  */
 
-    if ( Context->evaluation.utility_bands )
+    if ( ! Context->evaluation.utility_bands.empty() )
     {
 	CheckUtilityBand(Context, &u, RS->SNRules+1, Class(Case),
 			 RS->SDefault);

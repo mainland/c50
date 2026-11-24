@@ -54,14 +54,6 @@ void CrossVal(c50_context *Context)
     CaseNo	i, Size, Start=0, Next, SaveMaxCase;
     int		f, SmallTestBlocks, t, SaveTRIALS;
     ClassNo	c;
-    /*  Check for left-overs after interrupt  */
-
-    if ( Context->cross_validation.results )
-    {
-	FreeVector((void **) Context->cross_validation.results, 0, Context->cross_validation.saved_folds-1);
-	Free(Context->cross_validation.confusion_matrix);
-    }
-
     /*  Folds are sized by dividing by the number of cases, and at least two
 	folds each need a case to hold out and a case to train on  */
 
@@ -81,10 +73,11 @@ void CrossVal(c50_context *Context)
 	Context->options.folds = Context->cases.max_case+1;
     }
 
-    Context->cross_validation.results	 = AllocZero((Context->cross_validation.saved_folds = Context->options.folds), float *);
-    Context->cross_validation.blocked_cases	 = Alloc(Context->cases.max_case+1, DataRec);
-    Context->cross_validation.confusion_matrix = AllocZero(static_cast<size_t>(Context->schema.max_class + 1) *
-	                                                      static_cast<size_t>(Context->schema.max_class + 1), CaseNo);
+    Context->cross_validation.results	 = c50_make_table<float>(Context, Context->options.folds, 3);
+    Context->cross_validation.blocked_cases	 = c50_make_vector<DataRec>(Context, Context->cases.max_case+1);
+    const size_t Classes = static_cast<size_t>(Context->schema.max_class) + 1;
+    Context->cross_validation.confusion_matrix =
+	c50_make_flat_table<int>(Context, Classes, Classes);
 
     Prepare(Context);
 
@@ -99,7 +92,6 @@ void CrossVal(c50_context *Context)
     ForEach(f, 0, Context->options.folds-1)
     {
 	c50_diagnostic_printf(Context->io.output, "\n\n[ " T_Fold " %d ]\n", f+1);
-	Context->cross_validation.results[f] = AllocZero(3, float);
 
 	if ( f == SmallTestBlocks ) Size++;
 	Context->cases.max_case = SaveMaxCase - Size;
@@ -190,18 +182,14 @@ void CrossVal(c50_context *Context)
     Context->cases.max_case = SaveMaxCase;
 
     Summary(Context);
-    PrintConfusionMatrix(Context, Context->cross_validation.confusion_matrix);
+    PrintConfusionMatrix(Context, Context->cross_validation.confusion_matrix.data());
 
-    /*  Free local storage  */
+    /*  Restore the cases to their original order  */
 
     ForEach(i, 0, Context->cases.max_case)
     {
 	Context->cases.records[i] = Context->cross_validation.blocked_cases[i];
     }
-
-    FreeVector((void **) Context->cross_validation.results, 0, Context->options.folds-1);		Context->cross_validation.results = Nil;
-    Free(Context->cross_validation.blocked_cases);					Context->cross_validation.blocked_cases = Nil;
-    Free(Context->cross_validation.confusion_matrix);					Context->cross_validation.confusion_matrix = Nil;
 }
 
 
@@ -216,16 +204,16 @@ void CrossVal(c50_context *Context)
 void Prepare(c50_context *Context)
 /*   -------  */
 {
-    CaseNo	i, First=0, Last, *Temp, Hold, Next=0;
+    CaseNo	i, First=0, Last, Hold, Next=0;
     ClassNo	Group;
 
-    Temp = Alloc(Context->cases.max_case+1, CaseNo);
+    std::vector<CaseNo> Temp = c50_make_vector<CaseNo>(Context, Context->cases.max_case+1);
     ForEach(i, 0, Context->cases.max_case)
     {
 	Temp[i] = i;
     }
 
-    Shuffle(Context, Temp);
+    Shuffle(Context, Temp.data());
 
     /*  Sort into class groups  */
 
@@ -257,8 +245,6 @@ void Prepare(c50_context *Context)
 	    Context->cross_validation.blocked_cases[Next++] = Context->cases.records[Temp[i]];
 	}
     }
-
-    Free(Temp);
 }
 
 

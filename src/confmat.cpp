@@ -104,13 +104,13 @@ void PrintConfusionMatrix(c50_context *Context, CaseNo *ConfusionMat)
 void PrintErrorBreakdown(c50_context *Context, CaseNo *ConfusionMat)
 /*   -------------------  */
 {
-    CaseNo	*TruePos, *FalsePos, *FalseNeg, Entry;
+    CaseNo	Entry;
     int		Row, Col, EntryWidth=100000, ClassWidth=5;
     size_t	NameWidth;
 
-    TruePos  = AllocZero(Context->schema.max_class+1, CaseNo);
-    FalsePos = AllocZero(Context->schema.max_class+1, CaseNo);
-    FalseNeg = AllocZero(Context->schema.max_class+1, CaseNo);
+    std::vector<CaseNo> TruePos  = c50_make_vector<CaseNo>(Context, Context->schema.max_class+1);
+    std::vector<CaseNo> FalsePos = c50_make_vector<CaseNo>(Context, Context->schema.max_class+1);
+    std::vector<CaseNo> FalseNeg = c50_make_vector<CaseNo>(Context, Context->schema.max_class+1);
 
     ForEach(Row, 1, Context->schema.max_class)
     {
@@ -162,10 +162,6 @@ void PrintErrorBreakdown(c50_context *Context, CaseNo *ConfusionMat)
 		EntryWidth, FalsePos[Row],
 		EntryWidth, FalseNeg[Row]);
     }
-
-    Free(TruePos);
-    Free(FalsePos);
-    Free(FalseNeg);
 }
 
 
