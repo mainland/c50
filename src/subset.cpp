@@ -57,7 +57,7 @@ void InitialiseBellNumbers(c50_context *Context)
 {
     DiscrValue	 n, k;
 
-    /*  Table of Context->splits.bell_numbers numbers (used for subset test penalties)  */
+    /*  Table of Bell numbers (used for subset test penalties)  */
 
     Context->splits.bell_numbers = AllocZero(Context->schema.max_discrete_value+1, double *);
     ForEach(n, 1, Context->schema.max_discrete_value)
@@ -306,7 +306,7 @@ void EvalSubset(c50_context *Context, SplitWorkspace &Workspace, SplitResult &Re
 	PrevGain = BestGain;
 	PrevInfo = BestInfo;
 
-	/*  Determine penalty as log of Context->splits.bell_numbers number.  If number is too
+	/*  Determine penalty as log of Bell number.  If number is too
 	    large, use an approximation of log  */
 
 	Penalty  = ( std::isfinite(Context->splits.bell_numbers[InitialBlocks][Workspace.Blocks-1]) ?

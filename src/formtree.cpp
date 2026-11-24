@@ -311,7 +311,7 @@ void FreeTreeData(c50_context *Context)
 /*									 */
 /*	Set threshold on minimum gain as follows:			 */
 /*	  * when forming winnowing tree: no minimum			 */
-/*	  * for small problems, AvGain (usual Context->splits.gain Ratio)		 */
+/*	  * for small problems, AvGain (usual Gain Ratio)		 */
 /*	  * for large problems, discounted MDL				 */
 /*	  * for intermediate problems, interpolated			 */
 /*									 */
@@ -956,7 +956,7 @@ Attribute FindBestAtt(c50_context *Context, CaseCount Cases)
 	c50_diagnostic_printf(Context->io.output, "\tav gain=%.3f, MDL (%d) = %.3f, min=%.3f\n",
 		    AvGain, Possible, MDL, MinGain))
 
-    /*  Find best attribute according to Context->splits.gain Ratio criterion subject
+    /*  Find best attribute according to Gain Ratio criterion subject
 	to threshold on minimum gain  */
 
     BestVal = -Epsilon;
