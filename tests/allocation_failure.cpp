@@ -318,6 +318,25 @@ int main(int argc, char **argv)
             });
             exercise("predict with costs", context, [&] { costly.predict(context, boost_data); });
         }
+        /* Three classes train without case reweighting, so rule construction
+           builds normalized costs from the matrix. */
+        const std::string three_names = "a, b, c.\nx: continuous.\n";
+        std::string three_data;
+        for (int i = 0; i < 18; ++i)
+            three_data += std::to_string(i) +
+                          (i < 6 ? ", a\n" : i < 12 ? ", b\n" : ", c\n");
+        const std::string three_costs = "a, b: 3\nc, a: 5\n";
+        for (auto kind : {c50::model_kind::tree, c50::model_kind::rules}) {
+            const char *label = kind == c50::model_kind::tree ? "three-class costs tree"
+                                                              : "three-class costs rules";
+            exercise(label, context, [&] {
+                c50::model::train(context, kind, three_names, three_data, {}, three_costs);
+            });
+            auto costly = c50::model::train(context, kind, three_names, three_data,
+                                            {}, three_costs);
+            exercise("three-class predict with costs", context,
+                     [&] { costly.predict(context, three_data); });
+        }
         auto model = c50::model::load(context, c50::model_kind::tree, names, tree);
         exercise("predict", context, [&] { model.predict(context, data); });
     } catch (const std::exception &error) {

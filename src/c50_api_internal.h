@@ -213,11 +213,21 @@ struct c50_rule_state : c50_state_record
 
 struct c50_cost_state : c50_state_record
 {
-    float **matrix = nullptr;
-    float **normalized_matrix = nullptr;
-    float *weight_multipliers = nullptr;
+    /* Misclassification costs, indexed [predicted][actual] from 1 to
+     * max_class. Row and column 0 are unused. Empty until a costs file or text
+     * defines a non-trivial entry, so emptiness means that no costs are
+     * present: use has_costs(). */
+    std::vector<std::vector<float>> matrix;
+    /* Costs for rule construction, rows and columns from 0 to max_class. Empty
+     * outside rule construction. */
+    std::vector<std::vector<float>> normalized_matrix;
+    /* Case weight multipliers of the two classes of a binary problem, indexed
+     * from 1. Empty unless cost weighting is in use. */
+    std::vector<float> weight_multipliers;
     unsigned char unit_weights = 0;
     unsigned char weighted = 0;
+
+    bool has_costs() const noexcept { return !matrix.empty(); }
 };
 
 /* Frees partially constructed split scratch without consulting the context. */

@@ -1052,14 +1052,9 @@ void Cleanup(c50_context *Context)
 
     FreeData(Context);
 
-    FreeVector((void **) Context->costs.normalized_matrix, 0, Context->schema.max_class);
-    Context->costs.normalized_matrix = Nil;
-
-    if ( Context->costs.matrix )
-    {
-	FreeVector((void **) Context->costs.matrix, 1, Context->schema.max_class);	Context->costs.matrix = Nil;
-	FreeUnlessNil(Context->costs.weight_multipliers);			Context->costs.weight_multipliers = Nil;
-    }
+    c50_release_vector(Context->costs.normalized_matrix);
+    c50_release_vector(Context->costs.matrix);
+    c50_release_vector(Context->costs.weight_multipliers);
 
     ForEach(t, 0, Context->trees.max_tree)
     {

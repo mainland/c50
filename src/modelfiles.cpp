@@ -248,7 +248,7 @@ void WriteFilePrefix(c50_context *Context, const char *Extension)
 	    month / 10, month % 10,
 	    now.tm_mday / 10, now.tm_mday % 10);
 
-    if ( Context->costs.matrix )
+    if ( Context->costs.has_costs() )
     {
 	ModelPrintf(Context, "costs=\"1\"\n");
     }
@@ -542,7 +542,7 @@ static void ReadHeaderFrom(c50_context *Context, c50_input *Input,
 			missing costs, so that a model never loads and then
 			fails every use  */
 
-		    if ( ! Context->costs.matrix )
+		    if ( ! Context->costs.has_costs() )
 		    {
 			c50_record_error(Context, c50::error_code::invalid_argument,
 					 "the model requires costs, but the costs text defines none");

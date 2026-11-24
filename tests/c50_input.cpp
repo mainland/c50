@@ -218,7 +218,7 @@ int main(int argc, char *argv[])
     c50_input_init_memory(&costs_input, costs, sizeof(costs) - 1);
     ReadHeaderMemory(context, &input, &costs_input);
     if ( context->options.trials != 1 ) return 1;
-    if ( ! context->costs.matrix || context->costs.matrix[1][2] != 5 ) return 1;
+    if ( ! context->costs.has_costs() || context->costs.matrix[1][2] != 5 ) return 1;
 
     context->options.rules = false;
     context->trees.max_tree = 0;

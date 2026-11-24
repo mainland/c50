@@ -127,7 +127,7 @@ void CrossVal(c50_context *Context)
 		if ( c != Class(Context->cross_validation.blocked_cases[Next]) )
 		{
 		    Context->cross_validation.results[f][1] += 1.0;
-		    if ( Context->costs.matrix )
+		    if ( Context->costs.has_costs() )
 		    {
 			Context->cross_validation.results[f][2] += Context->costs.matrix[c][Class(Context->cross_validation.blocked_cases[Next])];
 		    }
@@ -153,7 +153,7 @@ void CrossVal(c50_context *Context)
 		if ( c != Class(Context->cross_validation.blocked_cases[Next]) )
 		{
 		    Context->cross_validation.results[f][1] += 1.0;
-		    if ( Context->costs.matrix )
+		    if ( Context->costs.has_costs() )
 		    {
 			Context->cross_validation.results[f][2] += Context->costs.matrix[c][Class(Context->cross_validation.blocked_cases[Next])];
 		    }
@@ -332,11 +332,11 @@ void Summary(c50_context *Context)
 	c50_diagnostic_putc('\t', Context->io.output);
 	if ( Context->options.rules )
 	{
-	    c50_diagnostic_printf(Context->io.output, "%s", ( Context->costs.matrix ? ExtraC[t] : Extra[t] ));
+	    c50_diagnostic_printf(Context->io.output, "%s", ( Context->costs.has_costs() ? ExtraC[t] : Extra[t] ));
 	}
 	else
 	{
-	    c50_diagnostic_printf(Context->io.output, "%s", ( Context->costs.matrix ? StdPC[t] : StdP[t] ));
+	    c50_diagnostic_printf(Context->io.output, "%s", ( Context->costs.has_costs() ? StdPC[t] : StdP[t] ));
 	}
 	c50_diagnostic_putc('\n', Context->io.output);
     }
@@ -356,7 +356,7 @@ void Summary(c50_context *Context)
 	}
 	c50_diagnostic_printf(Context->io.output, " %10.1f%%", Context->cross_validation.results[f][1]);
 
-	if ( Context->costs.matrix )
+	if ( Context->costs.has_costs() )
 	{
 	    c50_diagnostic_printf(Context->io.output, "%7.2f", Context->cross_validation.results[f][2]);
 	}
@@ -382,7 +382,7 @@ void Summary(c50_context *Context)
 
     c50_diagnostic_printf(Context->io.output, " %10.1f%%", Sum[1] / Context->options.folds);
 
-    if ( Context->costs.matrix )
+    if ( Context->costs.has_costs() )
     {
 	c50_diagnostic_printf(Context->io.output, "%7.2f", Sum[2] / Context->options.folds);
     }
@@ -400,7 +400,7 @@ void Summary(c50_context *Context)
 
     c50_diagnostic_printf(Context->io.output, " %10.1f%%", SE(Sum[1], SumSq[1], Context->options.folds));
 
-    if ( Context->costs.matrix )
+    if ( Context->costs.has_costs() )
     {
 	c50_diagnostic_printf(Context->io.output, "%7.2f", SE(Sum[2], SumSq[2], Context->options.folds));
     }

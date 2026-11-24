@@ -194,6 +194,60 @@ static bool cites(const std::string &text, const char *input)
 }
 
 /* A diagnostic names the input being read, whatever the context did before. */
+/* Costs read for one training must not reach the next training on the same
+   context, and a training without costs must not hide the costs of the next
+   one.  Two classes train with case reweighting, three do not. */
+static void costs_follow_each_training()
+{
+    struct problem {
+        const char *label;
+        std::string names;
+        std::string data;
+        std::string costs;
+    };
+    std::string two_data, three_data;
+    for (int i = 0; i < 24; ++i) {
+        two_data += std::to_string(i) + (i < 9 ? ", low\n" : ", high\n");
+        three_data += std::to_string(i) +
+                      (i < 8 ? ", a\n" : i < 16 ? ", b\n" : ", c\n");
+    }
+    const problem problems[] = {
+        {"two classes", "low, high.\nsignal: continuous.\n", two_data,
+         "low, high: 4\n"},
+        {"three classes", "a, b, c.\nsignal: continuous.\n", three_data,
+         "a, b: 3\nc, a: 5\n"},
+    };
+    for (const auto &item : problems)
+        for (auto kind : {c50::model_kind::tree, c50::model_kind::rules}) {
+            c50::context fresh;
+            const auto plain = c50::model::train(fresh, kind, item.names,
+                                                 item.data);
+            const auto costly = c50::model::train(fresh, kind, item.names,
+                                                  item.data, {}, item.costs);
+            require(plain.costs_data().empty() && costly.costs_data() == item.costs,
+                    item.label);
+
+            c50::context reused;
+            const auto first = c50::model::train(reused, kind, item.names,
+                                                 item.data, {}, item.costs);
+            const auto second = c50::model::train(reused, kind, item.names,
+                                                  item.data);
+            const auto third = c50::model::train(reused, kind, item.names,
+                                                 item.data, {}, item.costs);
+            require(second.costs_data().empty() &&
+                        without_stamp(second.serialized_data()) ==
+                            without_stamp(plain.serialized_data()),
+                    "training without costs after training with costs");
+            require(first.costs_data() == item.costs &&
+                        third.costs_data() == item.costs &&
+                        without_stamp(third.serialized_data()) ==
+                            without_stamp(costly.serialized_data()) &&
+                        without_stamp(first.serialized_data()) ==
+                            without_stamp(costly.serialized_data()),
+                    "training with costs after training without costs");
+        }
+}
+
 static void diagnostics_name_their_input()
 {
     const auto kind = c50::model_kind::tree;
@@ -283,6 +337,7 @@ int main()
     failures += run("stale timestamp base", stale_timestamp_base);
     failures += run("prepared predictor", prepared_predictor_keeps_base);
     failures += run("unused costs", unused_costs);
+    failures += run("costs per training", costs_follow_each_training);
     failures += run("diagnostics", diagnostics_name_their_input);
     failures += run("dense range", dense_range_message);
 #ifdef C50_FIXED_CLOCK

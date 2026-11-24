@@ -1028,7 +1028,7 @@ void SetDefaultClass(c50_context *Context)
     }
 
     Context->default_class =
-	SelectClass(Context, 1, (Boolean) (Context->costs.matrix && ! Context->costs.weighted));
+	SelectClass(Context, 1, (Boolean) (Context->costs.has_costs() && ! Context->costs.weighted));
 
     Free(UncoveredWeight);
 }

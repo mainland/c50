@@ -352,7 +352,7 @@ void Run(c50_context *Context, void *UserData)
     if ( ! Context->options.ignore_costs && (F = c50_file(GetFile(Context, ".costs", "r"))) )
     {
 	GetMCosts(Context, std::move(F));
-	if ( Context->costs.matrix )
+	if ( Context->costs.has_costs() )
 	{
 	    c50_diagnostic_printf(Context->io.output, T_ReadCosts, Context->io.file_stem);
 	}

@@ -207,7 +207,7 @@ static bool ParseModel(c50_context *Context, const c50_model *model)
         }
     }
     RequireInputEnd(Context, &model_input);
-    return Context->costs.matrix != NULL;
+    return Context->costs.has_costs();
 }
 
 static void InspectModel(c50_context *Context, void *user_data)
@@ -597,7 +597,7 @@ static void TrainModel(c50_context *Context, void *user_data)
     state->model->names_data.assign(state->names_data, state->names_size);
     state->model->model_data.assign(reinterpret_cast<char *>(buffer.get()),
                                     serialized_size);
-    if (Context->costs.matrix && state->costs_size)
+    if (Context->costs.has_costs() && state->costs_size)
         state->model->costs_data.assign(state->costs_data, state->costs_size);
 
 }
