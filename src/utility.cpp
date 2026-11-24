@@ -1008,7 +1008,7 @@ void Check(c50_context *Context, float Val, float Low, float High)
 void Cleanup(c50_context *Context)
 /*   -------  */
 {
-    int		t, r;
+    int		r;
 
     NotifyStage(Context, CLEANUP);
 
@@ -1037,13 +1037,6 @@ void Cleanup(c50_context *Context)
 	FreeSiftRuleData(Context);
     }
 
-    /*  May have interrupted a winnowing tree  */
-
-    if ( Context->options.winnow && Context->trees.winnow )
-    {
-	FreeTree(Context->trees.winnow);				Context->trees.winnow = Nil;
-    }
-
     FreeUnlessNil(Context->cross_validation.blocked_cases);
     Context->cross_validation.blocked_cases = Nil;
 
@@ -1052,11 +1045,6 @@ void Cleanup(c50_context *Context)
     c50_release_vector(Context->costs.normalized_matrix);
     c50_release_vector(Context->costs.matrix);
     c50_release_vector(Context->costs.weight_multipliers);
-
-    ForEach(t, 0, Context->trees.max_tree)
-    {
-	FreeClassifier(Context, t);
-    }
 
     if ( Context->options.rules )
     {
@@ -1071,7 +1059,6 @@ void Cleanup(c50_context *Context)
 	    Free(Context->rules.rules);					Context->rules.rules = Nil;
 	}						
 
-	FreeUnlessNil(Context->rules.sets);				Context->rules.sets = Nil;
 	FreeUnlessNil(Context->rule_build.log_case_count);			Context->rule_build.log_case_count = Nil;
 	FreeUnlessNil(Context->rule_build.log_factorial);				Context->rule_build.log_factorial = Nil;
     }

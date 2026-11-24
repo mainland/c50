@@ -315,6 +315,84 @@ static void split_tables_follow_each_training()
     }
 }
 
+/* The class index that model predicts for each case of data. */
+static std::vector<unsigned> predicted_classes(c50::context &context,
+                                               const c50::model &model,
+                                               const std::string &data)
+{
+    std::vector<unsigned> classes;
+    const auto result = model.predict(context, data);
+    for (std::size_t row = 0; row < result.size(); ++row)
+        classes.push_back(result.class_index(row));
+    return classes;
+}
+
+/* The classifiers of one training must not reach the next on the same context.
+   A tree, a ruleset, boosted ensembles of both, and winnowed ones train in
+   turn, and models load and predict between the trainings, each of which
+   must give what a fresh context gives. */
+static void classifiers_follow_each_training()
+{
+    const std::string names =
+        "no, yes.\nsize: continuous.\ncolor: a, b, c, d, e, f.\n"
+        "shape: round, flat, tall.\n";
+    /* Every eleventh case has the other class, so that no tree fits and
+       boosting has errors to weight. */
+    std::string data;
+    for (int row = 0; row < 240; ++row)
+        data += std::to_string((row * 7) % 53) + ", " +
+                std::string(1, static_cast<char>('a' + row % 6)) + ", " +
+                (row % 3 == 0 ? "round" : row % 3 == 1 ? "flat" : "tall") +
+                (((row % 6) % 4 == 1 || (row * 7) % 53 > 40) != (row % 11 == 0)
+                     ? ", yes\n" : ", no\n");
+
+    c50::options plain;
+    c50::options boosted;
+    boosted.trials = 4;
+    c50::options winnowed;
+    winnowed.winnow = true;
+    c50::options both = boosted;
+    both.winnow = true;
+    const c50::options settings[] = {plain, boosted, winnowed, both};
+
+    struct reference
+    {
+        std::string text;
+        std::vector<unsigned> classes;
+    };
+
+    for (auto kind : {c50::model_kind::tree, c50::model_kind::rules}) {
+        std::vector<reference> expected;
+        for (const auto &setting : settings) {
+            c50::context fresh;
+            const auto model = c50::model::train(fresh, kind, names, data, setting);
+            expected.push_back({without_stamp(model.serialized_data()),
+                                predicted_classes(fresh, model, data)});
+        }
+        require(expected[0].text != expected[1].text,
+                "boosting must change the model for this data");
+        const int orders[][5] = {{0, 1, 2, 3, 0}, {3, 2, 1, 0, 3}, {1, 3, 1, 0, 2}};
+        for (const auto &order : orders) {
+            c50::context reused;
+            for (int index : order) {
+                const auto model =
+                    c50::model::train(reused, kind, names, data, settings[index]);
+                require(without_stamp(model.serialized_data()) == expected[index].text,
+                        "training after a training with other classifiers");
+                require(predicted_classes(reused, model, data) == expected[index].classes,
+                        "predictions after a training with other classifiers");
+
+                /* Loading a model on the context that just trained leaves
+                   the classifier of the next training untouched. */
+                const auto loaded = c50::model::load(reused, kind, names,
+                                                     model.serialized_data());
+                require(predicted_classes(reused, loaded, data) == expected[index].classes,
+                        "loading a model after a training");
+            }
+        }
+    }
+}
+
 /* A diagnostic names the input being read, whatever the context did before. */
 static void diagnostics_name_their_input()
 {
@@ -407,6 +485,7 @@ int main()
     failures += run("unused costs", unused_costs);
     failures += run("costs per training", costs_follow_each_training);
     failures += run("split tables per training", split_tables_follow_each_training);
+    failures += run("classifiers per training", classifiers_follow_each_training);
     failures += run("diagnostics", diagnostics_name_their_input);
     failures += run("dense range", dense_range_message);
 #ifdef C50_FIXED_CLOCK

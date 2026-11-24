@@ -144,6 +144,35 @@ using c50_tree_owner = std::unique_ptr<_treerec, c50_tree_deleter>;
 using c50_rule_owner = std::unique_ptr<_rulerec, c50_rule_deleter>;
 using c50_ruleset_owner = std::unique_ptr<_rulesetrec, c50_ruleset_deleter>;
 
+/* A place for a function that writes a new structure through a pointer to
+   a pointer. The slot frees what it holds when it goes out of scope, so a
+   structure written before an exception passes does not leak, and take()
+   hands the structure to an owner. */
+template<class Owner>
+class c50_slot
+{
+public:
+    c50_slot() = default;
+    c50_slot(const c50_slot &) = delete;
+    c50_slot &operator=(const c50_slot &) = delete;
+    ~c50_slot() { Owner reclaim(value_); }
+
+    typename Owner::pointer *get() noexcept { return &value_; }
+
+    Owner take() noexcept
+    {
+        Owner owner(value_);
+        value_ = nullptr;
+        return owner;
+    }
+
+private:
+    typename Owner::pointer value_ = nullptr;
+};
+
+using c50_tree_slot = c50_slot<c50_tree_owner>;
+using c50_ruleset_slot = c50_slot<c50_ruleset_owner>;
+
 }  // namespace c50::core
 
 #endif

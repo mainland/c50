@@ -70,21 +70,25 @@ static void predict(c50_context *Context, void *arguments)
 
     if ( Context->options.rules )
     {
-        Context->rules.sets = AllocZero(Context->options.trials+1, CRuleSet);
+        Context->rules.sets = c50_make_vector<c50_ruleset_owner>(
+            Context, Context->options.trials+1);
         ForEach(Context->trees.trial, 0, Context->options.trials-1)
         {
-            InRulesAt(Context, &ModelInput,
-                      &Context->rules.sets[Context->trees.trial]);
+            c50_ruleset_slot Read;
+            InRulesAt(Context, &ModelInput, Read.get());
+            Context->rules.sets[Context->trees.trial] = Read.take();
         }
         Context->most_specific_rules = Alloc(Context->schema.max_class+1, CRule);
     }
     else
     {
-        Context->trees.pruned = AllocZero(Context->options.trials+1, Tree);
+        Context->trees.pruned = c50_make_vector<c50_tree_owner>(
+            Context, Context->options.trials+1);
         ForEach(Context->trees.trial, 0, Context->options.trials-1)
         {
-            InTreeAt(Context, &ModelInput,
-                     &Context->trees.pruned[Context->trees.trial]);
+            c50_tree_slot Read;
+            InTreeAt(Context, &ModelInput, Read.get());
+            Context->trees.pruned[Context->trees.trial] = Read.take();
         }
     }
 

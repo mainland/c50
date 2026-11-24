@@ -192,9 +192,14 @@ struct c50_case_state : c50_state_record
 
 struct c50_tree_state : c50_state_record
 {
-    struct _treerec **raw = nullptr;
-    struct _treerec **pruned = nullptr;
-    struct _treerec *winnow = nullptr;
+    /* Trees of each trial, indexed from 0 and sized trials + 1 once tree data
+     * exists. The raw tree is kept only until pruning, or for the report when
+     * verbose, and a rules model keeps no pruned tree. An empty pointer means
+     * that there is no tree. */
+    std::vector<core::c50_tree_owner> raw;
+    std::vector<core::c50_tree_owner> pruned;
+    /* The tree grown while winnowing, empty outside WinnowAtts. */
+    core::c50_tree_owner winnow;
     int trial = 0;
     int max_tree = 0;
     int printed_subtree_count = 0;
@@ -206,7 +211,9 @@ struct c50_tree_state : c50_state_record
 struct c50_rule_state : c50_state_record
 {
     struct _rulerec **rules = nullptr;
-    struct _rulesetrec **sets = nullptr;
+    /* Rulesets of each trial, indexed from 0 and sized trials + 1 when the
+     * model uses rules, and empty otherwise. */
+    std::vector<core::c50_ruleset_owner> sets;
     int count = 0;
     int capacity = 0;
 };
