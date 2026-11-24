@@ -78,7 +78,7 @@ void WinnowAtts(c50_context *Context)
 
     /*  Save original case order  */
 
-    Context->cases.saved_records = Alloc(Context->cases.max_case+1, DataRec);
+    Context->cases.saved_records = c50_make_vector<DataRec>(Context, Context->cases.max_case+1);
     ForEach(i, 0, Context->cases.max_case)
     {
 	Context->cases.saved_records[i] = Context->cases.records[i];
@@ -233,7 +233,7 @@ void WinnowAtts(c50_context *Context)
 	Context->cases.records[i] = Context->cases.saved_records[i];
     }
 
-    FreeUnlessNil(Context->cases.saved_records);				Context->cases.saved_records = Nil;
+    c50_release_vector(Context->cases.saved_records);
     FreeUnlessNil(Context->training.attribute_importance);				Context->training.attribute_importance = Nil;
     FreeUnlessNil(Context->training.split_attributes);				Context->training.split_attributes = Nil;
     FreeUnlessNil(Context->training.used_attributes);				Context->training.used_attributes = Nil;

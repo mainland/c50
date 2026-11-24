@@ -25,9 +25,7 @@
 namespace c50::core {
 
 struct c50_implicit_state;
-struct _datablockrec;
 struct _split_workspace;
-union _attribute_value;
 struct _condrec;
 struct _rulerec;
 struct _rulesetrec;
@@ -159,15 +157,37 @@ struct c50_schema_state : c50_state_record
     }
 };
 
+/* One value of a case: a discrete value or a continuous one. */
+union _attribute_value
+{
+    int _discr_val;
+    c50_continuous_value _cont_val;
+};
+
+/* The storage of a run of cases. Each case takes max_attribute+2 values, and
+ * allocated counts the cases handed out. The storage is zero-filled when the
+ * block is made. */
+struct c50_case_block
+{
+    std::vector<_attribute_value> storage;
+    int allocated = 0;
+};
+
+/* The cases and what is known about them. The entries of records and
+ * saved_records borrow case records from memory_blocks, and Swap, winnowing,
+ * boosting, and cross-validation permute them. A case record starts at offset
+ * one in its slot, so that the value before it is the case weight. Each flag
+ * vector is empty until its operation allocates it, and then holds
+ * max_attribute+1 flags, so empty means that no flags are kept. */
 struct c50_case_state : c50_state_record
 {
-    union _attribute_value **records = nullptr;
-    union _attribute_value **saved_records = nullptr;
+    std::vector<_attribute_value *> records;
+    std::vector<_attribute_value *> saved_records;
     int max_case = 0;
-    struct _datablockrec *memory_blocks = nullptr;
+    std::vector<c50_case_block> memory_blocks;
     int block_size = 0;
-    unsigned char *some_missing = nullptr;
-    unsigned char *some_not_applicable = nullptr;
+    std::vector<unsigned char> some_missing;
+    std::vector<unsigned char> some_not_applicable;
 };
 
 struct c50_tree_state : c50_state_record
@@ -435,8 +455,9 @@ struct c50::detail::context_state
      * selects, so that results do not depend on the host locale. */
     c50_c_locale c_locale;
     double average_case_weight = 0;
-    char *ignored_values = nullptr;
-    int ignored_values_size = 0;
+    /* The text of ignored attributes, which cases index by offset. The size is
+     * the length of the storage, and the offset marks its used part. */
+    std::vector<char> ignored_values;
     int ignored_values_offset = 0;
     int attributes_winnowed = 0;
     std::string line_buffer;

@@ -52,8 +52,8 @@ static void predict(c50_context *Context, void *arguments)
     GetNames(Context, &NamesInput);
     NamesFile.reset();
 
-    Context->cases.some_missing = AllocZero(Context->schema.max_attribute+1, Boolean);
-    Context->cases.some_not_applicable = AllocZero(Context->schema.max_attribute+1, Boolean);
+    Context->cases.some_missing = c50_make_vector<unsigned char>(Context, Context->schema.max_attribute+1);
+    Context->cases.some_not_applicable = c50_make_vector<unsigned char>(Context, Context->schema.max_attribute+1);
 
     /*  The model reads from memory, as the library does.  The costs file
 	is optional because a model that does not declare costs ignores it.  */

@@ -252,7 +252,7 @@ void SortCasesByAttribute(c50_context *Context, CaseNo Fp, CaseNo Lp,
 			  Attribute Att)
 /*   --------------------  */
 {
-    PartitionSort(Context->cases.records, Fp, Lp,
+    PartitionSort(Context->cases.records.data(), Fp, Lp,
 		  [Att](DataRec Case) { return CVal(Case, Att); });
 }
 
