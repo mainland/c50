@@ -384,8 +384,8 @@ static void LoadDenseData(c50_context *Context,
     ValidateDenseSchema(Context, dataset, Train);
     Context->cases.max_case = -1;
     Context->max_label = 0;
-    Context->cases.records =
-        Alloc(dataset->row_count ? dataset->row_count : 1, DataRec);
+    Context->cases.records = c50_make_vector<DataRec>(
+        Context, dataset->row_count ? dataset->row_count : 1);
 
     if ( Train && Context->options.sample_fraction )
     {
@@ -541,10 +541,10 @@ static void TrainModel(c50_context *Context, void *user_data)
     Context->io.file_name = "names";
     GetNames(Context, &names_input);
 
-    Context->cases.some_missing =
-        AllocZero(Context->schema.max_attribute + 1, Boolean);
-    Context->cases.some_not_applicable =
-        AllocZero(Context->schema.max_attribute + 1, Boolean);
+    Context->cases.some_missing = c50_make_vector<unsigned char>(
+        Context, Context->schema.max_attribute + 1);
+    Context->cases.some_not_applicable = c50_make_vector<unsigned char>(
+        Context, Context->schema.max_attribute + 1);
 
     if ( state->dense_dataset )
     {
@@ -628,8 +628,10 @@ static void PredictParsedModel(c50_context *Context, void *user_data)
        must not discard cases supplied to the prediction API. */
     Context->options.sample_fraction = 0;
 
-    Context->cases.some_missing = AllocZero(Context->schema.max_attribute + 1, Boolean);
-    Context->cases.some_not_applicable = AllocZero(Context->schema.max_attribute + 1, Boolean);
+    Context->cases.some_missing = c50_make_vector<unsigned char>(
+        Context, Context->schema.max_attribute + 1);
+    Context->cases.some_not_applicable = c50_make_vector<unsigned char>(
+        Context, Context->schema.max_attribute + 1);
     if ( Context->options.rules ) Context->most_specific_rules = Alloc(Context->schema.max_class + 1, CRule);
     Context->default_class =
         ( Context->options.rules ? Context->rules.sets[0]->SDefault : Context->trees.pruned[0]->Leaf );
@@ -705,10 +707,8 @@ static void PredictModel(c50_context *Context, void *user_data)
 static void CleanupPredictionBatch(c50_context *Context, void *)
 {
     FreeData(Context);
-    free(Context->cases.some_missing);
-    free(Context->cases.some_not_applicable);
-    Context->cases.some_missing = nullptr;
-    Context->cases.some_not_applicable = nullptr;
+    c50_release_vector(Context->cases.some_missing);
+    c50_release_vector(Context->cases.some_not_applicable);
     c50_clear_prediction_state(Context);
 }
 

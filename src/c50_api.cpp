@@ -38,7 +38,6 @@ c50::detail::context_state::~context_state()
     }
     c50_clear_prediction_state(this);
     free(active_rules);
-    free(ignored_values);
     free(property_value);
 }
 

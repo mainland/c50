@@ -272,54 +272,33 @@ void FreeVector(void **V, int First, int Last)
 /*									 */
 /*************************************************************************/
 
-typedef struct _datablockrec	*DataBlock;
-
-typedef	struct _datablockrec
-	{
-	  DataRec	Head;		/* first address */
-	  int		Allocated;	/* number of cases in this block */
-	  DataBlock	Prev;		/* previous data block */
-	}
-	DataBlockRec;
-
 DataRec NewCase(c50_context *Context)
 /*      -------  */
 {
-    DataBlock	Prev;
-
-    if ( ! Context->cases.memory_blocks ||
-	 Context->cases.memory_blocks->Allocated == Context->cases.block_size )
+    if ( Context->cases.memory_blocks.empty() ||
+	 Context->cases.memory_blocks.back().allocated ==
+	     Context->cases.block_size )
     {
-	Context->cases.block_size =
+	const int BlockSize =
 	    Min(8192, 262144 / (Context->schema.max_attribute+2) + 1);
 
-	Prev = Context->cases.memory_blocks;
-	Context->cases.memory_blocks = AllocZero(1, DataBlockRec);
-        Context->cases.memory_blocks->Prev = Prev;
-	Context->cases.memory_blocks->Head =
-	    Alloc(static_cast<size_t>(Context->cases.block_size) *
-	          static_cast<size_t>(Context->schema.max_attribute + 2), AttValue);
+	/*  Build the block aside, so that a failure leaves the store as it was  */
+
+	c50_case_block Block;
+	Block.storage = c50_make_vector<AttValue>(Context,
+	    static_cast<size_t>(BlockSize) *
+	    static_cast<size_t>(Context->schema.max_attribute + 2));
+	c50_allocate_or_report(Context, [&] {
+	    Context->cases.memory_blocks.push_back(std::move(Block));
+	    return 0;
+	});
+	Context->cases.block_size = BlockSize;
     }
 
-    return Context->cases.memory_blocks->Head +
-	(Context->cases.memory_blocks->Allocated++) *
-	(Context->schema.max_attribute+2) + 1;
-}
+    c50_case_block &Last = Context->cases.memory_blocks.back();
 
-
-
-void FreeCases(c50_context *Context)
-/*   ---------  */
-{
-    DataBlock	Prev;
-
-    while ( Context->cases.memory_blocks )
-    {
-	Prev = Context->cases.memory_blocks->Prev;
-	Free(Context->cases.memory_blocks->Head);
-	Free(Context->cases.memory_blocks);
-	Context->cases.memory_blocks = Prev;
-    }
+    return Last.storage.data() +
+	(Last.allocated++) * (Context->schema.max_attribute+2) + 1;
 }
 
 
@@ -328,7 +307,7 @@ void FreeLastCase(c50_context *Context, DataRec Case)
 /*   ------------  */
 {
     (void) Case;
-    Context->cases.memory_blocks->Allocated--;
+    Context->cases.memory_blocks.back().allocated--;
 }
 
 
@@ -683,7 +662,7 @@ const char *CaseLabel(c50_context *Context, CaseNo N)
     const char *p;
 
     if ( Context->schema.label_attribute &&
-	 (p = Context->ignored_values +
+	 (p = Context->ignored_values.data() +
 	      SVal(Context->cases.records[N], Context->schema.label_attribute)) )
 	;
     else
@@ -1047,7 +1026,7 @@ void Cleanup(c50_context *Context)
 
     /*  Stuff from attribute winnowing  */
 
-    FreeUnlessNil(Context->cases.saved_records);				Context->cases.saved_records = Nil;
+    c50_release_vector(Context->cases.saved_records);
     FreeUnlessNil(Context->training.attribute_importance);
     Context->training.attribute_importance = Nil;
     FreeUnlessNil(Context->training.split_attributes);
@@ -1114,8 +1093,8 @@ void Cleanup(c50_context *Context)
     FreeUnlessNil(Context->evaluation.utility_bands);				Context->evaluation.utility_bands = Nil;
     FreeUnlessNil(Context->evaluation.utility_costs);				Context->evaluation.utility_costs = Nil;
 
-    FreeUnlessNil(Context->cases.some_missing);				Context->cases.some_missing = Nil;
-    FreeUnlessNil(Context->cases.some_not_applicable);				Context->cases.some_not_applicable = Nil;
+    c50_release_vector(Context->cases.some_missing);
+    c50_release_vector(Context->cases.some_not_applicable);
 
     FreeNames(Context);
 

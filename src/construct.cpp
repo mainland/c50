@@ -92,10 +92,10 @@ void ConstructClassifiers(c50_context *Context)
 
     /*  Preserve original case order  */
 
-    Context->cases.saved_records = Alloc(Context->cases.max_case+1, DataRec);
+    Context->cases.saved_records = c50_make_vector<DataRec>(Context, Context->cases.max_case+1);
     if ( Context->cases.max_case >= 0 )
     {
-	memcpy(Context->cases.saved_records, Context->cases.records,
+	memcpy(Context->cases.saved_records.data(), Context->cases.records.data(),
 	       (Context->cases.max_case+1) * sizeof(DataRec));
     }
 
@@ -170,7 +170,7 @@ void ConstructClassifiers(c50_context *Context)
 
 	if ( Context->cases.max_case >= 0 )
 	{
-	    memcpy(Context->cases.records, Context->cases.saved_records,
+	    memcpy(Context->cases.records.data(), Context->cases.saved_records.data(),
 		   (Context->cases.max_case+1) * sizeof(DataRec)); /* restore */
 	}
 
@@ -195,7 +195,7 @@ void ConstructClassifiers(c50_context *Context)
 
 	if ( Context->cases.max_case >= 0 )
 	{
-	    memcpy(Context->cases.records, Context->cases.saved_records,
+	    memcpy(Context->cases.records.data(), Context->cases.saved_records.data(),
 		   (Context->cases.max_case+1) * sizeof(DataRec)); /* restore */
 	}
 
@@ -359,7 +359,7 @@ void ConstructClassifiers(c50_context *Context)
 	Context->costs.unit_weights = false;
     }
 
-    FreeUnlessNil(Context->cases.saved_records);				Context->cases.saved_records = Nil;
+    c50_release_vector(Context->cases.saved_records);
 
     /*  Decide whether boosting should be abandoned  */
 

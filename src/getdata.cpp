@@ -87,11 +87,11 @@ void GetDataInput(c50_context *Context, c50_input *Input, Boolean Train,
 
     /*  Don't reset case count if appending data for xval  */
 
-    if ( Train || ! Context->cases.records )
+    if ( Train || Context->cases.records.empty() )
     {
 	Context->cases.max_case = CaseSpace = 0;
 	Context->max_label = 0;
-	Context->cases.records = Alloc(1, DataRec);	/* for error reporting */
+	Context->cases.records = c50_make_vector<DataRec>(Context, 1);	/* for error reporting */
     }
     else
     {
@@ -165,7 +165,7 @@ void GetDataInput(c50_context *Context, c50_input *Input, Boolean Train,
 	    }
 
 	    CaseSpace += Inc;
-	    Realloc(Context->cases.records, CaseSpace+1, DataRec);
+	    c50_resize_vector(Context, Context->cases.records, CaseSpace+1);
 	}
 
 	/*  Ignore cases with unknown class  */
@@ -232,7 +232,7 @@ DataRec GetDataRecInput(c50_context *Context, c50_input *Input, Boolean Train)
 		    CheckValue(Context, DVec, Att);
 		}
 
-		if ( Context->cases.some_missing )
+		if ( ! Context->cases.some_missing.empty() )
 		{
 		    Context->cases.some_missing[Att] |= Unknown(DVec, Att);
 		    Context->cases.some_not_applicable[Att]   |= NotApplic(Context, DVec, Att);
@@ -266,7 +266,7 @@ DataRec GetDataRecInput(c50_context *Context, c50_input *Input, Boolean Train)
 		/*  Set marker to indicate missing value  */
 
 		DVal(DVec, Att) = UNKNOWN;
-		if ( Context->cases.some_missing ) Context->cases.some_missing[Att] = true;
+		if ( ! Context->cases.some_missing.empty() ) Context->cases.some_missing[Att] = true;
 	    }
 	    else
 	    if ( Att != Context->schema.class_attribute && ! strcmp(Name, "N/A") )
@@ -274,7 +274,7 @@ DataRec GetDataRecInput(c50_context *Context, c50_input *Input, Boolean Train)
 		/*  Set marker to indicate not applicable  */
 
 		DVal(DVec, Att) = NA;
-		if ( Context->cases.some_not_applicable ) Context->cases.some_not_applicable[Att] = true;
+		if ( ! Context->cases.some_not_applicable.empty() ) Context->cases.some_not_applicable[Att] = true;
 	    }
 	    else
 	    if ( Discrete(Att) )
@@ -415,7 +415,7 @@ DataRec GetDataRecInput(c50_context *Context, c50_input *Input, Boolean Train)
 	}
 
     if ( Context->schema.label_attribute &&
-	     (Chars = strlen(Context->ignored_values +
+	     (Chars = strlen(Context->ignored_values.data() +
 			     SVal(DVec, Context->schema.label_attribute))) >
 		 Context->max_label )
     {
@@ -514,35 +514,27 @@ int StoreIVal(c50_context *Context, String S)
 /*  ---------  */
 {
     int		StartIx, Length;
+    const int	Size = static_cast<int>(Context->ignored_values.size());
 
     /*  A label has at most 1000 bytes, so the offset and its sum with
 	the length fit in an int while the size does  */
 
-    if ( (Length=strlen(S) + 1) >
-	 Context->ignored_values_size - Context->ignored_values_offset )
+    if ( (Length=strlen(S) + 1) > Size - Context->ignored_values_offset )
     {
-	if ( Context->ignored_values )
+	if ( ! Size )
 	{
-	    if ( ! GrowsWithinInt(Context->ignored_values_size, 32768) )
-	    {
-		Error(Context, NOMEM, "", "");
-	    }
-
-	    Context->ignored_values_size += 32768;
-	    Realloc(Context->ignored_values, Context->ignored_values_size,
-		    char);
-	}
-	else
-	{
-	    Context->ignored_values_size   = 32768;
 	    Context->ignored_values_offset = 0;
-	    Context->ignored_values = Alloc(Context->ignored_values_size,
-					    char);
 	}
+	else if ( ! GrowsWithinInt(Size, 32768) )
+	{
+	    Error(Context, NOMEM, "", "");
+	}
+
+	c50_resize_vector(Context, Context->ignored_values, Size + 32768);
     }
 
     StartIx = Context->ignored_values_offset;
-    strcpy(Context->ignored_values + StartIx, S);
+    strcpy(Context->ignored_values.data() + StartIx, S);
     Context->ignored_values_offset += Length;
 
     return StartIx;
@@ -560,13 +552,10 @@ int StoreIVal(c50_context *Context, String S)
 void FreeData(c50_context *Context)
 /*   --------  */
 {
-    FreeCases(Context);
-
-    FreeUnlessNil(Context->ignored_values);
-    Context->ignored_values = Nil;
-    Context->ignored_values_size = Context->ignored_values_offset = 0;
-
-    Free(Context->cases.records);		Context->cases.records = Nil;
+    c50_release_vector(Context->cases.memory_blocks);
+    c50_release_vector(Context->ignored_values);
+    Context->ignored_values_offset = 0;
+    c50_release_vector(Context->cases.records);
 
     Context->cases.max_case = -1;
 }

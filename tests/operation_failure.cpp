@@ -44,12 +44,11 @@ static void leave_allocations(c50_context *context, void *)
 {
     context->training.boost_vote_block =
         static_cast<float *>(malloc(16 * sizeof(float)));
-    context->cases.some_missing =
-        static_cast<unsigned char *>(malloc(16));
+    context->cases.some_missing.resize(16);
     context->evaluation.utility_errors =
         static_cast<int *>(malloc(16 * sizeof(int)));
     context->class_sum = static_cast<float *>(malloc(16 * sizeof(float)));
-    context->ignored_values = static_cast<char *>(malloc(16));
+    context->ignored_values.resize(16);
 }
 int main()
 {

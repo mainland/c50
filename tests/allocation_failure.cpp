@@ -194,6 +194,20 @@ int main(int argc, char **argv)
         exercise("dense attribute usage", context, [&] {
             dense_model.attribute_usage(context, dense);
         });
+        // More cases than one record array step and one block hold, so that
+        // failures fall while the records grow and while a block is added.
+        std::string many_cases;
+        for (unsigned row = 0; row < 8300; ++row)
+            many_cases += row % 2 ? "1, yes\n" : "0, no\n";
+        auto many_model = c50::model::load(context, c50::model_kind::tree, names, tree);
+        exercise("read many cases", context, [&] { many_model.predict(context, many_cases); });
+        // Labels fill more than one step of the ignored-value text.
+        const std::string label_names = "no, yes.\nid: label.\nx: continuous.\n";
+        std::string labelled_cases;
+        for (unsigned row = 0; row < 4000; ++row)
+            labelled_cases += "case" + std::to_string(row) + ", 1, yes\n";
+        auto label_model = c50::model::load(context, c50::model_kind::tree, label_names, tree);
+        exercise("read labels", context, [&] { label_model.predict(context, labelled_cases); });
         exercise("inspect tree", context, [&] { dense_model.inspect(context); });
         exercise("implicit boolean", context, [&] {
             c50::model::train(context, c50::model_kind::tree,

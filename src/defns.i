@@ -304,12 +304,7 @@ typedef  struct  _elt_rec
 #define	 OP_END			99
 
 
-typedef  union  _attribute_value
-	 {
-	    DiscrValue	_discr_val;
-	    ContValue	_cont_val;
-	 }
-	 AttValue, *DataRec;
+typedef  union  _attribute_value  AttValue, *DataRec;
 
 
 }  // namespace c50::core
@@ -719,7 +714,6 @@ void        *PreallocArray(c50_context *Context, void *Present,
                            size_t Number, size_t Size);
 void	    FreeVector(void **V, int First, int Last);
 DataRec	    NewCase(c50_context *Context);
-void	    FreeCases(c50_context *Context);
 void	    FreeLastCase(c50_context *Context, DataRec Case);
 void	    Error(c50_context *Context, int ErrNo, const char *S1,
 			 const char *S2);

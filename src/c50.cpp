@@ -325,8 +325,8 @@ void Run(c50_context *Context, void *UserData)
 
     /*  Allocate space for Context->cases.some_missing[] and Context->cases.some_not_applicable[] */
 
-    Context->cases.some_missing = AllocZero(Context->schema.max_attribute+1, Boolean);
-    Context->cases.some_not_applicable   = AllocZero(Context->schema.max_attribute+1, Boolean);
+    Context->cases.some_missing = c50_make_vector<unsigned char>(Context, Context->schema.max_attribute+1);
+    Context->cases.some_not_applicable = c50_make_vector<unsigned char>(Context, Context->schema.max_attribute+1);
 
     /*  Read data file  */
 
