@@ -502,7 +502,6 @@ Boolean	    AppendDynamicValue(c50_context *Context, Attribute Att,
 int	    Which(const char *Val, const std::vector<std::string> &List,
 		  int First, int Last);
 void	    ListAttsUsed(c50_context *Context);
-void	    FreeNames(c50_context *Context);
 int	    InChar(c50_context *Context, c50_input *f);
 
 	/* implicitatt.c */
@@ -562,7 +561,6 @@ void	    ScanTree(Tree T, Boolean *Used);
 	/* formtree.c */
 
 void	    InitialiseTreeData(c50_context *Context);
-void	    FreeTreeData(c50_context *Context);
 void	    SetMinGainThresh(c50_context *Context);
 void	    FormTree(c50_context *Context, CaseNo, CaseNo, int, Tree *);
 void	    SampleEstimate(c50_context *Context, CaseNo Fp, CaseNo Lp,
