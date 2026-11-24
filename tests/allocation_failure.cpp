@@ -245,6 +245,38 @@ int main(int argc, char **argv)
                 "y: 1, 2.\ny: continuous.\nx: continuous.\n",
                 "entries=\"1\"\ntype=\"0\" class=\"y <= 1\" freq=\"1,0,0\"\n");
         });
+        c50::options winnowed;
+        winnowed.winnow = true;
+        for (auto kind : {c50::model_kind::tree, c50::model_kind::rules})
+            exercise(kind == c50::model_kind::tree ? "winnowed tree" : "winnowed rules", context, [&] {
+                c50::model::train(context, kind, boost_names, boost_data, winnowed);
+            });
+        c50::options boosted_subsets = boosted;
+        boosted_subsets.subset_splits = true;
+        exercise("boosted subset tree", context, [&] {
+            c50::model::train(context, c50::model_kind::tree,
+                              category_names, category_data, boosted_subsets);
+        });
+        c50::options sampled;
+        sampled.sample_fraction = 0.5;
+        sampled.random_seed = 7;
+        for (auto kind : {c50::model_kind::tree, c50::model_kind::rules})
+            exercise(kind == c50::model_kind::tree ? "sampled tree" : "sampled rules", context, [&] {
+                c50::model::train(context, kind, boost_names, boost_data, sampled);
+            });
+        const std::string costs = "B, A: 3\n";
+        for (auto kind : {c50::model_kind::tree, c50::model_kind::rules}) {
+            const char *label = kind == c50::model_kind::tree ? "costs tree" : "costs rules";
+            exercise(label, context, [&] {
+                c50::model::train(context, kind, boost_names, boost_data, {}, costs);
+            });
+            auto costly = c50::model::train(context, kind, boost_names, boost_data, {}, costs);
+            const auto text = costly.serialized_data();
+            exercise("load with costs", context, [&] {
+                c50::model::load(context, kind, boost_names, text, costs);
+            });
+            exercise("predict with costs", context, [&] { costly.predict(context, boost_data); });
+        }
         auto model = c50::model::load(context, c50::model_kind::tree, names, tree);
         exercise("predict", context, [&] { model.predict(context, data); });
     } catch (const std::exception &error) {

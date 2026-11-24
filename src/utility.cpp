@@ -229,6 +229,15 @@ void *Pcalloc(c50_context *Context, size_t Number, size_t Size)
 
 
 
+[[noreturn]] void c50_report_no_memory(c50_context *Context)
+{
+    Error(Context, NOMEM, "", "");
+    /*  Error throws std::bad_alloc for NOMEM.  */
+    throw std::bad_alloc();
+}
+
+
+
 void *PreallocArray(c50_context *Context, void *Present, size_t Number,
                       size_t Size)
 {

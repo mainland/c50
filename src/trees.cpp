@@ -551,7 +551,7 @@ Tree Leaf(c50_context *Context, double *Freq, ClassNo NodeClass,
     ClassNo	c;
 
     Node = AllocZero(1, TreeRec);
-    std::unique_ptr<TreeRec, decltype(&FreeTree)> owner(Node, &FreeTree);
+    c50_tree_owner owner(Node);
 
     Node->ClassDist = AllocZero(Context->schema.max_class+1, CaseCount);
     if ( Freq )
@@ -728,7 +728,7 @@ Tree CopyTree(c50_context *Context, Tree T)
     New->ClassDist = Nil;
     New->Subset = Nil;
     New->Branch = Nil;
-    std::unique_ptr<TreeRec, decltype(&FreeTree)> owner(New, &FreeTree);
+    c50_tree_owner owner(New);
 
     New->ClassDist = Alloc(Context->schema.max_class+1, CaseCount);
     memcpy(New->ClassDist, T->ClassDist, (Context->schema.max_class + 1) * sizeof(CaseCount));

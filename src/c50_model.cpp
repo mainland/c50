@@ -29,13 +29,6 @@ using c50_dense_dataset = c50::dense_dataset;
 using owned_model = std::unique_ptr<c50_model>;
 using owned_predictions = std::unique_ptr<c50_predictions>;
 
-std::size_t c50_prediction_score_count(std::size_t rows, std::size_t columns)
-{
-    if (rows && columns > std::vector<double>().max_size() / rows)
-        throw std::bad_alloc();
-    return rows * columns;
-}
-
 }  // namespace c50::core
 
 struct c50::detail::model_data
@@ -682,7 +675,8 @@ static void PredictParsedModel(c50_context *Context, void *user_data)
 
     const size_t row_count = Context->cases.max_case + 1;
     const size_t class_count = predictions->class_names.size();
-    const size_t score_count = c50_prediction_score_count(row_count, class_count);
+    const size_t score_count = c50_flat_table_size<double>(
+        Context, row_count, class_count);
     predictions->class_indices.resize(row_count);
     predictions->confidences.resize(row_count);
     predictions->scores.resize(score_count);

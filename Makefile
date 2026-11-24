@@ -80,6 +80,7 @@ objects = $(sources:.cpp=.o)
 
 headers =\
 	include/c50/c50.hpp\
+	$(SRC_DIR)/c50_alloc.h\
 	$(SRC_DIR)/c50_api_internal.h\
 	$(SRC_DIR)/c50_file.h\
 	$(SRC_DIR)/c50_index.h\
