@@ -278,27 +278,29 @@ float TrialTreeCost(c50_context *Context, Boolean FirstTime)
     memset(Context->splits.tested_attributes.data(), 0, Context->schema.max_attribute+1);		/* reset tested attributes */
 
     SetMinGainThresh(Context);
-    FormTree(Context, 0, Cut, 0, &Context->trees.winnow);
+    c50_tree_slot Grown;
+    FormTree(Context, 0, Cut, 0, Grown.get());
+    Context->trees.winnow = Grown.take();
 
     if ( FirstTime )
     {
 	/*  Find attributes used in unpruned tree  */
 
-	ScanTree(Context->trees.winnow, Context->training.split_attributes.data());
+	ScanTree(Context->trees.winnow.get(), Context->training.split_attributes.data());
     }
 
-    Prune(Context, Context->trees.winnow);
+    Prune(Context, Context->trees.winnow.get());
 
     Context->options.verbosity = SaveVERBOSITY;
     Context->cases.max_case   = SaveMaxCase;
     Context->options.minimum_cases  = SaveMINITEMS;
 
     Verbosity(2,
-	PrintTree(Context, Context->trees.winnow, "Winnowing tree:");
+	PrintTree(Context, Context->trees.winnow.get(), "Winnowing tree:");
 	c50_diagnostic_printf(Context->io.output, "\n  training error cost %g\n",
-		ErrCost(Context, Context->trees.winnow, 0, Cut)))
+		ErrCost(Context, Context->trees.winnow.get(), 0, Cut)))
 
-    Base = ErrCost(Context, Context->trees.winnow, Cut+1, Context->cases.max_case);
+    Base = ErrCost(Context, Context->trees.winnow.get(), Cut+1, Context->cases.max_case);
 
     Verbosity(1,
 	c50_diagnostic_printf(Context->io.output, "  initial error cost %g\n", Base))
@@ -307,7 +309,7 @@ float TrialTreeCost(c50_context *Context, Boolean FirstTime)
     {
 	/*  Check each attribute used in pruned tree  */
 
-	ScanTree(Context->trees.winnow, Context->training.used_attributes.data());
+	ScanTree(Context->trees.winnow.get(), Context->training.used_attributes.data());
 
 	ForEach(Att, 1, Context->schema.max_attribute)
 	{
@@ -332,7 +334,7 @@ float TrialTreeCost(c50_context *Context, Boolean FirstTime)
 
 	    Context->schema.special_status[Att] ^= SKIP;
 
-	    Cost = ErrCost(Context, Context->trees.winnow, Cut+1, Context->cases.max_case);
+	    Cost = ErrCost(Context, Context->trees.winnow.get(), Cut+1, Context->cases.max_case);
 
 	    Context->training.attribute_importance[Att] =
 		( Cost < Base ? -1 :
@@ -347,10 +349,7 @@ float TrialTreeCost(c50_context *Context, Boolean FirstTime)
 	}
     }
 
-    if ( Context->trees.winnow )
-    {
-	FreeTree(Context->trees.winnow);				Context->trees.winnow = Nil;
-    }
+    Context->trees.winnow.reset();
 
     return Base;
 }

@@ -576,8 +576,8 @@ ClassNo BoostClassify(c50_context *Context, DataRec Case, int MaxTrial)
 
     ForEach(t, 0, MaxTrial)
     {
-	Best = ( Context->options.rules ? RuleClassify(Context, Case, Context->rules.sets[t]) :
-		 TreeClassify(Context, Case, Context->trees.pruned[t]) );
+	Best = ( Context->options.rules ? RuleClassify(Context, Case, Context->rules.sets[t].get()) :
+		 TreeClassify(Context, Case, Context->trees.pruned[t].get()) );
 
 	Context->votes[Best] += Context->confidence;
 	Total += Context->confidence;
@@ -662,8 +662,8 @@ ClassNo Classify(c50_context *Context, DataRec Case)
 {
 
     return ( Context->options.trials > 1 ? BoostClassify(Context, Case, Context->options.trials-1) :
-	     Context->options.rules ?	  RuleClassify(Context, Case, Context->rules.sets[0]) :
-		  TreeClassify(Context, Case, Context->trees.pruned[0]) );
+	     Context->options.rules ?	  RuleClassify(Context, Case, Context->rules.sets[0].get()) :
+		  TreeClassify(Context, Case, Context->trees.pruned[0].get()) );
 }
 
 
@@ -699,21 +699,21 @@ float Interpolate(Tree T, ContValue Val)
 void FreeClassifier(c50_context *Context, int trial)
 /*   --------------  */
 {
-    if ( Context->trees.raw )
+    const size_t Slot = static_cast<size_t>(trial);
+
+    if ( Slot < Context->trees.raw.size() )
     {
-	FreeTree(Context->trees.raw[trial]);
-	Context->trees.raw[trial] = Nil;
+	Context->trees.raw[Slot].reset();
     }
 
-    if ( Context->trees.pruned )
+    if ( Slot < Context->trees.pruned.size() )
     {
-	FreeTree(Context->trees.pruned[trial]);
-	Context->trees.pruned[trial] = Nil;
+	Context->trees.pruned[Slot].reset();
     }
 
-    if ( Context->options.rules && Context->rules.sets && Context->rules.sets[trial] )
+    if ( Slot < Context->rules.sets.size() )
     {
-	FreeRules(Context->rules.sets[trial]);			Context->rules.sets[trial] = Nil;
+	Context->rules.sets[Slot].reset();
     }
 }
 

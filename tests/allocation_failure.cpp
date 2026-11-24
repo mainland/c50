@@ -344,6 +344,17 @@ int main(int argc, char **argv)
                 c50::model::train(context, kind, category_names, category_data,
                                   winnowed_subsets);
             });
+        /* Winnowing with boosting grows a winnowing tree and then a classifier
+           for each trial. */
+        c50::options winnowed_boosted = boosted;
+        winnowed_boosted.winnow = true;
+        for (auto kind : {c50::model_kind::tree, c50::model_kind::rules})
+            exercise(kind == c50::model_kind::tree ? "winnowed boosted tree"
+                                                   : "winnowed boosted rules",
+                     context, [&] {
+                c50::model::train(context, kind, boost_names, boost_data,
+                                  winnowed_boosted);
+            });
         /* Enough cases and attributes that the queue of attributes goes to
            more than one worker, with discrete and continuous attributes and
            subset splits, so that the workers fill their rows of the subset

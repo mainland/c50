@@ -136,17 +136,20 @@ void ConstructClassifiers(c50_context *Context)
 	/*  Update count here in case tree construction is interrupted  */
 
 	Context->trees.max_tree = Context->trees.trial;
-	Context->trees.raw[Context->trees.max_tree] = Context->trees.pruned[Context->trees.max_tree] = Nil;
-	if ( Context->options.rules ) Context->rules.sets[Context->trees.max_tree] = Nil;
+	Context->trees.raw[Context->trees.max_tree].reset();
+	Context->trees.pruned[Context->trees.max_tree].reset();
+	if ( Context->options.rules ) Context->rules.sets[Context->trees.max_tree].reset();
 
 	memset(Context->splits.tested_attributes.data(), 0, Context->schema.max_attribute+1);		/* reset tested attributes */
 
-	FormTree(Context, Bp, Context->cases.max_case, 0, &Context->trees.raw[Context->trees.trial]);
+	c50_tree_slot Grown;
+	FormTree(Context, Bp, Context->cases.max_case, 0, Grown.get());
+	Context->trees.raw[Context->trees.trial] = Grown.take();
 
 	/*  Prune the raw tree to minimise expected misclassification cost  */
 
 	Verbosity(1, if ( ! Context->options.rules )
-	    PrintTree(Context, Context->trees.raw[Context->trees.trial], "Before pruning:"))
+	    PrintTree(Context, Context->trees.raw[Context->trees.trial].get(), "Before pruning:"))
 
 	NotifyStage(Context, SIMPLIFYTREE);
 	Progress(Context, -(Context->cases.max_case+1));
@@ -156,16 +159,15 @@ void ConstructClassifiers(c50_context *Context)
 
 	if ( Context->options.verbosity && ! Context->options.rules )
 	{
-	    Context->trees.pruned[Context->trees.trial] = CopyTree(Context, Context->trees.raw[Context->trees.trial]);
+	    Context->trees.pruned[Context->trees.trial].reset(CopyTree(Context, Context->trees.raw[Context->trees.trial].get()));
 	    if ( Context->costs.has_costs() )
 	    {
-		RestoreDistribs(Context, Context->trees.raw[Context->trees.trial]);
+		RestoreDistribs(Context, Context->trees.raw[Context->trees.trial].get());
 	    }
 	}
 	else
 	{
-	    Context->trees.pruned[Context->trees.trial] = Context->trees.raw[Context->trees.trial];
-	    Context->trees.raw[Context->trees.trial] = Nil;
+	    Context->trees.pruned[Context->trees.trial] = std::move(Context->trees.raw[Context->trees.trial]);
 	}
 
 	if ( Context->cases.max_case >= 0 )
@@ -174,23 +176,23 @@ void ConstructClassifiers(c50_context *Context)
 		   (Context->cases.max_case+1) * sizeof(DataRec)); /* restore */
 	}
 
-	Prune(Context, Context->trees.pruned[Context->trees.trial]);
+	Prune(Context, Context->trees.pruned[Context->trees.trial].get());
 
-	AdjustAllThresholds(Context, Context->trees.pruned[Context->trees.trial]);
+	AdjustAllThresholds(Context, Context->trees.pruned[Context->trees.trial].get());
 
 	/*  Record tree parameters for later  */
 
 	if ( ! Context->trees.trial )
 	{
-	    BaseLeaves = ( Context->options.rules || Context->options.subset_splits ? TreeSize(Context->trees.pruned[0]) :
+	    BaseLeaves = ( Context->options.rules || Context->options.subset_splits ? TreeSize(Context->trees.pruned[0].get()) :
 					     ExpandedLeafCount(Context,
-						       Context->trees.pruned[0]) );
+						       Context->trees.pruned[0].get()) );
 	}
 	NoStructure = ! Context->trees.pruned[Context->trees.trial]->NodeType;
 
 	if ( Context->options.probabilistic_thresholds )
 	{
-	    SoftenThresh(Context, Context->trees.pruned[Context->trees.trial]);
+	    SoftenThresh(Context, Context->trees.pruned[Context->trees.trial].get());
 	}
 
 	if ( Context->cases.max_case >= 0 )
@@ -201,18 +203,18 @@ void ConstructClassifiers(c50_context *Context)
 
 	if ( Context->options.rules )
 	{
-	    Context->rules.sets[Context->trees.trial] = FormRules(Context, Context->trees.pruned[Context->trees.trial]);
+	    Context->rules.sets[Context->trees.trial].reset(FormRules(Context, Context->trees.pruned[Context->trees.trial].get()));
 	    NoStructure |= ! Context->rules.sets[Context->trees.trial]->SNRules;
 
-	    PrintRules(Context, Context->rules.sets[Context->trees.trial], T_Rules);
+	    PrintRules(Context, Context->rules.sets[Context->trees.trial].get(), T_Rules);
 	    c50_diagnostic_printf(Context->io.output, "\n" T_Default_class ": %s\n",
 			Context->schema.class_name(Context->rules.sets[Context->trees.trial]->SDefault));
 
-	    FreeTree(Context->trees.pruned[Context->trees.trial]);			Context->trees.pruned[Context->trees.trial] = Nil;
+	    Context->trees.pruned[Context->trees.trial].reset();
 	}
 	else
 	{
-	    PrintTree(Context, Context->trees.pruned[Context->trees.trial], T_Tree);
+	    PrintTree(Context, Context->trees.pruned[Context->trees.trial].get(), T_Tree);
 	}
 
 	if ( Context->trees.trial == Context->options.trials-1 ) continue;
@@ -235,8 +237,8 @@ void ConstructClassifiers(c50_context *Context)
 		continue;
 	    }
 
-	    Pred = ( Context->options.rules ? RuleClassify(Context, Context->cases.records[i], Context->rules.sets[Context->trees.trial]) :
-		     TreeClassify(Context, Context->cases.records[i], Context->trees.pruned[Context->trees.trial]) );
+	    Pred = ( Context->options.rules ? RuleClassify(Context, Context->cases.records[i], Context->rules.sets[Context->trees.trial].get()) :
+		     TreeClassify(Context, Context->cases.records[i], Context->trees.pruned[Context->trees.trial].get()) );
 
 	    Real = Class(Context->cases.records[i]);
 
@@ -377,14 +379,14 @@ void ConstructClassifiers(c50_context *Context)
 	{
 	    ForEach(Context->trees.trial, 0, Context->options.trials-1)
 	    {
-		SaveTree(Context, Context->trees.pruned[Context->trees.trial], ".tree");
+		SaveTree(Context, Context->trees.pruned[Context->trees.trial].get(), ".tree");
 	    }
 	}
 	else
 	{
 	    ForEach(Context->trees.trial, 0, Context->options.trials-1)
 	    {
-		SaveRules(Context, Context->rules.sets[Context->trees.trial], ".rules");
+		SaveRules(Context, Context->rules.sets[Context->trees.trial].get(), ".rules");
 	    }
 	}
 
@@ -586,18 +588,18 @@ void EvaluateSingle(c50_context *Context, int Flags)
 
 	if ( Context->options.rules )
 	{
-	    PredClass = RuleClassify(Context, Context->cases.records[i], Context->rules.sets[0]);
+	    PredClass = RuleClassify(Context, Context->cases.records[i], Context->rules.sets[0].get());
 	}
 	else
 	{
 	    Verbosity(1,
-		PredClass = TreeClassify(Context, Context->cases.records[i], Context->trees.raw[0]);
+		PredClass = TreeClassify(Context, Context->cases.records[i], Context->trees.raw[0].get());
 		if ( PredClass != RealClass )
 		{
 		    RawErrs++;
 		})
 
-	    PredClass = TreeClassify(Context, Context->cases.records[i], Context->trees.pruned[0]);
+	    PredClass = TreeClassify(Context, Context->cases.records[i], Context->trees.pruned[0].get());
 	}
 	assert(PredClass > 0 && PredClass <= Context->schema.max_class);
 
@@ -632,13 +634,13 @@ void EvaluateSingle(c50_context *Context, int Flags)
 	Verbosity(1,
 	{
 	    c50_diagnostic_printf(Context->io.output, "  %4d %4d(%4.1f%%)  ",
-		   TreeSize(Context->trees.raw[0]), RawErrs, CountPercent(RawErrs, Tests));
+		   TreeSize(Context->trees.raw[0].get()), RawErrs, CountPercent(RawErrs, Tests));
 	})
 
 	/*  Results for pruned tree  */
 
 	c50_diagnostic_printf(Context->io.output, "  %4d %4d(%4.1f%%)",
-	       TreeSize(Context->trees.pruned[0]), Errs, CountPercent(Errs, Tests));
+	       TreeSize(Context->trees.pruned[0].get()), Errs, CountPercent(Errs, Tests));
     }
 
     if ( Context->costs.has_costs() )
@@ -801,7 +803,7 @@ void EvaluateBoost(c50_context *Context, int Flags)
 	else
 	{
 	    c50_diagnostic_printf(Context->io.output, "  %4d %4d(%4.1f%%)",
-		   TreeSize(Context->trees.pruned[t]), Errs[t], CountPercent(Errs[t], Tests));
+		   TreeSize(Context->trees.pruned[t].get()), Errs[t], CountPercent(Errs[t], Tests));
 	}
 
 	if ( Context->costs.has_costs() )

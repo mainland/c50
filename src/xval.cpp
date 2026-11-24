@@ -117,13 +117,13 @@ void CrossVal(c50_context *Context)
 	if ( Context->options.trials == 1 )
 	{
 	    Context->cross_validation.results[f][0] = ( Context->options.rules ? Context->rules.sets[0]->SNRules :
-				     TreeSize(Context->trees.pruned[0]) );
+				     TreeSize(Context->trees.pruned[0].get()) );
 	    Next = Start;
 	    ForEach(i, 0, Size-1)
 	    {
 		Context->cases.records[i] = Context->cross_validation.blocked_cases[Next];
-		c = ( Context->options.rules ? RuleClassify(Context, Context->cross_validation.blocked_cases[Next], Context->rules.sets[0]) :
-			      TreeClassify(Context, Context->cross_validation.blocked_cases[Next], Context->trees.pruned[0]) );
+		c = ( Context->options.rules ? RuleClassify(Context, Context->cross_validation.blocked_cases[Next], Context->rules.sets[0].get()) :
+			      TreeClassify(Context, Context->cross_validation.blocked_cases[Next], Context->trees.pruned[0].get()) );
 		if ( c != Class(Context->cross_validation.blocked_cases[Next]) )
 		{
 		    Context->cross_validation.results[f][1] += 1.0;

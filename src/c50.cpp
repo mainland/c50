@@ -385,7 +385,7 @@ void Run(c50_context *Context, void *UserData)
     InitialiseTreeData(Context);
     if ( Context->options.rules )
     {
-	Context->rules.sets = AllocZero(Context->options.trials+1, CRuleSet);
+	Context->rules.sets = c50_make_vector<c50_ruleset_owner>(Context, Context->options.trials+1);
     }
 
     if ( Context->options.winnow )

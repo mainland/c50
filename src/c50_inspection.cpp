@@ -145,9 +145,9 @@ c50::model_inspection c50_build_inspection(c50_context *Context)
         result.feature_names.emplace_back(Context->schema.attribute_names[index]);
     for (int trial = 0; trial < Context->options.trials; ++trial) {
         if (Context->options.rules)
-            result.rulesets.push_back(inspect_rules(Context, Context->rules.sets[trial]));
+            result.rulesets.push_back(inspect_rules(Context, Context->rules.sets[trial].get()));
         else
-            result.trees.push_back(inspect_tree(Context, Context->trees.pruned[trial]));
+            result.trees.push_back(inspect_tree(Context, Context->trees.pruned[trial].get()));
     }
     return result;
 }

@@ -159,8 +159,8 @@ void InitialiseTreeData(c50_context *Context)
     Attribute	Att;
     size_t	NoAttributes;
 
-    Context->trees.raw	     = AllocZero(Context->options.trials+1, Tree);
-    Context->trees.pruned   = AllocZero(Context->options.trials+1, Tree);
+    Context->trees.raw	     = c50_make_vector<c50_tree_owner>(Context, Context->options.trials+1);
+    Context->trees.pruned   = c50_make_vector<c50_tree_owner>(Context, Context->options.trials+1);
 
     const size_t AttributeSlots = static_cast<size_t>(Context->schema.max_attribute) + 1;
 
@@ -255,8 +255,10 @@ void InitialiseTreeData(c50_context *Context)
 void FreeTreeData(c50_context *Context)
 /*   ------------  */
 {
-    FreeUnlessNil(Context->trees.raw);					Context->trees.raw = Nil;
-    FreeUnlessNil(Context->trees.pruned);				Context->trees.pruned = Nil;
+    c50_release_vector(Context->trees.raw);
+    c50_release_vector(Context->trees.pruned);
+    Context->trees.winnow.reset();
+    c50_release_vector(Context->rules.sets);
 
     c50_release_vector(Context->splits.tested_attributes);
 

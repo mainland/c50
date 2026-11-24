@@ -222,9 +222,8 @@ int main(int argc, char *argv[])
 
     context->options.rules = false;
     context->trees.max_tree = 0;
-    context->trees.pruned =
-        static_cast<Tree *>(Pcalloc(context, 2, sizeof(Tree)));
-    context->trees.pruned[0] = InTree(context, &input);
+    context->trees.pruned = c50_make_vector<c50_tree_owner>(context, 2);
+    context->trees.pruned[0].reset(InTree(context, &input));
     if ( ! context->trees.pruned[0] || context->trees.pruned[0]->NodeType != 0 ||
          context->trees.pruned[0]->Leaf != 1 )
     {

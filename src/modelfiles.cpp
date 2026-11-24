@@ -626,9 +626,10 @@ void ReadHeaderMemory(c50_context *Context, c50_input *Input,
 Tree InTree(c50_context *Context, c50_input *Input)
 /*   ------  */
 {
-    Tree T=Nil;
+    c50_tree_slot Read;
 
-    return InTreeAt(Context, Input, &T);
+    if ( ! InTreeAt(Context, Input, Read.get()) ) return Nil;
+    return Read.take().release();
 }
 
 

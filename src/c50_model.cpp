@@ -186,18 +186,24 @@ static bool ParseModel(c50_context *Context, const c50_model *model)
     Context->trees.max_tree = Context->options.trials - 1;
     if ( Context->options.rules )
     {
-        Context->rules.sets = AllocZero(Context->options.trials + 1, CRuleSet);
+        Context->rules.sets = c50_make_vector<c50_ruleset_owner>(
+            Context, Context->options.trials + 1);
         ForEach(Context->trees.trial, 0, Context->options.trials - 1)
         {
-            InRulesAt(Context, &model_input, &Context->rules.sets[Context->trees.trial]);
+            c50_ruleset_slot Read;
+            InRulesAt(Context, &model_input, Read.get());
+            Context->rules.sets[Context->trees.trial] = Read.take();
         }
     }
     else
     {
-        Context->trees.pruned = AllocZero(Context->options.trials + 1, Tree);
+        Context->trees.pruned = c50_make_vector<c50_tree_owner>(
+            Context, Context->options.trials + 1);
         ForEach(Context->trees.trial, 0, Context->options.trials - 1)
         {
-            InTreeAt(Context, &model_input, &Context->trees.pruned[Context->trees.trial]);
+            c50_tree_slot Read;
+            InTreeAt(Context, &model_input, Read.get());
+            Context->trees.pruned[Context->trees.trial] = Read.take();
             if (Context->trees.pruned[Context->trees.trial]->Cases < Epsilon)
             {
                 c50_record_error(Context, c50::error_code::parse_error,
@@ -575,8 +581,8 @@ static void TrainModel(c50_context *Context, void *user_data)
     InitialiseTreeData(Context);
     if ( Context->options.rules )
     {
-        Context->rules.sets =
-            AllocZero(Context->options.trials + 1, CRuleSet);
+        Context->rules.sets = c50_make_vector<c50_ruleset_owner>(
+            Context, Context->options.trials + 1);
     }
     if ( Context->options.winnow )
     {
