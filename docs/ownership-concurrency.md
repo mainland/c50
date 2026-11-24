@@ -223,8 +223,9 @@ does not affect that call.
 native state described above. Its `predict_details` and `predict_details_dense`
 methods return ordinary `Predictions`. Calls on one Python predictor acquire an
 instance lock after releasing the GIL. Independent predictors can run in
-parallel. Dense inputs, including `not_applicable`, are copied before
-releasing the GIL. Persist the source
+parallel. Before releasing the GIL, the dense calls copy `not_applicable` and
+a `values` array that the caller holds. They read a converted `values`
+temporary, which no other code holds, directly. Persist the source
 `Model`, which supports pickling, and recreate predictors after loading it.
 
 The scikit-learn estimator creates one predictor per `predict` or

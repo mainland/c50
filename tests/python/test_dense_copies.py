@@ -129,13 +129,34 @@ def test_train_dense_does_not_copy_a_converted_temporary(layout: str) -> None:
     assert extra < MATRIX // 2
 
 
+@pytest.mark.parametrize("layout", ["float32", "fortran"])
+@pytest.mark.parametrize("call", ["model", "predictor", "usage"])
+def test_prediction_does_not_copy_a_converted_temporary(
+    layout: str, call: str
+) -> None:
+    # Prediction always copies the caller's float64 array, so converting must
+    # cost no more than the float64 input does.
+    converted = growth(layout, call, True)
+    own = growth("float64", call, True)
+    assert converted < own + MATRIX // 2
+
+
 def test_train_dense_still_copies_the_callers_array() -> None:
     extra = growth("float64", "train", True) - growth(
         "float64", "train", False
     )
-    assert extra > MATRIX // 2, extra
+    assert extra > MATRIX // 2
 
 
 def test_train_dense_copies_an_array_that_the_caller_keeps() -> None:
     extra = growth("holder", "train", True) - growth("holder", "train", False)
-    assert extra > MATRIX // 2, extra
+    assert extra > MATRIX // 2
+
+
+@pytest.mark.parametrize("call", ["model", "predictor", "usage"])
+def test_prediction_copies_an_array_that_the_caller_keeps(call: str) -> None:
+    # Prediction results add memory of their own, so compare with the call on a
+    # float64 array, which it always copies.
+    kept = growth("holder", call, True)
+    own = growth("float64", call, True)
+    assert kept > own - MATRIX // 4
