@@ -1151,6 +1151,16 @@ if(BUILD_TESTING)
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_report.sh"
     )
     add_test(
+        NAME xval-regression
+        COMMAND
+            ${CMAKE_COMMAND} -E env
+            "REPORT_BINARY=$<TARGET_FILE:c50_report>"
+            "C50_BINARY=$<TARGET_FILE:c50_cli>"
+            ${C50_TEST_SHELL_COMMAND}
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_xval.sh"
+    )
+    set_tests_properties(xval-regression PROPERTIES SKIP_RETURN_CODE 77)
+    add_test(
         NAME prediction-regression
         COMMAND
             ${CMAKE_COMMAND} -E env

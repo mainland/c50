@@ -577,6 +577,12 @@ The spelling of `nan` and `inf` depends on the C library, for example `nan`,
 printed numbers of a run would then differ from those of Release 2.07 for
 ordinary inputs as well.
 
+Release 2.07's `report` exited with status 0 when it could not write the
+summary, for example to a full device, and `xval` then deleted the fold
+results. This project's `report` prints `Cannot write the summary` on standard
+error and exits with status 1. `xval` then prints a message, keeps the
+`.xsum` file that holds the fold results, and exits with status 1.
+
 ## Pruning with two-class costs
 
 With two classes and a costs file, C5.0 weights each training case by a

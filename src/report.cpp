@@ -257,6 +257,15 @@ int main(int argc, char *argv[])
     {
 	PrintSummary(Raw[0], "Fold");
     }
+
+    /*  A summary that is not written is not a success. Flush so that a
+	buffered write error appears here and not at exit.  */
+
+    if ( fflush(stdout) != 0 || ferror(stdout) )
+    {
+	fprintf(stderr, "Cannot write the summary\n");
+	return 1;
+    }
     return 0;
     }
     catch ( const std::bad_alloc & )

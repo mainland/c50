@@ -68,18 +68,18 @@ next to its package.
 The `license-notices` pre-commit hook and the `python-license-notices` test run
 `tests/check_license_notices.py`. It fails when a tracked source file that can
 carry a comment lacks an `SPDX-License-Identifier` line. It also fails when a
-file that descends from a file of Release 2.07, including the root `Makefile`,
-lacks RuleQuest's copyright line or a `Modified` line, and when
+file that descends from a file of Release 2.07, including the root `Makefile`
+and `xval`, lacks RuleQuest's copyright line or a `Modified` line, and when
 `src/c50_model.cpp`, `src/c50_sort.h`, or `tests/sort_properties.cpp`, which
 follow code of Release 2.07, lacks RuleQuest's credit. The check looks for the
 copyright line only, not for the permission paragraph under it. It also fails
-when `src/text.i` or `xval`, the imported files that this project did not
-modify, differs from its blob in the import. The script holds those blob
-identifiers, so a clone without the import commit checks them too. When the
-import commit `f97414a56b432baf4547193a47e6d695e5f5229b` exists locally, or the
-ref in `C50_REFERENCE_REF` when set, the script also checks that each source
-file of Release 2.07 has an entry in its tables and that the entry names a
-tracked file, so an import that is renamed and stripped of its notices fails.
+when `src/text.i`, the imported file that this project did not modify, differs
+from its blob in the import. The script holds that blob identifier, so a clone
+without the import commit checks it too. When the import commit
+`f97414a56b432baf4547193a47e6d695e5f5229b` exists locally, or the ref in
+`C50_REFERENCE_REF` when set, the script also checks that each source file of
+Release 2.07 has an entry in its tables and that the entry names a tracked
+file, so an import that is renamed and stripped of its notices fails.
 The test skips outside a Git checkout.
 
 Native CI configures a C++14 project default on three entries to verify that
