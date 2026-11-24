@@ -393,6 +393,77 @@ static void classifiers_follow_each_training()
     }
 }
 
+/* The data that rule construction and selection hold lives for one training.
+   A noisy problem grows enough candidate rules to outgrow the first capacity
+   of the rule arrays. Rulesets that train with boosting, costs, subsets, and
+   winnowing, in several orders on one context, must give the models and
+   predictions of fresh contexts. */
+static void rule_selection_follows_each_training()
+{
+    const std::string names =
+        "a, b, c.\nx: continuous.\ny: continuous.\n"
+        "color: red, green, blue, cyan, pink, gray, gold.\n"
+        "shape: round, flat, tall, long.\n";
+    std::string data;
+    unsigned state = 12345;
+    const char *const colors[] = {"red", "green", "blue", "cyan", "pink",
+                                  "gray", "gold"};
+    const char *const shapes[] = {"round", "flat", "tall", "long"};
+    for (int row = 0; row < 500; ++row) {
+        state = state * 1103515245u + 12345u;
+        const unsigned bits = state >> 8;
+        const int x = bits % 97;
+        const int y = (bits >> 7) % 89;
+        const int color = (bits >> 14) % 7;
+        const int shape = (bits >> 17) % 4;
+        const unsigned noise = (bits >> 20) % 5;
+        const unsigned label = (x / 25 + color + (y > 40) + noise) % 3;
+        data += std::to_string(x) + ", " + std::to_string(y) + ", " +
+                colors[color] + ", " + shapes[shape] + ", " +
+                std::string(1, static_cast<char>('a' + label)) + "\n";
+    }
+    const std::string costs = "a, b: 3\nc, a: 5\n";
+
+    c50::options plain;
+    c50::options boosted;
+    boosted.trials = 3;
+    c50::options subsets;
+    subsets.subset_splits = true;
+    c50::options winnowed;
+    winnowed.winnow = true;
+    winnowed.trials = 2;
+    const c50::options settings[] = {plain, boosted, subsets, winnowed};
+
+    struct reference
+    {
+        std::string text;
+        std::vector<unsigned> classes;
+    };
+    for (const std::string_view cost_text : {std::string_view(), std::string_view(costs)}) {
+        std::vector<reference> expected;
+        for (const auto &setting : settings) {
+            c50::context fresh;
+            const auto model = c50::model::train(
+                fresh, c50::model_kind::rules, names, data, setting, cost_text);
+            expected.push_back({without_stamp(model.serialized_data()),
+                                predicted_classes(fresh, model, data)});
+        }
+        const int orders[][5] = {{0, 1, 2, 3, 0}, {3, 2, 1, 0, 3}, {1, 1, 2, 0, 3}};
+        for (const auto &order : orders) {
+            c50::context reused;
+            for (int index : order) {
+                const auto model = c50::model::train(
+                    reused, c50::model_kind::rules, names, data,
+                    settings[index], cost_text);
+                require(without_stamp(model.serialized_data()) == expected[index].text,
+                        "rules after a training with other settings");
+                require(predicted_classes(reused, model, data) == expected[index].classes,
+                        "predictions after a training with other settings");
+            }
+        }
+    }
+}
+
 /* A diagnostic names the input being read, whatever the context did before. */
 static void diagnostics_name_their_input()
 {
@@ -486,6 +557,7 @@ int main()
     failures += run("costs per training", costs_follow_each_training);
     failures += run("split tables per training", split_tables_follow_each_training);
     failures += run("classifiers per training", classifiers_follow_each_training);
+    failures += run("rule selection per training", rule_selection_follows_each_training);
     failures += run("diagnostics", diagnostics_name_their_input);
     failures += run("dense range", dense_range_message);
 #ifdef C50_FIXED_CLOCK

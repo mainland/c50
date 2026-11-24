@@ -1007,8 +1007,6 @@ void Check(c50_context *Context, float Val, float Low, float High)
 void Cleanup(c50_context *Context)
 /*   -------  */
 {
-    int		r;
-
     NotifyStage(Context, CLEANUP);
 
     CheckClose(Context->progress.update_file);					Context->progress.update_file = Nil;
@@ -1030,11 +1028,8 @@ void Cleanup(c50_context *Context)
     c50_release_vector(Context->training.split_attributes);
     c50_release_vector(Context->training.used_attributes);
 
-    if ( Context->options.rules )
-    {
-	FreeFormRuleData(Context);
-	FreeSiftRuleData(Context);
-    }
+    FreeFormRuleData(Context);
+    FreeSiftRuleData(Context);
 
     FreeUnlessNil(Context->cross_validation.blocked_cases);
     Context->cross_validation.blocked_cases = Nil;
@@ -1045,22 +1040,11 @@ void Cleanup(c50_context *Context)
     c50_release_vector(Context->costs.matrix);
     c50_release_vector(Context->costs.weight_multipliers);
 
-    if ( Context->options.rules )
-    {
-	/*  May be incomplete ruleset in Context->rules.rules[]  */
+    /*  The rules of an incomplete ruleset go with the vector  */
 
-	if ( Context->rules.rules )
-	{
-	    ForEach(r, 1, Context->rules.count)
-	    {
-		FreeRule(Context->rules.rules[r]);
-	    }
-	    Free(Context->rules.rules);					Context->rules.rules = Nil;
-	}						
-
-	FreeUnlessNil(Context->rule_build.log_case_count);			Context->rule_build.log_case_count = Nil;
-	FreeUnlessNil(Context->rule_build.log_factorial);				Context->rule_build.log_factorial = Nil;
-    }
+    c50_release_vector(Context->rules.rules);
+    c50_release_vector(Context->rule_build.log_case_count);
+    c50_release_vector(Context->rule_build.log_factorial);
 
     FreeVector((void **) Context->pruning.possible_values, 1, Context->schema.max_attribute);
     Context->pruning.possible_values = Nil;

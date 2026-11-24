@@ -783,7 +783,7 @@ Boolean	    NewRule(c50_context *Context, Condition Cond[], int NConds,
 		    Boolean *Deleted, CRule Existing,
 		    CaseCount Cover, CaseCount Correct, float Prior);
 void	    ListSort(int *L, int Fp, int Lp);
-Byte	    *Compress(c50_context *Context, int *L);
+std::vector<Byte> Compress(c50_context *Context, int *L);
 void	    Uncompress(Byte *CL, int *UCL);
 Boolean	    SameRule(c50_context *Context, RuleNo r, Condition Cond[],
 		     int NConds, ClassNo TargetClass);
