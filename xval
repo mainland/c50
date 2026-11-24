@@ -1,4 +1,13 @@
 #! /bin/csh
+#
+# This file began as the xval script of C5.0 Release 2.07 GPL Edition,
+# copyright 2010 Rulequest Research Pty Ltd, distributed under the GNU General
+# Public License, version 3 or later (see gpl.txt).
+# Modifications Copyright 2026 Geoffrey Mainland.
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Modified 2026 by Geoffrey Mainland: stop and keep the fold results when
+# report fails.
+#
 #---------------------------------------------------------------------
 # Multi F-fold cross-validation script
 #---------------------------------------------------------------------
@@ -145,6 +154,10 @@ endif
 #	Remove the temporary file and summarize results
 
 report $examples $folds $repeats $rules <$filestem.xsum >$filestem.res$label
+if ( $status != 0 ) then
+    echo "xval: report failed, keeping $filestem.xsum"
+    exit 1
+endif
 
 rm $filestem.xsum
 if ( ! $?details ) rm -f $filestem.o[0-9]*$label

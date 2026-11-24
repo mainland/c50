@@ -17,7 +17,7 @@ inside an unrelated checkout. The checks are:
 - Every file that descends from a file of C5.0 Release 2.07 (the import
   commit) keeps RuleQuest's copyright line and carries a `Modified` line, as
   section 5(a) of the GNU General Public License requires. The root
-  `Makefile` is among them.
+  `Makefile` and `xval` are among them.
 - Each unmodified imported file is byte-identical to its blob in the import.
   The script holds those blob identifiers, so the check needs no copy of the
   import.
@@ -64,7 +64,7 @@ MARKER = b"SPDX-License-Identifier:"
 
 # Files of Release 2.07 that this project renamed or moved, keyed by the
 # current path. Each must keep RuleQuest's notice and say that it was modified.
-MODIFIED_IMPORTS = frozenset({"Makefile"}).union(
+MODIFIED_IMPORTS = frozenset({"Makefile", "xval"}).union(
     "src/" + name
     for name in (
         "attwinnow.cpp", "c50.cpp", "classify.cpp", "confmat.cpp",
@@ -81,7 +81,6 @@ MODIFIED_IMPORTS = frozenset({"Makefile"}).union(
 # line.
 UNMODIFIED_IMPORTS = {
     "src/text.i": "23e272f778c8a12ac3998bc4fb8cd21c407a1673",
-    "xval": "b062799d9b6e63ead77b6a91d38f42074ce0ba49",
 }
 # Files that are not descendants of a file of the import by name, but contain
 # code that follows one and credit RuleQuest for it.

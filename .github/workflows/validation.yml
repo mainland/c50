@@ -49,6 +49,12 @@ jobs:
       - name: Generate a decimal-comma locale
         if: runner.os == 'Linux'
         run: sudo locale-gen de_DE.UTF-8
+      - name: Install the C shell for the xval regression
+        if: matrix.os == 'ubuntu-24.04' && matrix.cc == 'gcc'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y csh
+          command -v csh
       # Verify that targets request C++17 even with an older project default,
       # and that the sources also build as C++20 on one entry.
       # Every job treats warnings as errors: -Werror here and /WX on Windows.

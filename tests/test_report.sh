@@ -243,4 +243,42 @@ for suffix in '<' 'extra' '<< extra'; do
     fi
 done
 
+# A summary that cannot be written is a failure, so that a cross-validation
+# does not report success after it loses its results. /dev/full accepts the
+# open and fails every write with ENOSPC. Only Linux and the BSDs behave so for
+# the program. macOS has no /dev/full, and under MSYS the shell provides the
+# device but the program's writes to it succeed, so other platforms skip the
+# case.
+run_write_failure()
+{
+    case $(uname -s) in
+        Linux|*BSD) ;;
+        *)
+            printf 'skipping the write failure test: it needs Linux or a BSD\n'
+            return 0
+            ;;
+    esac
+    if test ! -c /dev/full; then
+        printf 'skipping the write failure test: no /dev/full\n'
+        return 0
+    fi
+
+    set +e
+    printf '3 1 (10.0%%)\n5 2 (20.0%%)\n' | \
+        "$binary" 20 2 1 0 > /dev/full 2> "$test_dir/write-failure.err"
+    write_failure_exit_code=$?
+    set -e
+
+    if test "$write_failure_exit_code" -ne 1 ||
+        ! grep -F 'Cannot write the summary' \
+            "$test_dir/write-failure.err" > /dev/null; then
+        printf 'write failure returned %d, expected 1 and a diagnostic\n' \
+            "$write_failure_exit_code" >&2
+        cat "$test_dir/write-failure.err" >&2
+        return 1
+    fi
+}
+
+run_write_failure
+
 printf 'Report regression tests passed\n'
