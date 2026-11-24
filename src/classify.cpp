@@ -90,7 +90,7 @@ void FindLeaf(c50_context *Context, DataRec Case, Tree T, Tree PT,
 	return;
     }
 
-    if ( T->NodeType && Context->splits.tested_attributes )
+    if ( T->NodeType && ! Context->splits.tested_attributes.empty() )
     {
 	Context->splits.tested_attributes[T->Tested] = true;	/* for usage */
     }
@@ -279,7 +279,7 @@ ClassNo RuleClassify(c50_context *Context, DataRec Case, CRuleSet RS)
 	r = Context->active_rules[a];
 	R = RS->SRule[r];
 
-	if ( Context->splits.tested_attributes )
+	if ( ! Context->splits.tested_attributes.empty() )
 	{
 	    ForEach(d, 1, R->Size)
 	    {

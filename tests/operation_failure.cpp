@@ -42,8 +42,7 @@ static void parser_error(c50_context *context, void *)
  * when it stops before its cleanup runs. */
 static void leave_allocations(c50_context *context, void *)
 {
-    context->training.boost_vote_block =
-        static_cast<float *>(malloc(16 * sizeof(float)));
+    context->training.boost_vote_block.resize(16);
     context->cases.some_missing.resize(16);
     context->evaluation.utility_errors =
         static_cast<int *>(malloc(16 * sizeof(int)));

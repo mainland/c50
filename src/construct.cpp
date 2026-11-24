@@ -78,16 +78,16 @@ void ConstructClassifiers(c50_context *Context)
 
     /*  Clean up after possible interrupt  */
 
-    FreeUnlessNil(Context->training.wrong_predictions);
-
-    Context->training.wrong_predictions = Alloc(Context->cases.max_case+1, ClassNo);
+    Context->training.wrong_predictions =
+	c50_make_vector<int>(Context, Context->cases.max_case+1);
 
     if ( Context->options.trials > 1 )
     {
 	/*  Context->training.boost_vote_block contains each case's class votes  */
 
-	Context->training.boost_vote_block = AllocZero(static_cast<size_t>(Context->cases.max_case + 1) *
-	              static_cast<size_t>(Context->schema.max_class + 1), float);
+	Context->training.boost_vote_block = c50_make_flat_table<float>(
+	    Context, static_cast<size_t>(Context->cases.max_case + 1),
+	    static_cast<size_t>(Context->schema.max_class) + 1);
     }
 
     /*  Preserve original case order  */
@@ -139,7 +139,7 @@ void ConstructClassifiers(c50_context *Context)
 	Context->trees.raw[Context->trees.max_tree] = Context->trees.pruned[Context->trees.max_tree] = Nil;
 	if ( Context->options.rules ) Context->rules.sets[Context->trees.max_tree] = Nil;
 
-	memset(Context->splits.tested_attributes, 0, Context->schema.max_attribute+1);		/* reset tested attributes */
+	memset(Context->splits.tested_attributes.data(), 0, Context->schema.max_attribute+1);		/* reset tested attributes */
 
 	FormTree(Context, Bp, Context->cases.max_case, 0, &Context->trees.raw[Context->trees.trial]);
 
@@ -243,7 +243,7 @@ void ConstructClassifiers(c50_context *Context)
 	    /*  Update boosting votes for this case.  (Note that cases
 		must have been reset to their original order.)  */
 
-	    BVote = Context->training.boost_vote_block + FlatIndex(i, Context->schema.max_class+1, 0);
+	    BVote = Context->training.boost_vote_block.data() + FlatIndex(i, Context->schema.max_class+1, 0);
 	    BVote[Pred] += Context->confidence;
 
 	    Best = BVote[0];
@@ -400,8 +400,8 @@ void ConstructClassifiers(c50_context *Context)
 	}
     }
 
-    Free(Context->training.wrong_predictions);					Context->training.wrong_predictions = Nil;
-    FreeUnlessNil(Context->training.boost_vote_block);				Context->training.boost_vote_block = Nil;
+    c50_release_vector(Context->training.wrong_predictions);
+    c50_release_vector(Context->training.boost_vote_block);
 }
 
 
@@ -582,7 +582,7 @@ void EvaluateSingle(c50_context *Context, int Flags)
 	RealClass = Class(Context->cases.records[i]);
 	assert(RealClass > 0 && RealClass <= Context->schema.max_class);
 
-	memset(Context->splits.tested_attributes, 0, Context->schema.max_attribute+1);	/* for usage */
+	memset(Context->splits.tested_attributes.data(), 0, Context->schema.max_attribute+1);	/* for usage */
 
 	if ( Context->options.rules )
 	{
@@ -756,7 +756,7 @@ void EvaluateBoost(c50_context *Context, int Flags)
     {
 	RealClass = Class(Context->cases.records[i]);
 
-	memset(Context->splits.tested_attributes, 0, Context->schema.max_attribute+1);	/* for usage */
+	memset(Context->splits.tested_attributes.data(), 0, Context->schema.max_attribute+1);	/* for usage */
 
 	PredClass = BoostClassify(Context, Context->cases.records[i], Context->options.trials-1);
 	if ( PredClass != RealClass )

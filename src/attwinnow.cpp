@@ -59,7 +59,7 @@ void WinnowAtts(c50_context *Context)
     Attribute	Att, Removed=0, Best;
     CaseNo	i, Bp, Ep;
     float	Base;
-    Boolean	First=true, *Upper;
+    Boolean	First=true;
     ClassNo	c;
     Context->attributes_winnowed = false;
 
@@ -86,7 +86,7 @@ void WinnowAtts(c50_context *Context)
 
     /*  Split the cases into two halves with equal class frequencies  */
 
-    Upper = AllocZero(Context->schema.max_class+1, Boolean);
+    std::vector<Boolean> Upper = c50_make_vector<Boolean>(Context, static_cast<size_t>(Context->schema.max_class) + 1);
 
     Bp = 0;
     Ep = Context->cases.max_case;
@@ -106,14 +106,12 @@ void WinnowAtts(c50_context *Context)
 	Upper[c] = ! Upper[c];
     }
 
-    Free(Upper);
-
     /*  Use first 50% of the cases for building a winnowing tree
 	and remaining 50% for measuring attribute importance  */
 
-    Context->training.attribute_importance = AllocZero(Context->schema.max_attribute+1, float);
-    Context->training.split_attributes  = AllocZero(Context->schema.max_attribute+1, Boolean);
-    Context->training.used_attributes   = AllocZero(Context->schema.max_attribute+1, Boolean);
+    Context->training.attribute_importance = c50_make_vector<float>(Context, static_cast<size_t>(Context->schema.max_attribute) + 1);
+    Context->training.split_attributes  = c50_make_vector<Boolean>(Context, static_cast<size_t>(Context->schema.max_attribute) + 1);
+    Context->training.used_attributes   = c50_make_vector<Boolean>(Context, static_cast<size_t>(Context->schema.max_attribute) + 1);
 
     Base = TrialTreeCost(Context, true);
 
@@ -219,7 +217,7 @@ void WinnowAtts(c50_context *Context)
 	Context->splits.discrete_attribute_count = 0;
 	ForEach(Att, 1, Context->schema.max_attribute)
 	{
-	    if ( Context->splits.discrete_frequencies[Att] && ! Skip(Att) )
+	    if ( ! Context->splits.discrete_frequencies[Att].empty() && ! Skip(Att) )
 	    {
 		Context->splits.discrete_attributes[Context->splits.discrete_attribute_count++] = Att;
 	    }
@@ -234,9 +232,9 @@ void WinnowAtts(c50_context *Context)
     }
 
     c50_release_vector(Context->cases.saved_records);
-    FreeUnlessNil(Context->training.attribute_importance);				Context->training.attribute_importance = Nil;
-    FreeUnlessNil(Context->training.split_attributes);				Context->training.split_attributes = Nil;
-    FreeUnlessNil(Context->training.used_attributes);				Context->training.used_attributes = Nil;
+    c50_release_vector(Context->training.attribute_importance);
+    c50_release_vector(Context->training.split_attributes);
+    c50_release_vector(Context->training.used_attributes);
 
     Context->progress.stage = 0;
 }
@@ -277,7 +275,7 @@ float TrialTreeCost(c50_context *Context, Boolean FirstTime)
     Context->options.verbosity = 0;
     Context->cases.max_case   = Cut;
 
-    memset(Context->splits.tested_attributes, 0, Context->schema.max_attribute+1);		/* reset tested attributes */
+    memset(Context->splits.tested_attributes.data(), 0, Context->schema.max_attribute+1);		/* reset tested attributes */
 
     SetMinGainThresh(Context);
     FormTree(Context, 0, Cut, 0, &Context->trees.winnow);
@@ -286,7 +284,7 @@ float TrialTreeCost(c50_context *Context, Boolean FirstTime)
     {
 	/*  Find attributes used in unpruned tree  */
 
-	ScanTree(Context->trees.winnow, Context->training.split_attributes);
+	ScanTree(Context->trees.winnow, Context->training.split_attributes.data());
     }
 
     Prune(Context, Context->trees.winnow);
@@ -309,7 +307,7 @@ float TrialTreeCost(c50_context *Context, Boolean FirstTime)
     {
 	/*  Check each attribute used in pruned tree  */
 
-	ScanTree(Context->trees.winnow, Context->training.used_attributes);
+	ScanTree(Context->trees.winnow, Context->training.used_attributes.data());
 
 	ForEach(Att, 1, Context->schema.max_attribute)
 	{

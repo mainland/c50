@@ -132,7 +132,7 @@ void GetMCostsInput(c50_context *Context, c50_input *Cf)
 
     /*  Determine class frequency distribution  */
 
-    Context->training.class_frequencies = AllocZero(Context->schema.max_class+1, double);
+    Context->training.class_frequencies = c50_make_vector<double>(Context, static_cast<size_t>(Context->schema.max_class) + 1);
 
     if ( Context->schema.case_weight_attribute )
     {
@@ -172,7 +172,7 @@ void GetMCostsInput(c50_context *Context, c50_input *Cf)
 
     Context->options.minimum_cases *= Min(Context->costs.weight_multipliers[1], Context->costs.weight_multipliers[2]);
 
-    Free(Context->training.class_frequencies);					Context->training.class_frequencies = Nil;
+    c50_release_vector(Context->training.class_frequencies);
 }
 
 

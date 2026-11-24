@@ -1020,19 +1020,15 @@ void Cleanup(c50_context *Context)
 
     /*  Boost voting (construct.c)  */
 
-    FreeUnlessNil(Context->training.boost_vote_block);				Context->training.boost_vote_block = Nil;
-    FreeUnlessNil(Context->training.wrong_predictions);
-    Context->training.wrong_predictions = Nil;
+    c50_release_vector(Context->training.boost_vote_block);
+    c50_release_vector(Context->training.wrong_predictions);
 
     /*  Stuff from attribute winnowing  */
 
     c50_release_vector(Context->cases.saved_records);
-    FreeUnlessNil(Context->training.attribute_importance);
-    Context->training.attribute_importance = Nil;
-    FreeUnlessNil(Context->training.split_attributes);
-    Context->training.split_attributes = Nil;
-    FreeUnlessNil(Context->training.used_attributes);
-    Context->training.used_attributes = Nil;
+    c50_release_vector(Context->training.attribute_importance);
+    c50_release_vector(Context->training.split_attributes);
+    c50_release_vector(Context->training.used_attributes);
 
     if ( Context->options.rules )
     {

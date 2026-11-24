@@ -238,13 +238,21 @@ struct c50_split_workspace_deleter
 
 struct c50_training_state : c50_state_record
 {
-    double *class_frequencies = nullptr;
-    float *boost_vote_block = nullptr;
+    /* Case weight per class over the cases being split, indexed from 1 to
+     * max_class. Entry 0 is unused. */
+    std::vector<double> class_frequencies;
+    /* The votes of each case over the boosted trees, a flat matrix of
+     * max_case+1 rows of max_class+1 entries. Empty unless boosting. */
+    std::vector<float> boost_vote_block;
     std::unique_ptr<struct _split_workspace, c50_split_workspace_deleter> environment;
-    float *attribute_importance = nullptr;
-    unsigned char *split_attributes = nullptr;
-    unsigned char *used_attributes = nullptr;
-    int *wrong_predictions = nullptr;
+    /* Attribute winnowing state, indexed from 1 to max_attribute. Empty
+     * outside winnowing. */
+    std::vector<float> attribute_importance;
+    std::vector<unsigned char> split_attributes;
+    std::vector<unsigned char> used_attributes;
+    /* The class predicted wrongly for each case, or 0 where the prediction was
+     * right, indexed by case. */
+    std::vector<int> wrong_predictions;
 };
 
 struct c50_evaluation_state : c50_state_record
@@ -277,28 +285,53 @@ struct c50_options_state : c50_state_record
 
 struct c50_split_state : c50_state_record
 {
-    double **discrete_frequencies = nullptr;
-    float *gain = nullptr;
-    float *information = nullptr;
-    float *estimated_max_gain_ratio = nullptr;
-    c50_continuous_value *thresholds = nullptr;
+    /* Per-attribute tables are indexed from 1 to max_attribute, with entry 0
+     * unused, and are allocated for each training. Split workers read all of
+     * them and write only their own attribute's subsets row, so none may be
+     * resized while workers run. */
+
+    /* Class frequencies of each value of a discrete attribute, a flat matrix
+     * of max_attribute_value+1 rows of max_class entries. A row is empty for
+     * the class, skipped, and continuous attributes. */
+    std::vector<std::vector<double>> discrete_frequencies;
+    std::vector<float> gain;
+    std::vector<float> information;
+    std::vector<float> estimated_max_gain_ratio;
+    std::vector<c50_continuous_value> thresholds;
     double base_information = 0;
-    double **bell_numbers = nullptr;
+    /* Bell numbers, row n holding entries 1 to n. Empty unless subset splits
+     * are in use. */
+    std::vector<std::vector<double>> bell_numbers;
     float sample_fraction = 0;
-    int *possible_cuts = nullptr;
-    unsigned char *tested_attributes = nullptr;
-    unsigned char ***subsets = nullptr;
-    int *subset_counts = nullptr;
+    /* Candidate cuts of each continuous attribute. Empty unless building
+     * rules, so emptiness means that cuts are not counted. */
+    std::vector<int> possible_cuts;
+    /* Whether each attribute is tested, also counting usage. Empty outside
+     * training and attribute-usage prediction, so emptiness means that usage
+     * is not recorded. */
+    std::vector<unsigned char> tested_attributes;
+    /* For each discrete attribute that can split into subsets, the subsets 0
+     * to max_attribute_value as bit sets of (max_attribute_value>>3)+1 bytes.
+     * Empty unless subset splits are in use, and an attribute's row is empty
+     * when it is not eligible. */
+    std::vector<std::vector<std::vector<unsigned char>>> subsets;
+    /* The subset count of each attribute. Empty unless subset splits are in
+     * use, so emptiness means that subset results exist. */
+    std::vector<int> subset_counts;
     unsigned char all_attributes_multi_valued = 0;
     unsigned char use_subsampling = 0;
     float average_gain_weight = 0;
     float mdl_weight = 0;
-    int *discrete_attributes = nullptr;
+    /* The discrete attributes that split, in the first discrete_attribute_count
+     * entries from 0. */
+    std::vector<int> discrete_attributes;
     int discrete_attribute_count = 0;
     int max_leaves = 0;
     float value_threshold = 0;
     unsigned char sampled = 0;
-    int *waiting_attributes = nullptr;
+    /* The queue of attributes to evaluate, in the first waiting_count entries
+     * from 0. */
+    std::vector<int> waiting_attributes;
     int waiting_count = 0;
 };
 

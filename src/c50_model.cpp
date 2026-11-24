@@ -657,11 +657,11 @@ static void PredictParsedModel(c50_context *Context, void *user_data)
            Classification marks each attribute it tests, and Cleanup releases
            the marks. */
         std::vector<CaseNo> usage(Context->schema.max_attribute + 1);
-        Context->splits.tested_attributes =
-            AllocZero(Context->schema.max_attribute + 1, Byte);
+        Context->splits.tested_attributes = c50_make_vector<unsigned char>(
+            Context, static_cast<size_t>(Context->schema.max_attribute) + 1);
         ForEach(row, 0, Context->cases.max_case)
         {
-            memset(Context->splits.tested_attributes, 0,
+            memset(Context->splits.tested_attributes.data(), 0,
                    Context->schema.max_attribute + 1);
             Classify(Context, Context->cases.records[row]);
             RecordAttUsage(Context, Context->cases.records[row], usage.data());

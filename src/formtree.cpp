@@ -156,58 +156,59 @@ static SplitWorkspacePtr MakeSplitWorkspace(c50_context *Context)
 void InitialiseTreeData(c50_context *Context)
 /*   ------------------  */
 {
-    DiscrValue	v;
     Attribute	Att;
     size_t	NoAttributes;
 
     Context->trees.raw	     = AllocZero(Context->options.trials+1, Tree);
     Context->trees.pruned   = AllocZero(Context->options.trials+1, Tree);
 
-    Context->splits.tested_attributes   = AllocZero(Context->schema.max_attribute+1, Byte);
+    const size_t AttributeSlots = static_cast<size_t>(Context->schema.max_attribute) + 1;
 
-    Context->splits.gain     = AllocZero(Context->schema.max_attribute+1, float);
-    Context->splits.information     = AllocZero(Context->schema.max_attribute+1, float);
-    Context->splits.thresholds      = AllocZero(Context->schema.max_attribute+1, ContValue);
+    Context->splits.tested_attributes   = c50_make_vector<unsigned char>(Context, AttributeSlots);
 
-    Context->splits.estimated_max_gain_ratio = AllocZero(Context->schema.max_attribute+1, float);
+    Context->splits.gain     = c50_make_vector<float>(Context, AttributeSlots);
+    Context->splits.information     = c50_make_vector<float>(Context, AttributeSlots);
+    Context->splits.thresholds      = c50_make_vector<ContValue>(Context, AttributeSlots);
+
+    Context->splits.estimated_max_gain_ratio = c50_make_vector<float>(Context, AttributeSlots);
 
     /*  Data for subsets  */
 
     if ( Context->options.subset_splits )
     {
 	InitialiseBellNumbers(Context);
-	Context->splits.subsets = Alloc(Context->schema.max_attribute+1, Set *);
+	Context->splits.subsets = c50_make_vector<std::vector<std::vector<Byte>>>(Context, AttributeSlots);
 
 	ForEach(Att, 1, Context->schema.max_attribute)
 	{
 	    if ( Discrete(Att) && Att != Context->schema.class_attribute && ! Skip(Att) )
 	    {
-		Context->splits.subsets[Att] = AllocZero(Context->schema.max_attribute_value[Att]+1, Set);
-		ForEach(v, 0, Context->schema.max_attribute_value[Att])
-		{
-		    Context->splits.subsets[Att][v] = Alloc((Context->schema.max_attribute_value[Att]>>3)+1, Byte);
-		}
+		const size_t Values = static_cast<size_t>(Context->schema.max_attribute_value[Att]) + 1;
+		const size_t Bytes = static_cast<size_t>(Context->schema.max_attribute_value[Att]>>3) + 1;
+
+		Context->splits.subsets[Att] = c50_make_table<Byte>(Context, Values, Bytes);
 	    }
 	}
-	Context->splits.subset_counts = AllocZero(Context->schema.max_attribute+1, int);
+	Context->splits.subset_counts = c50_make_vector<int>(Context, AttributeSlots);
     }
 
     NoAttributes = ( Context->schema.max_attribute < 1 ? 0 : (size_t) Context->schema.max_attribute );
-    Context->splits.discrete_attributes  = Alloc(NoAttributes, Attribute);
+    Context->splits.discrete_attributes  = c50_make_vector<Attribute>(Context, NoAttributes);
     Context->splits.discrete_attribute_count = 0;
 
-    Context->splits.discrete_frequencies = AllocZero(Context->schema.max_attribute+1, double *);
+    Context->splits.discrete_frequencies = c50_make_vector<std::vector<double>>(Context, AttributeSlots);
     ForEach(Att, 1, Context->schema.max_attribute)
     {
 	if ( Att == Context->schema.class_attribute || Skip(Att) || ! Discrete(Att) ) continue;
 
 	Context->splits.discrete_attributes[Context->splits.discrete_attribute_count++] = Att;
 
-	Context->splits.discrete_frequencies[Att] = Alloc(static_cast<size_t>(Context->schema.max_class) *
-	                                                 static_cast<size_t>(Context->schema.max_attribute_value[Att] + 1), double);
+	Context->splits.discrete_frequencies[Att] = c50_make_flat_table<double>(
+	    Context, static_cast<size_t>(Context->schema.max_class),
+	    static_cast<size_t>(Context->schema.max_attribute_value[Att]) + 1);
     }
 
-    Context->training.class_frequencies = AllocZero(Context->schema.max_class+1, double);
+    Context->training.class_frequencies = c50_make_vector<double>(Context, static_cast<size_t>(Context->schema.max_class) + 1);
     Context->class_sum  = Alloc(Context->schema.max_class+1, float);
 
     if ( Context->options.boosting )
@@ -219,7 +220,7 @@ void InitialiseTreeData(c50_context *Context)
     if ( Context->options.rules )
     {
 	Context->most_specific_rules     = Alloc(Context->schema.max_class+1, CRule);
-	Context->splits.possible_cuts = Alloc(Context->schema.max_attribute+1, int);
+	Context->splits.possible_cuts = c50_make_vector<int>(Context, AttributeSlots);
     }
 
     /*  Check whether all attributes have many discrete values  */
@@ -247,62 +248,37 @@ void InitialiseTreeData(c50_context *Context)
     /*  Set up environment  */
 
     Context->training.environment = MakeSplitWorkspace(Context);
-    Context->splits.waiting_attributes = Alloc(Context->schema.max_attribute+1, Attribute);
+    Context->splits.waiting_attributes = c50_make_vector<Attribute>(Context, AttributeSlots);
 }
 
 
 void FreeTreeData(c50_context *Context)
 /*   ------------  */
 {
-    Attribute	Att;
-
     FreeUnlessNil(Context->trees.raw);					Context->trees.raw = Nil;
     FreeUnlessNil(Context->trees.pruned);				Context->trees.pruned = Nil;
 
-    FreeUnlessNil(Context->splits.tested_attributes);				Context->splits.tested_attributes = Nil;
+    c50_release_vector(Context->splits.tested_attributes);
 
-    FreeUnlessNil(Context->splits.gain);				Context->splits.gain = Nil;
-    FreeUnlessNil(Context->splits.information);				Context->splits.information = Nil;
-    FreeUnlessNil(Context->splits.thresholds);					Context->splits.thresholds = Nil;
+    c50_release_vector(Context->splits.gain);
+    c50_release_vector(Context->splits.information);
+    c50_release_vector(Context->splits.thresholds);
 
-    FreeUnlessNil(Context->splits.estimated_max_gain_ratio);				Context->splits.estimated_max_gain_ratio = Nil;
+    c50_release_vector(Context->splits.estimated_max_gain_ratio);
 
-    if ( Context->options.subset_splits )
-    {
-	FreeVector((void **) Context->splits.bell_numbers, 1, Context->schema.max_discrete_value);	Context->splits.bell_numbers = Nil;
+    c50_release_vector(Context->splits.bell_numbers);
+    c50_release_vector(Context->splits.subsets);
+    c50_release_vector(Context->splits.subset_counts);
 
-	if ( Context->splits.subsets )
-	{
-	    ForEach(Att, 1, Context->schema.max_attribute)
-	    {
-		if ( Context->splits.subsets[Att] )
-		{
-		    FreeVector((void **) Context->splits.subsets[Att], 0, Context->schema.max_attribute_value[Att]);
-		}
-	    }
-	    Free(Context->splits.subsets);				Context->splits.subsets = Nil;
-	    Free(Context->splits.subset_counts);				Context->splits.subset_counts = Nil;
-	}
-    }
+    c50_release_vector(Context->splits.discrete_attributes);
+    c50_release_vector(Context->splits.discrete_frequencies);
 
-    FreeUnlessNil(Context->splits.discrete_attributes);				Context->splits.discrete_attributes = Nil;
-
-    if ( Context->splits.discrete_frequencies )
-    {
-	ForEach(Att, 1, Context->schema.max_attribute)
-	{
-	    FreeUnlessNil(Context->splits.discrete_frequencies[Att]);
-	}
-
-	Free(Context->splits.discrete_frequencies);					Context->splits.discrete_frequencies = Nil;
-    }
-
-    FreeUnlessNil(Context->training.class_frequencies);				Context->training.class_frequencies = Nil;
-    FreeUnlessNil(Context->splits.possible_cuts);			Context->splits.possible_cuts = Nil;
+    c50_release_vector(Context->training.class_frequencies);
+    c50_release_vector(Context->splits.possible_cuts);
 
     Context->training.environment.reset();
 
-    FreeUnlessNil(Context->splits.waiting_attributes);				Context->splits.waiting_attributes = Nil;
+    c50_release_vector(Context->splits.waiting_attributes);
 }
 
 
@@ -417,7 +393,7 @@ void FormTree(c50_context *Context, CaseNo Fp, CaseNo Lp, int Level,
 
     Context->splits.max_leaves = ( Context->options.leaf_ratio > 0 ? rint((double) (Context->options.leaf_ratio * Cases)) : 1E6 );
 
-    *Result = Node = Leaf(Context, Context->training.class_frequencies, BestLeaf, Cases,
+    *Result = Node = Leaf(Context, Context->training.class_frequencies.data(), BestLeaf, Cases,
 			 Cases - Context->training.class_frequencies[BestLeaf]);
 
     Verbosity(1,
@@ -442,7 +418,7 @@ void FormTree(c50_context *Context, CaseNo Fp, CaseNo Lp, int Level,
 
     /*  Calculate base information  */
 
-    Context->splits.base_information = TotalInfo(Context->training.class_frequencies, 1, Context->schema.max_class) / Cases;
+    Context->splits.base_information = TotalInfo(Context->training.class_frequencies.data(), 1, Context->schema.max_class) / Cases;
 
     /*  Perform preliminary evaluation if using subsampling.
 	Must expect at least 10 of least prevalent class  */
@@ -702,10 +678,10 @@ static SplitResult ReadSplitResult(c50_context *Context, Attribute Att)
     Result.Information = Context->splits.information[Att];
     Result.EstimatedMaxGR = Context->splits.estimated_max_gain_ratio[Att];
     Result.Threshold = Context->splits.thresholds[Att];
-    if ( Context->splits.subset_counts )
+    if ( ! Context->splits.subset_counts.empty() )
     {
         Result.SubsetCount = Context->splits.subset_counts[Att];
-        Result.Subsets = Context->splits.subsets[Att];
+        Result.Subsets.Rows = &Context->splits.subsets[Att];
     }
     return Result;
 }
@@ -718,7 +694,7 @@ static void PublishSplitResult(c50_context *Context, Attribute Att,
     Context->splits.information[Att] = Result.Information;
     Context->splits.estimated_max_gain_ratio[Att] = Result.EstimatedMaxGR;
     Context->splits.thresholds[Att] = Result.Threshold;
-    if ( Context->splits.subset_counts )
+    if ( ! Context->splits.subset_counts.empty() )
     {
         Context->splits.subset_counts[Att] = Result.SubsetCount;
     }
@@ -1354,7 +1330,6 @@ void FindAllFreq(c50_context *Context, CaseNo Fp, CaseNo Lp)
     CaseNo	i;
     Attribute	Att, a;
     CaseCount	w;
-    size_t	x;
 
     /*  Zero all values  */
 
@@ -1366,12 +1341,9 @@ void FindAllFreq(c50_context *Context, CaseNo Fp, CaseNo Lp)
     for ( a = 0 ; a < Context->splits.discrete_attribute_count ; a++ )
     {
 	Att = Context->splits.discrete_attributes[a];
-	const size_t FreqCount = static_cast<size_t>(Context->schema.max_class) *
-				 static_cast<size_t>(Context->schema.max_attribute_value[Att]+1);
-
-	for ( x = 0 ; x < FreqCount ; x++ )
+	for ( double &Frequency : Context->splits.discrete_frequencies[Att] )
 	{
-	    Context->splits.discrete_frequencies[Att][x] = 0;
+	    Frequency = 0;
 	}
     }
 

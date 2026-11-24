@@ -59,10 +59,11 @@ void InitialiseBellNumbers(c50_context *Context)
 
     /*  Table of Bell numbers (used for subset test penalties)  */
 
-    Context->splits.bell_numbers = AllocZero(Context->schema.max_discrete_value+1, double *);
+    Context->splits.bell_numbers = c50_make_vector<std::vector<double>>(Context,
+	static_cast<size_t>(Context->schema.max_discrete_value) + 1);
     ForEach(n, 1, Context->schema.max_discrete_value)
     {
-	Context->splits.bell_numbers[n] = AllocZero(n+1, double);
+	Context->splits.bell_numbers[n] = c50_make_vector<double>(Context, static_cast<size_t>(n) + 1);
 	ForEach(k, 1, n)
 	{
 	    Context->splits.bell_numbers[n][k] = ( k == 1 || k == n ? 1 :
@@ -606,7 +607,7 @@ void SubsetTest(c50_context *Context, Tree Node, Attribute Att)
     ForEach(S, 1, Node->Forks)
     {
 	Node->Subset[S] = Alloc(Bytes, Byte);
-	CopyBits(Bytes, Context->splits.subsets[Att][S], Node->Subset[S]);
+	CopyBits(Bytes, Context->splits.subsets[Att][S].data(), Node->Subset[S]);
     }
 }
 

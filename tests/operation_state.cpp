@@ -193,7 +193,6 @@ static bool cites(const std::string &text, const char *input)
     return text.find(std::string("`") + input + "'") != std::string::npos;
 }
 
-/* A diagnostic names the input being read, whatever the context did before. */
 /* Costs read for one training must not reach the next training on the same
    context, and a training without costs must not hide the costs of the next
    one.  Two classes train with case reweighting, three do not. */
@@ -248,6 +247,75 @@ static void costs_follow_each_training()
         }
 }
 
+/* The tables that subset splits and rules need exist only for a training that
+   asks for them.  A context that trains with them and then without, in either
+   order, must give the models of fresh contexts, and so must a context whose
+   split workers share the attributes of a large training. */
+static void split_tables_follow_each_training()
+{
+    const std::string names =
+        "no, yes.\nsize: continuous.\ncolor: a, b, c, d, e, f.\n"
+        "shape: round, flat, tall.\n";
+    std::string data;
+    for (int row = 0; row < 240; ++row)
+        data += std::to_string((row * 7) % 53) + ", " +
+                std::string(1, static_cast<char>('a' + row % 6)) + ", " +
+                (row % 3 == 0 ? "round" : row % 3 == 1 ? "flat" : "tall") +
+                ((row % 6) % 4 == 1 || (row * 7) % 53 > 40 ? ", yes\n" : ", no\n");
+
+    c50::options plain;
+    c50::options subsets;
+    subsets.subset_splits = true;
+    c50::options winnowed = subsets;
+    winnowed.winnow = true;
+    const c50::options settings[] = {plain, subsets, winnowed};
+    for (auto kind : {c50::model_kind::tree, c50::model_kind::rules}) {
+        std::vector<std::string> expected;
+        for (const auto &setting : settings) {
+            c50::context fresh;
+            expected.push_back(without_stamp(
+                c50::model::train(fresh, kind, names, data, setting)
+                    .serialized_data()));
+        }
+        require(expected[0] != expected[1],
+                "subset splits must change the model for this data");
+        const int orders[][3] = {{0, 1, 2}, {2, 1, 0}, {1, 0, 1}, {1, 2, 0}};
+        for (const auto &order : orders) {
+            c50::context reused;
+            for (int index : order) {
+                const auto model =
+                    c50::model::train(reused, kind, names, data, settings[index]);
+                require(without_stamp(model.serialized_data()) == expected[index],
+                        "training after a training with other split options");
+            }
+        }
+    }
+
+    /* Enough cases that the queue of attributes goes to several workers. */
+    const std::string large_names =
+        "no, yes.\nx: continuous.\ny: continuous.\ncolor: a, b, c, d, e.\n";
+    std::string large;
+    for (unsigned row = 0; row < 10100; ++row)
+        large += std::to_string(row % 97) + ", " +
+                 std::to_string((row * 7) % 101) + ", " +
+                 std::string(1, static_cast<char>('a' + row % 5)) + ", " +
+                 (((row % 97) + (row % 5)) % 3 ? "no\n" : "yes\n");
+    for (auto kind : {c50::model_kind::tree, c50::model_kind::rules}) {
+        c50::context serial;
+        const auto reference = without_stamp(
+            c50::model::train(serial, kind, large_names, large, subsets)
+                .serialized_data());
+        c50::context workers;
+        workers.split_workers(4);
+        for (int pass = 0; pass < 2; ++pass)
+            require(without_stamp(c50::model::train(workers, kind, large_names,
+                                                    large, subsets)
+                                      .serialized_data()) == reference,
+                    "split workers must reproduce the serial model");
+    }
+}
+
+/* A diagnostic names the input being read, whatever the context did before. */
 static void diagnostics_name_their_input()
 {
     const auto kind = c50::model_kind::tree;
@@ -338,6 +406,7 @@ int main()
     failures += run("prepared predictor", prepared_predictor_keeps_base);
     failures += run("unused costs", unused_costs);
     failures += run("costs per training", costs_follow_each_training);
+    failures += run("split tables per training", split_tables_follow_each_training);
     failures += run("diagnostics", diagnostics_name_their_input);
     failures += run("dense range", dense_range_message);
 #ifdef C50_FIXED_CLOCK
