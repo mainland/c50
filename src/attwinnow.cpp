@@ -373,7 +373,7 @@ float ErrCost(c50_context *Context, Tree T, CaseNo Fp, CaseNo Lp)
     float	ErrCost=0;
     ClassNo	Pred;
 
-    if ( Context->costs.matrix )
+    if ( Context->costs.has_costs() )
     {
 	ForEach(i, Fp, Lp)
 	{

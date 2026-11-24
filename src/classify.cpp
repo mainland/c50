@@ -61,7 +61,7 @@ ClassNo TreeClassify(c50_context *Context, DataRec Case, Tree DecisionTree)
 
     FindLeaf(Context, Case, DecisionTree, Nil, 1.0);
 
-    return SelectClass(Context, 1, (Boolean)(Context->costs.matrix != Nil));
+    return SelectClass(Context, 1, (Boolean)(Context->costs.has_costs()));
 }
 
 
@@ -538,7 +538,7 @@ void CheckUtilityBand(c50_context *Context, int *u, RuleNo r,
 	if ( c != Actual )
 	{
 	    Context->evaluation.utility_errors[*u]++;
-	    if ( Context->costs.matrix ) Context->evaluation.utility_costs[*u] += Context->costs.matrix[c][Actual];
+	    if ( Context->costs.has_costs() ) Context->evaluation.utility_costs[*u] += Context->costs.matrix[c][Actual];
 	}
 
 	(*u)++;

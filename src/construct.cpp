@@ -158,7 +158,7 @@ void ConstructClassifiers(c50_context *Context)
 	if ( Context->options.verbosity && ! Context->options.rules )
 	{
 	    Context->trees.pruned[Context->trees.trial] = CopyTree(Context, Context->trees.raw[Context->trees.trial]);
-	    if ( Context->costs.matrix )
+	    if ( Context->costs.has_costs() )
 	    {
 		RestoreDistribs(Context, Context->trees.raw[Context->trees.trial]);
 	    }
@@ -550,7 +550,7 @@ void EvaluateSingle(c50_context *Context, int Flags)
 
 	Context->evaluation.utility_errors  = AllocZero(Context->options.utility_bands, int);
 	Context->evaluation.utility_bands = Alloc(Context->options.utility_bands, int);
-	if ( Context->costs.matrix )
+	if ( Context->costs.has_costs() )
 	{
 	    Context->evaluation.utility_costs = AllocZero(Context->options.utility_bands, double);
 	}
@@ -567,12 +567,12 @@ void EvaluateSingle(c50_context *Context, int Flags)
 	c50_diagnostic_putc('\t', Context->io.output);
 	if ( Context->options.rules )
 	{
-	    c50_diagnostic_printf(Context->io.output, "%s", ( Context->costs.matrix ? ExtraC[x] : Extra[x] ));
+	    c50_diagnostic_printf(Context->io.output, "%s", ( Context->costs.has_costs() ? ExtraC[x] : Extra[x] ));
 	}
 	else
 	{
 	    Verbosity(1, c50_diagnostic_printf(Context->io.output, "%s", StdR[x]))
-	    c50_diagnostic_printf(Context->io.output, "%s", ( Context->costs.matrix ? StdPC[x] : StdP[x] ));
+	    c50_diagnostic_printf(Context->io.output, "%s", ( Context->costs.has_costs() ? StdPC[x] : StdP[x] ));
 	}
 	c50_diagnostic_putc('\n', Context->io.output);
     }
@@ -605,7 +605,7 @@ void EvaluateSingle(c50_context *Context, int Flags)
 	if ( PredClass != RealClass )
 	{
 	    Errs++;
-	    if ( Context->costs.matrix ) ECost += Context->costs.matrix[PredClass][RealClass];
+	    if ( Context->costs.has_costs() ) ECost += Context->costs.matrix[PredClass][RealClass];
 	}
 
 	if ( CMInfo )
@@ -642,7 +642,7 @@ void EvaluateSingle(c50_context *Context, int Flags)
 	       TreeSize(Context->trees.pruned[0]), Errs, CountPercent(Errs, Tests));
     }
 
-    if ( Context->costs.matrix )
+    if ( Context->costs.has_costs() )
     {
 	c50_diagnostic_printf(Context->io.output, "%7.2f", ECost / Tests);
     }
@@ -668,15 +668,15 @@ void EvaluateSingle(c50_context *Context, int Flags)
 	    c50_diagnostic_printf(Context->io.output, "\n" T_Rule_utility_summary ":\n\n"
 			"\t" F_Rules "\t      " F_Errors "%s\n"
 			"\t" F_URules "\t      " F_UErrors "%s\n",
-			    ( Context->costs.matrix ? "   " F_Cost : "" ),
-			    ( Context->costs.matrix ? "   " F_UCost : "" ));
+			    ( Context->costs.has_costs() ? "   " F_Cost : "" ),
+			    ( Context->costs.has_costs() ? "   " F_UCost : "" ));
 
 	    ForEach(u, 1, Context->options.utility_bands-1)
 	    {
 		c50_diagnostic_printf(Context->io.output, "\t%s%d\t %4d(%4.1f%%)",
 			    ( Context->evaluation.utility_bands[u] == 1 ? "" : "1-" ), Context->evaluation.utility_bands[u],
 			    Context->evaluation.utility_errors[u], CountPercent(Context->evaluation.utility_errors[u], Tests));
-		if ( Context->costs.matrix )
+		if ( Context->costs.has_costs() )
 		{
 		    c50_diagnostic_printf(Context->io.output, "%7.2f", Context->evaluation.utility_costs[u] / Tests);
 		}
@@ -738,11 +738,11 @@ void EvaluateBoost(c50_context *Context, int Flags)
 	c50_diagnostic_printf(Context->io.output, "%s\t", Multi[t]);
 	if ( Context->options.rules )
 	{
-	    c50_diagnostic_printf(Context->io.output, "%s", ( Context->costs.matrix ? ExtraC[t] : Extra[t] ));
+	    c50_diagnostic_printf(Context->io.output, "%s", ( Context->costs.has_costs() ? ExtraC[t] : Extra[t] ));
 	}
 	else
 	{
-	    c50_diagnostic_printf(Context->io.output, "%s", ( Context->costs.matrix ? StdPC[t] : StdP[t] ));
+	    c50_diagnostic_printf(Context->io.output, "%s", ( Context->costs.has_costs() ? StdPC[t] : StdP[t] ));
 	}
 	c50_diagnostic_putc('\n', Context->io.output);
     }
@@ -763,7 +763,7 @@ void EvaluateBoost(c50_context *Context, int Flags)
 	if ( PredClass != RealClass )
 	{
 	    BoostErrs++;
-	    if ( Context->costs.matrix ) BoostECost += Context->costs.matrix[PredClass][RealClass];
+	    if ( Context->costs.has_costs() ) BoostECost += Context->costs.matrix[PredClass][RealClass];
 	}
 
 	if ( CMInfo )
@@ -783,7 +783,7 @@ void EvaluateBoost(c50_context *Context, int Flags)
 	    if ( Context->trial_predictions[t] != RealClass )
 	    {
 		Errs[t]++;
-		if ( Context->costs.matrix ) ECost[t] += Context->costs.matrix[Context->trial_predictions[t]][RealClass];
+		if ( Context->costs.has_costs() ) ECost[t] += Context->costs.matrix[Context->trial_predictions[t]][RealClass];
 	    }
 	}
     }
@@ -805,7 +805,7 @@ void EvaluateBoost(c50_context *Context, int Flags)
 		   TreeSize(Context->trees.pruned[t]), Errs[t], CountPercent(Errs[t], Tests));
 	}
 
-	if ( Context->costs.matrix )
+	if ( Context->costs.has_costs() )
 	{
 	    c50_diagnostic_printf(Context->io.output, "%7.2f", ECost[t] / Tests);
 	}
@@ -826,7 +826,7 @@ void EvaluateBoost(c50_context *Context, int Flags)
 		BoostErrs, CountPercent(BoostErrs, Tests));
     }
 
-    if ( Context->costs.matrix )
+    if ( Context->costs.has_costs() )
     {
 	c50_diagnostic_printf(Context->io.output, "%7.2f", BoostECost / Tests);
     }

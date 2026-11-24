@@ -80,7 +80,7 @@ void Prune(c50_context *Context, Tree T)
 
     EstimateErrs(Context, T, 0, Context->cases.max_case, 0, Options);
 
-    if ( Context->costs.matrix )
+    if ( Context->costs.has_costs() )
     {
 	/*  Remove any effects of Context->costs.weight_multipliers and reset leaf classes  */
 

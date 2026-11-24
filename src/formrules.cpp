@@ -130,7 +130,7 @@ CRuleSet FormRules(c50_context *Context, Tree T)
 	      (T->Errors + Context->schema.max_class-1) /
 	      (Context->cases.max_case+1 + Context->schema.max_class));
 
-    FreeVector((void **) Context->costs.normalized_matrix, 0, Context->schema.max_class);		Context->costs.normalized_matrix = Nil;
+    c50_release_vector(Context->costs.normalized_matrix);
 
     CheckActiveSpace(Context, Context->rules.count);
 
@@ -178,13 +178,12 @@ void SetupNCost(c50_context *Context)
     double	AvErrCost=0, ProbPred, ProbReal;
     bool	Skip;
 
-    Context->costs.normalized_matrix = Alloc(Context->schema.max_class+1, float *);
+    Context->costs.normalized_matrix = c50_make_table<float>(Context,
+	Context->schema.max_class+1, Context->schema.max_class+1);
 
     ForEach(Pred, 0, Context->schema.max_class)
     {
-	Context->costs.normalized_matrix[Pred] = Alloc(Context->schema.max_class+1, float);
-
-	if ( ! Context->costs.matrix || Context->costs.weighted || Pred == 0 )
+	if ( ! Context->costs.has_costs() || Context->costs.weighted || Pred == 0 )
 	{
 	    ForEach(Real, 1, Context->schema.max_class)
 	    {
@@ -214,7 +213,7 @@ void SetupNCost(c50_context *Context)
 	}
     }
 
-    if ( Context->costs.matrix && ! Context->costs.weighted )
+    if ( Context->costs.has_costs() && ! Context->costs.weighted )
     {
 	AvErrCost = (AvErrCost + 1) / 2;	/* reduced average cost */
         if (!isfinite(AvErrCost) || AvErrCost <= 0)
@@ -483,7 +482,7 @@ void PruneRule(c50_context *Context, Condition Cond[])
 	/*  Find list of cases covered by this rule and adjust coverage
 	    if using costs  */
 
-	if ( ! Context->costs.matrix )
+	if ( ! Context->costs.has_costs() )
 	{
 	    RealTotal   = Context->rule_build.condition_totals[0];
 	    RealCorrect = Context->rule_build.condition_totals[0] - Context->rule_build.condition_errors[0];
