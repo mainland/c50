@@ -55,6 +55,7 @@
 
 #include <c50/c50.hpp>
 
+#include "c50_alloc.h"
 #include "c50_file.h"
 #include "c50_input.h"
 #include "c50_rng.h"

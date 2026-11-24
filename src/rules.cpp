@@ -64,7 +64,7 @@ Boolean NewRule(c50_context *Context, Condition Cond[], int NCond,
     Boolean	Exclude=false;
     int		Vote;
 
-    std::unique_ptr<RuleRec, decltype(&FreeRule)> Owner(Alloc(1, RuleRec), &FreeRule);
+    c50_rule_owner Owner(Alloc(1, RuleRec));
     CRule R = Owner.get();
 
     /*  Sort and copy the conditions if required  */

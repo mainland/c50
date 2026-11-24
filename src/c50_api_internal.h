@@ -22,8 +22,6 @@
 
 namespace c50::core {
 
-std::size_t c50_prediction_score_count(std::size_t rows, std::size_t columns);
-
 struct c50_implicit_state;
 struct _datablockrec;
 struct _split_workspace;

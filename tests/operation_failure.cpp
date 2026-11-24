@@ -2,12 +2,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "c50_api_internal.h"
 #include <cstdlib>
-#include <limits>
-#include <new>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
-#include <vector>
 
 using namespace c50::core;
 
@@ -54,28 +51,8 @@ static void leave_allocations(c50_context *context, void *)
     context->class_sum = static_cast<float *>(malloc(16 * sizeof(float)));
     context->ignored_values = static_cast<char *>(malloc(16));
 }
-static bool score_dimensions_are_checked()
-{
-    const auto size_limit = std::numeric_limits<std::size_t>::max();
-    const auto capacity = std::vector<double>().max_size();
-    if (c50_prediction_score_count(3, 4) != 12 ||
-        c50_prediction_score_count(0, size_limit) != 0 ||
-        c50_prediction_score_count(size_limit, 0) != 0 ||
-        c50_prediction_score_count(capacity, 1) != capacity)
-        return false;
-    for (auto columns : {capacity / 2 + 1, size_limit / 2 + 1}) {
-        try {
-            c50_prediction_score_count(2, columns);
-        } catch (const std::bad_alloc &) {
-            continue;
-        }
-        return false;
-    }
-    return true;
-}
 int main()
 {
-    if (!score_dimensions_are_checked()) return 1;
     {
         /* The destructor releases what no cleanup freed. A leak checker
          * reports a failure here. */

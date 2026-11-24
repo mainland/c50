@@ -134,8 +134,7 @@ CRuleSet FormRules(c50_context *Context, Tree T)
 
     CheckActiveSpace(Context, Context->rules.count);
 
-    std::unique_ptr<RuleSetRec, decltype(&FreeRules)> Owner(
-        Alloc(1, RuleSetRec), &FreeRules);
+    c50_ruleset_owner Owner(Alloc(1, RuleSetRec));
     CRuleSet RS = Owner.get();
 
     RS->SNRules  = Context->rules.count;
