@@ -362,7 +362,7 @@ static void ValidateDenseSchema(c50_context *Context,
     }
     ForEach(Att, 1, Context->schema.max_attribute)
     {
-        if ( Context->schema.attribute_definitions[Att] )
+        if ( Context->schema.attribute_definitions[Att].defined() )
         {
             DenseError(Context, c50::error_code::unsupported,
                        "dense data does not support implicit attributes");

@@ -28,7 +28,6 @@ struct c50_implicit_state;
 struct _datablockrec;
 struct _split_workspace;
 union _attribute_value;
-struct _def_elt;
 struct _condrec;
 struct _rulerec;
 struct _rulesetrec;
@@ -47,6 +46,36 @@ struct c50_state_record
     c50_state_record() = default;
     c50_state_record(const c50_state_record &) = delete;
     c50_state_record &operator=(const c50_state_record &) = delete;
+};
+
+/* One element of a defined attribute's reverse polish expression. The operand
+ * has the type that the opcode selects: an attribute number for OP_ATT, a
+ * number for OP_NUM, and an index into the definition's strings for OP_STR,
+ * where -1 stands for the unknown string. */
+union _def_val
+{
+    int _a_val;
+    c50_continuous_value _n_val;
+    int _s_val;
+};
+
+struct _def_elt
+{
+    short _op_code;
+    _def_val _operand;
+};
+
+using DefElt = _def_elt;
+
+/* The expression of a defined attribute, ended by an OP_END element, and the
+ * strings that its OP_STR elements name. An attribute without a definition has
+ * an empty expression. */
+struct c50_definition
+{
+    std::vector<DefElt> elements;
+    std::vector<std::string> strings;
+
+    bool defined() const noexcept { return !elements.empty(); }
 };
 
 /* Names and types of the classes and attributes, read from the names file.
@@ -79,6 +108,10 @@ struct c50_schema_state : c50_state_record
      * other attributes. */
     std::vector<int> dynamic_value_bound;
     std::vector<char> special_status;
+    std::vector<c50_definition> attribute_definitions;
+    /* Element 0 is the number of attributes used, followed by the attributes.
+     * Empty when the attribute has no definition or uses none. */
+    std::vector<std::vector<int>> attribute_definition_uses;
     /* Thresholds from 1 to the number of classes less one. A nonempty vector
      * marks a continuous class attribute. */
     std::vector<c50_continuous_value> class_thresholds;
@@ -120,10 +153,10 @@ struct c50_schema_state : c50_state_record
         c50_release_vector(max_attribute_value);
         c50_release_vector(dynamic_value_bound);
         c50_release_vector(special_status);
+        c50_release_vector(attribute_definitions);
+        c50_release_vector(attribute_definition_uses);
         c50_release_vector(class_thresholds);
     }
-    struct _def_elt **attribute_definitions = nullptr;
-    int **attribute_definition_uses = nullptr;
 };
 
 struct c50_case_state : c50_state_record

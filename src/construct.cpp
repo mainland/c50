@@ -872,7 +872,8 @@ void RecordAttUsage(c50_context *Context, DataRec Case, int *Usage)
 	{
 	    Usage[Att]++;
 
-	    if ( Context->schema.attribute_definitions[Att] )
+	    if ( Context->schema.attribute_definitions[Att].defined() &&
+		 ! Context->schema.attribute_definition_uses[Att].empty() )
 	    {
 		ForEach(i, 1, Context->schema.attribute_definition_uses[Att][0])
 		{

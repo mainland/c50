@@ -63,6 +63,8 @@ static void GrowAttributes(c50_context *Context)
     c50_resize_vector(Context, Schema.max_attribute_value, Size);
     c50_resize_vector(Context, Schema.dynamic_value_bound, Size);
     c50_resize_vector(Context, Schema.special_status, Size);
+    c50_resize_vector(Context, Schema.attribute_definitions, Size);
+    c50_resize_vector(Context, Schema.attribute_definition_uses, Size);
 }
 
 const char *c50_schema_state::value_name(int a, int v) const
@@ -230,7 +232,6 @@ void GetNames(c50_context *Context, c50_input *Nf)
 /*   --------  */
 {
     char	Buffer[1000]="", *EndBuff;
-    int		AttCeiling=100;
     Attribute	Att;
     ClassNo	c;
 
@@ -301,9 +302,6 @@ void GetNames(c50_context *Context, c50_input *Nf)
 
     /*  Get attribute and attribute value names from names file  */
 
-    Context->schema.attribute_definitions	  = AllocZero(AttCeiling, Definition);
-    Context->schema.attribute_definition_uses	  = AllocZero(AttCeiling, Attribute *);
-
     Context->schema.max_attribute = 0;
     GrowAttributes(Context);
     while ( ReadNameInput(Context, Nf, Buffer, 1000, ':') )
@@ -354,18 +352,9 @@ void GetNames(c50_context *Context, c50_input *Nf)
 	    Error(Context, DUPATTNAME, Buffer, Nil);
 	}
 
-	if ( Context->schema.max_attribute + 1 >= AttCeiling )
-	{
-	    AttCeiling += 100;
-	    Realloc(Context->schema.attribute_definitions, AttCeiling, Definition);
-	    Realloc(Context->schema.attribute_definition_uses, AttCeiling, Attribute *);
-	}
-
         ++Context->schema.max_attribute;
 	GrowAttributes(Context);
         Context->schema.attribute_names[Context->schema.max_attribute] = c50_make_string(Context, Buffer);
-	Context->schema.attribute_definitions[Context->schema.max_attribute]        = Nil;
-	Context->schema.attribute_definition_uses[Context->schema.max_attribute]    = Nil;
 
 	if ( Context->delimiter == '=' )
 	{
@@ -739,19 +728,19 @@ void ListAttsUsed(c50_context *Context)
 /*   ------------  */
 {
     Attribute	Att;
-    Definition	D;
     int		e, NUsed=0;
 
-    std::unique_ptr<Boolean[], decltype(&free)> DefUses(
-        AllocZero(Context->schema.max_attribute+1, Boolean), &free);
+    std::vector<Boolean> DefUses =
+        c50_make_vector<Boolean>(Context, static_cast<size_t>(Context->schema.max_attribute) + 1);
 
-    D = Context->schema.attribute_definitions[Context->schema.max_attribute];
+    const auto &Elements =
+        Context->schema.attribute_definitions[Context->schema.max_attribute].elements;
 
     for ( e = 0 ; ; e++ )
     {
-	if ( DefOp(D[e]) == OP_ATT )
+	if ( DefOp(Elements[e]) == OP_ATT )
 	{
-	    Att = (Attribute) (intptr_t) DefSVal(D[e]);
+	    Att = DefAVal(Elements[e]);
 	    if ( ! DefUses[Att] )
 	    {
 		DefUses[Att] = true;
@@ -759,7 +748,7 @@ void ListAttsUsed(c50_context *Context)
 	    }
 	}
 	else
-	if ( DefOp(D[e]) == OP_END )
+	if ( DefOp(Elements[e]) == OP_END )
 	{
 	    break;
 	}
@@ -767,15 +756,16 @@ void ListAttsUsed(c50_context *Context)
 
     if ( NUsed )
     {
-	Context->schema.attribute_definition_uses[Context->schema.max_attribute] = Alloc(NUsed+1, Attribute);
-	Context->schema.attribute_definition_uses[Context->schema.max_attribute][0] = NUsed;
+	auto &Uses = Context->schema.attribute_definition_uses[Context->schema.max_attribute];
+	Uses = c50_make_vector<int>(Context, static_cast<size_t>(NUsed) + 1);
+	Uses[0] = NUsed;
 
 	NUsed=0;
 	ForEach(Att, 1, Context->schema.max_attribute-1)
 	{
 	    if ( DefUses[Att] )
 	    {
-		Context->schema.attribute_definition_uses[Context->schema.max_attribute][++NUsed] = Att;
+		Uses[++NUsed] = Att;
 	    }
 	}
     }
@@ -785,7 +775,7 @@ void ListAttsUsed(c50_context *Context)
 
 /*************************************************************************/
 /*									 */
-/*	Free up all space allocated by GetNames()			 */
+/*	Release all names and definitions read by GetNames()		 */
 /*									 */
 /*************************************************************************/
 
@@ -793,33 +783,7 @@ void ListAttsUsed(c50_context *Context)
 void FreeNames(c50_context *Context)
 /*   ---------  */
 {
-    Attribute a, t;
-
-
     Context->schema.clear_names();
-    /*  Definitions (if any)  */
-
-    if ( Context->schema.attribute_definitions )
-    {
-	ForEach(a, 1, Context->schema.max_attribute)
-	{
-	    if ( Context->schema.attribute_definitions[a] )
-	    {
-		for ( t = 0 ; DefOp(Context->schema.attribute_definitions[a][t]) != OP_END ; t++ )
-		{
-		    if ( DefOp(Context->schema.attribute_definitions[a][t]) == OP_STR )
-		    {
-			Free(DefSVal(Context->schema.attribute_definitions[a][t]));
-		    }
-		}
-
-		Free(Context->schema.attribute_definitions[a]);
-		Free(Context->schema.attribute_definition_uses[a]);
-	    }
-	}
-	Free(Context->schema.attribute_definitions);					Context->schema.attribute_definitions = Nil;
-	Free(Context->schema.attribute_definition_uses);				Context->schema.attribute_definition_uses = Nil;
-    }
 }
 
 

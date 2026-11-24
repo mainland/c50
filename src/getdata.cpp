@@ -241,7 +241,7 @@ DataRec GetDataRecInput(c50_context *Context, c50_input *Input, Boolean Train)
 	Context->cases.records[Context->cases.max_case] = DVec = NewCase(Context);
 	ForEach(Att, 1, Context->schema.max_attribute)
 	{
-	    if ( Context->schema.attribute_definitions[Att] )
+	    if ( Context->schema.attribute_definitions[Att].defined() )
 	    {
 		DVec[Att] = EvaluateDef(Context, Context->schema.attribute_definitions[Att], DVec);
 
