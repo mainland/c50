@@ -410,6 +410,16 @@ if(BUILD_TESTING)
         list(APPEND C50_COMPILE_TARGETS c50_alloc_test)
         list(APPEND C50_EXECUTABLE_TARGETS c50_alloc_test)
         add_test(NAME alloc-helpers COMMAND c50_alloc_test)
+        add_executable(c50_evaluation_state tests/evaluation_state.cpp)
+        target_include_directories(c50_evaluation_state PRIVATE
+                                   ${CMAKE_CURRENT_SOURCE_DIR}/src)
+        target_link_libraries(c50_evaluation_state PRIVATE C50::core)
+        target_link_options(c50_evaluation_state PRIVATE
+                            -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=strdup)
+        list(APPEND C50_COMPILE_TARGETS c50_evaluation_state)
+        list(APPEND C50_EXECUTABLE_TARGETS c50_evaluation_state)
+        add_test(NAME evaluation-state COMMAND c50_evaluation_state)
+        set_tests_properties(evaluation-state PROPERTIES TIMEOUT 120)
         add_test(NAME allocation-failure COMMAND c50_allocation_failure
                  "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/boost")
         # Compile the production scheduler with private failure probes only in

@@ -1031,8 +1031,9 @@ void Cleanup(c50_context *Context)
     FreeFormRuleData(Context);
     FreeSiftRuleData(Context);
 
-    FreeUnlessNil(Context->cross_validation.blocked_cases);
-    Context->cross_validation.blocked_cases = Nil;
+    c50_release_vector(Context->cross_validation.blocked_cases);
+    c50_release_vector(Context->cross_validation.results);
+    c50_release_vector(Context->cross_validation.confusion_matrix);
 
     FreeData(Context);
 
@@ -1046,14 +1047,14 @@ void Cleanup(c50_context *Context)
     c50_release_vector(Context->rule_build.log_case_count);
     c50_release_vector(Context->rule_build.log_factorial);
 
-    FreeVector((void **) Context->pruning.possible_values, 1, Context->schema.max_attribute);
-    Context->pruning.possible_values = Nil;
+    c50_release_vector(Context->pruning.possible_values);
+    c50_release_vector(Context->pruning.minimum_cost_subtrees);
 
     FreeTreeData(Context);
 
-    FreeUnlessNil(Context->evaluation.utility_errors);				Context->evaluation.utility_errors = Nil;
-    FreeUnlessNil(Context->evaluation.utility_bands);				Context->evaluation.utility_bands = Nil;
-    FreeUnlessNil(Context->evaluation.utility_costs);				Context->evaluation.utility_costs = Nil;
+    c50_release_vector(Context->evaluation.utility_errors);
+    c50_release_vector(Context->evaluation.utility_bands);
+    c50_release_vector(Context->evaluation.utility_costs);
 
     c50_release_vector(Context->cases.some_missing);
     c50_release_vector(Context->cases.some_not_applicable);

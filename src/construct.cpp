@@ -509,7 +509,8 @@ void EvaluateSingle(c50_context *Context, int Flags)
 {
     ClassNo	RealClass, PredClass;
     int		x, u, SaveUtility=0;
-    CaseNo	*ConfusionMat=Nil, *Usage=Nil, i, RawErrs=0, Errs=0;
+    std::vector<CaseNo> ConfusionMat, Usage;
+    CaseNo	i, RawErrs=0, Errs=0;
     double	ECost=0, Tests;
     Boolean	CMInfo, UsageInfo;
     [[maybe_unused]] const char *const StdR[] = { "   Before Pruning   ",
@@ -532,13 +533,13 @@ void EvaluateSingle(c50_context *Context, int Flags)
 
     if ( CMInfo )
     {
-	ConfusionMat = AllocZero(static_cast<size_t>(Context->schema.max_class + 1) *
-	                          static_cast<size_t>(Context->schema.max_class + 1), CaseNo);
+	const size_t Classes = static_cast<size_t>(Context->schema.max_class) + 1;
+	ConfusionMat = c50_make_flat_table<CaseNo>(Context, Classes, Classes);
     }
 
     if ( UsageInfo )
     {
-	Usage = AllocZero(Context->schema.max_attribute+1, CaseNo);
+	Usage = c50_make_vector<CaseNo>(Context, Context->schema.max_attribute+1);
     }
 
     Tests = Max(Context->cases.max_case+1, 1);	/* in case no useful test data! */
@@ -549,11 +550,11 @@ void EvaluateSingle(c50_context *Context, int Flags)
 
 	Context->options.utility_bands = Min(Context->options.utility_bands, Context->rules.sets[0]->SNRules);
 
-	Context->evaluation.utility_errors  = AllocZero(Context->options.utility_bands, int);
-	Context->evaluation.utility_bands = Alloc(Context->options.utility_bands, int);
+	Context->evaluation.utility_errors = c50_make_vector<int>(Context, Context->options.utility_bands);
+	Context->evaluation.utility_bands = c50_make_vector<int>(Context, Context->options.utility_bands);
 	if ( Context->costs.has_costs() )
 	{
-	    Context->evaluation.utility_costs = AllocZero(Context->options.utility_bands, double);
+	    Context->evaluation.utility_costs = c50_make_vector<double>(Context, Context->options.utility_bands);
 	}
 
 	ForEach(u, 1, Context->options.utility_bands-1)
@@ -616,7 +617,7 @@ void EvaluateSingle(c50_context *Context, int Flags)
 
 	if ( UsageInfo )
 	{
-	    RecordAttUsage(Context, Context->cases.records[i], Usage);
+	    RecordAttUsage(Context, Context->cases.records[i], Usage.data());
 	}
     }
 
@@ -652,17 +653,15 @@ void EvaluateSingle(c50_context *Context, int Flags)
 
     if ( CMInfo )
     {
-	PrintConfusionMatrix(Context, ConfusionMat);
-	Free(ConfusionMat);
+	PrintConfusionMatrix(Context, ConfusionMat.data());
     }
 
     if ( UsageInfo )
     {
-	PrintUsageInfo(Context, Usage);
-	Free(Usage);
+	PrintUsageInfo(Context, Usage.data());
     }
 
-    if ( Context->evaluation.utility_errors )
+    if ( ! Context->evaluation.utility_errors.empty() )
     {
 	if ( ! Context->options.cross_validation )
 	{
@@ -685,9 +684,9 @@ void EvaluateSingle(c50_context *Context, int Flags)
 	    }
 	}
 
-	Free(Context->evaluation.utility_errors);					Context->evaluation.utility_errors = Nil;
-	FreeUnlessNil(Context->evaluation.utility_costs);			Context->evaluation.utility_costs = Nil;
-	Free(Context->evaluation.utility_bands);					Context->evaluation.utility_bands = Nil;
+	c50_release_vector(Context->evaluation.utility_errors);
+	c50_release_vector(Context->evaluation.utility_costs);
+	c50_release_vector(Context->evaluation.utility_bands);
 
 	Context->options.utility_bands = SaveUtility;
     }
@@ -700,8 +699,10 @@ void EvaluateBoost(c50_context *Context, int Flags)
 {
     ClassNo	RealClass, PredClass;
     int		t;
-    CaseNo	*ConfusionMat=Nil, *Usage=Nil, i, *Errs, BoostErrs=0;
-    double	*ECost, BoostECost=0, Tests;
+    std::vector<CaseNo> ConfusionMat, Usage, Errs;
+    CaseNo	i, BoostErrs=0;
+    std::vector<double> ECost;
+    double	BoostECost=0, Tests;
     Boolean	CMInfo, UsageInfo;
     const char *const Multi[] = { F_Trial, F_UTrial, "" };
     const char *const StdP[] = { "  " F_DecisionTree16 "  ",
@@ -720,18 +721,18 @@ void EvaluateBoost(c50_context *Context, int Flags)
 
     if ( CMInfo )
     {
-	ConfusionMat = AllocZero(static_cast<size_t>(Context->schema.max_class + 1) *
-	                          static_cast<size_t>(Context->schema.max_class + 1), CaseNo);
+	const size_t Classes = static_cast<size_t>(Context->schema.max_class) + 1;
+	ConfusionMat = c50_make_flat_table<CaseNo>(Context, Classes, Classes);
     }
 
     if ( UsageInfo )
     {
-	Usage = AllocZero(Context->schema.max_attribute+1, CaseNo);
+	Usage = c50_make_vector<CaseNo>(Context, Context->schema.max_attribute+1);
     }
 
     Tests = Max(Context->cases.max_case+1, 1);	/* in case no useful test data! */
-    Errs = AllocZero(Context->options.trials, CaseNo);
-    ECost = AllocZero(Context->options.trials, double);
+    Errs = c50_make_vector<CaseNo>(Context, Context->options.trials);
+    ECost = c50_make_vector<double>(Context, Context->options.trials);
 
     c50_diagnostic_printf(Context->io.output, "\n");
     ForEach(t, 0, 2)
@@ -774,7 +775,7 @@ void EvaluateBoost(c50_context *Context, int Flags)
 
 	if ( UsageInfo )
 	{
-	    RecordAttUsage(Context, Context->cases.records[i], Usage);
+	    RecordAttUsage(Context, Context->cases.records[i], Usage.data());
 	}
 
 	/*  Keep track of results for each trial  */
@@ -836,18 +837,13 @@ void EvaluateBoost(c50_context *Context, int Flags)
 
     if ( CMInfo )
     {
-	PrintConfusionMatrix(Context, ConfusionMat);
-	Free(ConfusionMat);
+	PrintConfusionMatrix(Context, ConfusionMat.data());
     }
 
     if ( UsageInfo )
     {
-	PrintUsageInfo(Context, Usage);
-	Free(Usage);
+	PrintUsageInfo(Context, Usage.data());
     }
-
-    Free(Errs);
-    Free(ECost);
 }
 
 

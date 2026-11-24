@@ -269,9 +269,13 @@ struct c50_training_state : c50_state_record
 
 struct c50_evaluation_state : c50_state_record
 {
-    int *utility_errors = nullptr;
-    int *utility_bands = nullptr;
-    double *utility_costs = nullptr;
+    /* The utility bands of an evaluation of rules. Each array has
+     * options.utility_bands entries, as reduced to the number of rules, and is
+     * used from entry 1. All three are empty when there are no bands, and
+     * utility_costs is also empty without costs. */
+    std::vector<int> utility_errors;
+    std::vector<int> utility_bands;
+    std::vector<double> utility_costs;
 };
 
 struct c50_options_state : c50_state_record
@@ -439,10 +443,15 @@ struct c50_rule_selection_state : c50_state_record
 
 struct c50_pruning_state : c50_state_record
 {
-    unsigned char **possible_values = nullptr;
+    /* The values that an attribute can take at the node being checked, as a
+     * set indexed from 0, for each attribute from 1. A row is empty unless the
+     * attribute is ordered or the splits are subsets. */
+    std::vector<std::vector<unsigned char>> possible_values;
     double maximum_extra_errors = 0;
     double total_extra_errors = 0;
-    struct _treerec **minimum_cost_subtrees = nullptr;
+    /* The subtrees tied for the lowest cost complexity. The entries borrow
+     * nodes of the tree being pruned. */
+    std::vector<struct _treerec *> minimum_cost_subtrees;
     int minimum_cost_subtree_count = 0;
     float minimum_cost_complexity = 0;
     unsigned char recalculate_errors = 0;
@@ -451,10 +460,14 @@ struct c50_pruning_state : c50_state_record
 
 struct c50_cross_validation_state : c50_state_record
 {
-    union _attribute_value **blocked_cases = nullptr;
-    float **results = nullptr;
-    int *confusion_matrix = nullptr;
-    int saved_folds = 0;
+    /* The cases in the order of the folds. The entries borrow case records
+     * from memory_blocks. */
+    std::vector<union _attribute_value *> blocked_cases;
+    /* The size, the errors, and the cost of each fold, indexed from 0. */
+    std::vector<std::vector<float>> results;
+    /* The confusion matrix of the folds, flattened with a row length of
+     * max_class + 1. */
+    std::vector<int> confusion_matrix;
 };
 
 struct c50_progress_state : c50_state_record
