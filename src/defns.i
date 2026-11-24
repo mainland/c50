@@ -391,6 +391,19 @@ typedef	 struct _split_workspace
 	 }
 	 SplitWorkspace;
 
+/* The subset bit sets of one attribute, which a split worker fills in place.
+ * It borrows the attribute's row of the context's subsets, which no thread
+ * resizes while workers run, and indexes it as an array of Set. */
+struct SubsetRows
+{
+	std::vector<std::vector<Byte>> *Rows = nullptr;
+
+	Set operator[](int Index) const
+	{
+	    return (*Rows)[static_cast<size_t>(Index)].data();
+	}
+};
+
 /* One attribute's scalar evaluation result before serial publication. */
 typedef struct _split_result
      {
@@ -399,7 +412,7 @@ typedef struct _split_result
 	float EstimatedMaxGR;
 	ContValue Threshold;
 	int SubsetCount;
-	Set *Subsets; /* borrowed per-attribute output buffer */
+	SubsetRows Subsets; /* borrowed per-attribute output buffer */
      }
      SplitResult;
 

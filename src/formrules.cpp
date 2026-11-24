@@ -99,7 +99,7 @@ CRuleSet FormRules(c50_context *Context, Tree T)
     Context->rule_build.compression_buffer	 = Alloc(4 + (Context->cases.max_case+1) + (Context->cases.max_case+1)/128, Byte);
 
     Context->rules.count = Context->rules.capacity = 0;
-    FindClassFreq(Context, Context->training.class_frequencies, 0, Context->cases.max_case);
+    FindClassFreq(Context, Context->training.class_frequencies.data(), 0, Context->cases.max_case);
 
     if ( ! Context->rule_build.branch_bits )
     {

@@ -583,7 +583,7 @@ void AdjustThresholds(c50_context *Context, Tree T, Attribute Att, CaseNo *Ep)
 	    }
 	    Cachesort(0, *Ep, Context->training.environment->SRec);
 
-	    if ( Context->splits.possible_cuts && Context->trees.trial == 0 )
+	    if ( ! Context->splits.possible_cuts.empty() && Context->trees.trial == 0 )
 	    {
 		int Cuts=0;
 
