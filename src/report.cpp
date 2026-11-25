@@ -213,7 +213,7 @@ int main(int argc, char *argv[])
     {
 	for ( f = 0 ; f < Folds ; f++ )
 	{
-	    if ( r + f != 0 && ! std::getline(std::cin, Line) )
+	    if ( (r != 0 || f != 0) && ! std::getline(std::cin, Line) )
 	    {
 		printf("\nExpecting %lld lines\n", ExpectedLines);
 		return 1;
