@@ -42,7 +42,7 @@ while ( $i <= $#argv )
 	set folds = "$opt:s/F=//"
 	breaksw
     case "R=*":
-	set repeats = `echo $opt | sed s/R=//`
+	set repeats = "$opt:s/R=//"
 	breaksw
     case "+d":
 	set details
@@ -126,10 +126,43 @@ while ( $i <= $#argv )
 end
 
 
-#	Clear the summary file
+# Normalize the count for shell arithmetic and keep it in report's int range.
+set repeat_parser = '\
+    BEGIN {\
+        count = ENVIRON["C50_XVAL_REPEATS"]\
+        if (count !~ /^[ \t]*[0-9]+[ \t]*$/) exit 1\
+        count += 0\
+        if (count < 1 || count > 2147483647) exit 1\
+        printf "%d\n", count\
+    }'
+set repeats = `env C50_XVAL_REPEATS="$repeats" awk $repeat_parser:q`
+if ( "$repeats" == "" ) then
+    echo "xval: repetition count must be an integer from 1 to 2147483647"
+    exit 1
+endif
 
-set summary = "$filestem.xsum"
+
+# Stage the fold rows, learner output, and candidate report beside the final
+# report. Each run owns its diagnostic files until it publishes the report.
+set result = "$filestem.res$label"
+set directory = "$result:h"
+if ( "$directory" == "$result" ) set directory = .
+if ( "$directory" == "" ) set directory = /
+set template = "$directory/.xval.XXXXXX"
+# Return just the directory name so csh can read it through backticks even
+# when the parent directory contains spaces.
+set stage_name = `env C50_XVAL_TEMPLATE="$template" sh -c 'stage=$(mktemp -d -- "$C50_XVAL_TEMPLATE") || exit 1; echo "${stage##*/}"'`
+if ( "$stage_name" == "" ) then
+    echo "xval: could not create a staging directory in $directory"
+    exit 1
+endif
+set stage = "$directory/$stage_name"
+set summary = "$stage/folds.xsum"
+set candidate = "$stage/report"
+set failure_status = 1
+onintr keep_diagnostics
 cp -- /dev/null "$summary"
+if ( $status != 0 ) goto keep_diagnostics
 
 # Count only completed hold-out evaluations in numbered fold sections.
 # The learner also prints user-supplied names outside these evaluations.
@@ -170,23 +203,22 @@ set fold_parser = '\
 
 #	Repeat cross-validations, incrementing the random seed
 
-set detail_paths = ( )
 set mismatch = ""
 set r = 0
 while ( $r < $repeats )
 
-    set outf = "$filestem.o$r$label"
-    set detail_paths = ( $detail_paths:q "$outf" )
+    set outf = "$stage/o$r"
     c5.0 -f "$filestem" $opts -X "$folds" -I $r > "$outf"
     set learner_status = $status
     if ( $learner_status != 0 ) then
-        echo "xval: c5.0 exited with status $learner_status, keeping $outf"
-        exit $learner_status
+        echo "xval: c5.0 exited with status $learner_status"
+        set failure_status = $learner_status
+        goto keep_diagnostics
     endif
     set counts = ( `env C50_XVAL_SUMMARY="$summary" awk $fold_parser:q < "$outf"` )
     if ( $#counts != 2 ) then
-        echo "xval: could not collect fold results, keeping $summary and $outf"
-        exit 1
+        echo "xval: could not collect fold results from repetition $r"
+        goto keep_diagnostics
     endif
 
     # Report uses one case count and fold count for all repetitions.
@@ -199,8 +231,8 @@ while ( $r < $repeats )
               ( $run_folds != $effective_folds || $run_cases != $examples ) ) then
         set mismatch = "case counts"
         if ( $run_folds != $effective_folds ) set mismatch = "fold counts"
-        set observed = "$outf read $run_cases cases and used $run_folds folds"
-        set first_run = "$detail_paths[1] read $examples cases and used $effective_folds folds"
+        set observed = "repetition $r read $run_cases cases and used $run_folds folds"
+        set first_run = "repetition 0 read $examples cases and used $effective_folds folds"
     endif
 
     @ r++
@@ -208,18 +240,80 @@ end
 
 if ( "$mismatch" != "" ) then
     echo "xval: inconsistent $mismatch ($observed, $first_run)."
-    echo "xval: kept $summary and the detail files. Use c5.0 -X with a separate -I seed for each run."
-    exit 1
+    echo "xval: use c5.0 -X with a separate -I seed for each run."
+    goto keep_diagnostics
 endif
 
 
-#	Summarize results, then remove temporary files.
-
-report $examples $effective_folds $repeats $rules < "$summary" > "$filestem.res$label"
+# Publish the report only after it is complete. Keep all private diagnostics
+# until publication succeeds, including when writing retained details fails.
+report $examples $effective_folds $repeats $rules < "$summary" > "$candidate"
 if ( $status != 0 ) then
-    echo "xval: report failed, keeping $summary"
-    exit 1
+    echo "xval: report failed"
+    goto keep_diagnostics
 endif
 
-rm -- "$summary"
-if ( ! $?details ) rm -f -- $detail_paths:q
+# mv treats a directory target as a destination directory.
+if ( -d "$result" ) then
+    echo "xval: cannot publish report $result"
+    goto keep_diagnostics
+endif
+
+# A rename replaces the file's mode. Keep the mode of an existing regular
+# result without following a symlink at its destination.
+set preserve_mode = '\
+    if test -L "$1"; then exit 0; fi\
+    mode=$(stat -c %a -- "$1" 2>/dev/null || stat -f %p -- "$1") || exit 1\
+    mode=$(printf "%o" "$((0$mode & 07777))") || exit 1\
+    chmod -- "$mode" "$2"\
+'
+if ( -f "$result" ) then
+    sh -c $preserve_mode:q sh "$result" "$candidate"
+    if ( $status != 0 ) then
+        echo "xval: cannot preserve permissions on $result"
+        goto keep_diagnostics
+    endif
+endif
+
+if ( $?details ) then
+    set r = 0
+    while ( $r < $repeats )
+        set detail = "$filestem.o$r$label"
+        set staged_detail = "$stage/detail$r"
+        if ( -d "$detail" ) then
+            echo "xval: cannot publish detail file $detail"
+            goto keep_diagnostics
+        endif
+        cp -- "$stage/o$r" "$staged_detail"
+        if ( $status != 0 ) goto keep_diagnostics
+        if ( -f "$detail" ) then
+            sh -c $preserve_mode:q sh "$detail" "$staged_detail"
+            if ( $status != 0 ) then
+                echo "xval: cannot preserve permissions on $detail"
+                goto keep_diagnostics
+            endif
+        endif
+        @ r++
+    end
+
+    # Publish only after every detail copy is complete. Each rename replaces
+    # one path atomically; the set of repetitions is not one transaction.
+    set r = 0
+    while ( $r < $repeats )
+        set detail = "$filestem.o$r$label"
+        set staged_detail = "$stage/detail$r"
+        mv -f -- "$staged_detail" "$detail"
+        if ( $status != 0 ) goto keep_diagnostics
+        @ r++
+    end
+endif
+
+mv -f -- "$candidate" "$result"
+if ( $status != 0 ) goto keep_diagnostics
+
+rm -rf -- "$stage"
+exit 0
+
+keep_diagnostics:
+echo "xval: kept diagnostics in $stage"
+exit $failure_status
