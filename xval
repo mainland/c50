@@ -5,8 +5,8 @@
 # Public License, version 3 or later (see gpl.txt).
 # Modifications Copyright 2026 Geoffrey Mainland.
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Modified 2026 by Geoffrey Mainland: stop and keep the fold results when
-# report fails.
+# Modified 2026 by Geoffrey Mainland: preserve filestems and retained
+# details, and keep fold results when report fails.
 #
 #---------------------------------------------------------------------
 # Multi F-fold cross-validation script
@@ -35,9 +35,9 @@ set rules       = 0
 
 set i = 1
 while ( $i <= $#argv )
-    set opt = $argv[$i]
+    set opt = "$argv[$i]"
 
-    switch ( $opt )
+    switch ( "$opt" )
     case "F=*":
 	set folds = `echo $opt | sed s/F=//`
 	breaksw
@@ -48,14 +48,14 @@ while ( $i <= $#argv )
 	set details
 	breaksw
     case "+*":
-	set label = $opt
+	set label = "$opt"
 	breaksw
     case "-f":
 	@ i++
-	set filestem = $argv[$i]
+	set filestem = "$argv[$i]"
 	breaksw
     case "-f*":
-	set filestem = `echo $opt | sed s/-f//`
+	set filestem = "$opt:s/-f//"
 	breaksw
     case "-t":
     case "-m":
@@ -126,17 +126,20 @@ end
 
 #	Clear the summary file
 
-cp /dev/null $filestem.xsum
+set summary = "$filestem.xsum"
+cp -- /dev/null "$summary"
 
 
 #	Repeat cross-validations, incrementing the random seed
 
+set detail_paths = ( )
 set r = 0
 while ( $r < $repeats )
 
-    set outf = $filestem.o$r$label
-    c5.0 -f $filestem $opts -X $folds -I $r >$outf
-    grep "<<" $outf >> $filestem.xsum
+    set outf = "$filestem.o$r$label"
+    set detail_paths = ( $detail_paths:q "$outf" )
+    c5.0 -f "$filestem" $opts -X $folds -I $r > "$outf"
+    grep '<<[[:space:]]*$' < "$outf" >> "$summary"
 
     @ r++
 end
@@ -144,20 +147,20 @@ end
 
 #	Find the number of cases in the training and test files
 
-set junk = `grep ^Read $outf`
+set junk = `grep ^Read < "$outf"`
 @ examples = $junk[2]
-if ( -e $filestem.test ) then
+if ( -e "$filestem.test" ) then
     @ examples += $junk[9]
 endif
 
 
 #	Remove the temporary file and summarize results
 
-report $examples $folds $repeats $rules <$filestem.xsum >$filestem.res$label
+report $examples $folds $repeats $rules < "$summary" > "$filestem.res$label"
 if ( $status != 0 ) then
     echo "xval: report failed, keeping $filestem.xsum"
     exit 1
 endif
 
-rm $filestem.xsum
-if ( ! $?details ) rm -f $filestem.o[0-9]*$label
+rm -- "$summary"
+if ( ! $?details ) rm -f -- $detail_paths:q

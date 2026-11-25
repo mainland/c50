@@ -583,6 +583,11 @@ results. This project's `report` prints `Cannot write the summary` on standard
 error and exits with status 1. `xval` then prints a message, keeps the
 `.xsum` file that holds the fold results, and exits with status 1.
 
+`xval` accepts a quoted filestem containing spaces in both the separate
+`-f "trial two"` and attached `"-ftrial two"` forms. After a successful run
+without `+d`, it removes only the detail files it wrote for that invocation.
+Detail files retained under a different label are kept.
+
 Release 2.07's `report` also accepted a fold line with a negative error count,
 an error count above the number of cases in the fold, or a negative size, and
 included it in the mean. A fold of ten cases with `-1` or `11` errors printed
