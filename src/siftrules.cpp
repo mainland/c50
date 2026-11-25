@@ -186,14 +186,17 @@ void InvertFires(c50_context *Context)
     RuleNo	r, Entry;
     int		j, Blocks, Extra;
     CaseNo	i;
+    size_t	Slot;
     Byte	*p, *From, *To, *Next;
     size_t	CovByBlockSize=0;
 
-    Context->rule_selection.coverage_pointers = c50_make_vector<Byte *>(Context, Context->cases.max_case+2);
+    const size_t Cases = static_cast<size_t>(Context->cases.max_case) + 1;
+    Context->rule_selection.coverage_pointers = c50_make_vector<Byte *>(Context, Cases + 1);
     Extra = Context->rules.count / 128;		/* max number of filler entries */
-    ForEach(i, 1, Context->cases.max_case+1)
+    ForEach(Slot, 1, Cases)
     {
-	const size_t Stride = (size_t) Context->rule_build.coverage_counts[i-1] + (size_t) Extra;
+	const size_t Stride = RuleCoverageStride(
+	    Context->rule_build.coverage_counts[Slot-1], Extra);
 	if ( Stride > std::vector<Byte>().max_size() - CovByBlockSize )
 	{
 	    c50_report_no_memory(Context);
@@ -203,9 +206,11 @@ void InvertFires(c50_context *Context)
 
     Context->rule_selection.coverage_block = c50_make_vector<Byte>(Context, CovByBlockSize);
     Context->rule_selection.coverage_pointers[0] = Context->rule_selection.coverage_block.data();
-    ForEach(i, 1, Context->cases.max_case+1)
+    ForEach(Slot, 1, Cases)
     {
-	Context->rule_selection.coverage_pointers[i] = Context->rule_selection.coverage_pointers[i-1] + Context->rule_build.coverage_counts[i-1] + Extra;
+	Context->rule_selection.coverage_pointers[Slot] =
+	    Context->rule_selection.coverage_pointers[Slot-1] +
+	    RuleCoverageStride(Context->rule_build.coverage_counts[Slot-1], Extra);
     }
 
     {
@@ -247,7 +252,8 @@ void InvertFires(c50_context *Context)
 
     ForEach(i, 1, Context->cases.max_case)
     {
-	From += Context->rule_build.coverage_counts[i-1] + Extra;
+	From += RuleCoverageStride(Context->rule_build.coverage_counts[i-1],
+	                           Extra);
 	Next  = Context->rule_selection.coverage_pointers[i];
 	Context->rule_selection.coverage_pointers[i] = To;
 
@@ -1230,20 +1236,21 @@ void OrderRules(c50_context *Context)
 void GenerateLogs(c50_context *Context, int MaxN)
 /*   ------------  */
 {
-    CaseNo	i;
-
-    c50_resize_vector(Context, Context->rule_build.log_case_count, MaxN+2);
-    c50_resize_vector(Context, Context->rule_build.log_factorial, MaxN+2);
+    const size_t Slots = RuleLogTableSlots(MaxN);
+    c50_resize_vector(Context, Context->rule_build.log_case_count, Slots);
+    c50_resize_vector(Context, Context->rule_build.log_factorial, Slots);
 
     Context->rule_build.log_case_count[0] = -1E38;
     Context->rule_build.log_case_count[1] = 0;
 
     Context->rule_build.log_factorial[0] = Context->rule_build.log_factorial[1] = 0;
 
-    ForEach(i, 2, MaxN+1)
+    for ( size_t Slot = 2; Slot < Slots; ++Slot )
     {
-	Context->rule_build.log_case_count[i] = Log((double) i);
-	Context->rule_build.log_factorial[i]   = Context->rule_build.log_factorial[i-1] + Context->rule_build.log_case_count[i];
+	Context->rule_build.log_case_count[Slot] = Log((double) Slot);
+	Context->rule_build.log_factorial[Slot] =
+	    Context->rule_build.log_factorial[Slot-1] +
+	    Context->rule_build.log_case_count[Slot];
     }
 }
 
