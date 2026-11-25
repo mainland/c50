@@ -102,6 +102,21 @@ run_cross_validation basic rules 1 -r
 run_cross_validation boost boost 0 -t 5
 run_cross_validation basic costs 0
 
+# Nine cases in four folds leave the extra case in the last fold. The report
+# accepts three errors only there, matching the native fold assignment.
+uneven_dir="$test_dir/uneven-folds"
+mkdir "$uneven_dir"
+cp "$script_dir/fixtures/basic/basic.names" "$uneven_dir/basic.names"
+head -n 9 "$script_dir/fixtures/basic/basic.data" > "$uneven_dir/basic.data"
+"$c50_binary" -f "$uneven_dir/basic" -X 4 -I 17 > "$uneven_dir/cli.output"
+sed -n 's/^Evaluation on hold-out data (\([0-9]*\) cases):$/\1/p' \
+    "$uneven_dir/cli.output" > "$uneven_dir/counts.actual"
+printf '2\n2\n2\n3\n' > "$uneven_dir/counts.expected"
+diff_text "$uneven_dir/counts.expected" "$uneven_dir/counts.actual"
+printf '3 2 (100.0%%)\n3 2 (100.0%%)\n3 2 (100.0%%)\n3 3 (100.0%%)\n' |
+    "$binary" 9 4 1 0 > "$test_dir/uneven-folds.raw"
+grep -F '100.0%' "$test_dir/uneven-folds.raw" > /dev/null
+
 # Release 2.07 sums the costs and their squares in float. Two folds of 30% and
 # 10% errors with costs of 1.55 and 1.30 give a standard error of 0.12, where
 # the same sums in double give 0.13.

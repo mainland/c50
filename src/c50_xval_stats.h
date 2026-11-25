@@ -10,6 +10,13 @@
 
 namespace c50::core {
 
+/* Assign the remainder cases to the last folds, in input order. Callers
+   supply positive case and fold counts and a zero-based fold index. */
+inline int cross_validation_fold_size(int cases, int folds, int fold)
+{
+    return cases / folds + (fold >= folds - cases % folds);
+}
+
 /* Keep the summary arithmetic in float through the variance calculation. */
 inline float cross_validation_standard_error(float sum, float sum_squared,
                                              int count)
