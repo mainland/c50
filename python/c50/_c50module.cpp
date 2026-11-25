@@ -619,6 +619,11 @@ case and feature as not applicable, which C5.0 treats differently from missing
 is then ignored, whatever it holds. The returned model parses its serialized
 text without a tree depth limit, because the library wrote it.
 
+A model stores class and category names, so dense training of a tree or a
+ruleset requires unique class names and unique explicit category names within
+each feature. The category name ``N/A`` is reserved for not-applicable values.
+A violation raises ``ValueError``.
+
 Training runs without the global interpreter lock, so by default it never
 reads memory that another thread can modify. It copies ``not_applicable`` and
 a ``values`` array that the caller holds, and reads directly a ``values``

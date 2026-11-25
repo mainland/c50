@@ -16,6 +16,8 @@
 #include <c50/c50.hpp>
 #include <sstream>
 #include <string>
+#include <string_view>
+#include <unordered_set>
 #include <vector>
 #include <utility>
 
@@ -352,6 +354,35 @@ static void DenseError(c50_context *Context, c50::error_code status,
     C50Exit(Context, 1);
 }
 
+static void ValidateDenseNames(c50_context *Context)
+{
+    const auto &Schema = Context->schema;
+    std::unordered_set<std::string_view> Names;
+    for (ClassNo Class = 1; Class <= Schema.max_class; ++Class)
+    {
+        if (!Names.insert(Schema.class_name(Class)).second)
+            DenseError(Context, c50::error_code::parse_error,
+                       "dense training requires unique class names");
+    }
+
+    for (Attribute Att = 1; Att <= Schema.max_attribute; ++Att)
+    {
+        if (!Discrete(Att)) continue;
+        Names.clear();
+        // Slot 1 is reserved for N/A. Explicit category names start at 2.
+        for (DiscrValue Value = 2; Value <= Schema.max_attribute_value[Att]; ++Value)
+        {
+            const std::string_view Name = Schema.value_name(Att, Value);
+            if (Name == "N/A")
+                DenseError(Context, c50::error_code::parse_error,
+                           "dense training reserves N/A for not-applicable values");
+            if (!Names.insert(Name).second)
+                DenseError(Context, c50::error_code::parse_error,
+                           "dense training requires unique category names per attribute");
+        }
+    }
+}
+
 static void ValidateDenseSchema(c50_context *Context,
                                 const c50_dense_dataset *dataset,
                                 Boolean Train)
@@ -389,6 +420,9 @@ static void ValidateDenseSchema(c50_context *Context,
                        "dense categorical features require explicit values");
         }
     }
+
+    if ( Train )
+        ValidateDenseNames(Context);
 
     if ( const char *message = ValidateDenseDataset(dataset, Train) )
     {

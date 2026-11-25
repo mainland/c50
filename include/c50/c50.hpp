@@ -451,9 +451,13 @@ public:
                        const options &settings = {}, std::string_view costs = {});
     /** Train from borrowed dense arrays and names/costs file contents.
      *
-     * A `sample_fraction` that selects no rows throws `error_code::parse_error`
-     * with the message "training data contains no cases", as training from
-     * text does.
+     * Trees and rules store class and category names. Dense training of
+     * either kind requires unique class names and unique category names
+     * within each feature.
+     * An explicit category name of `N/A` is reserved for not-applicable
+     * values. Violations throw `error_code::parse_error`. So does a
+     * `sample_fraction` that selects no rows, as for training from text, with
+     * the message "training data contains no cases".
      *
      * @param workspace Exclusive operation workspace.
      * @param kind Classifier representation.

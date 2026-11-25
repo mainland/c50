@@ -286,6 +286,103 @@ void close_thresholds()
         require(rejected, "ambiguous legacy cost class is reported as such");
     }
 }
+void dense_training_rejects_ambiguous_names()
+{
+    const double features[] = {0, 1, 0, 1, 0, 1, 0, 1};
+    const std::size_t classes[] = {0, 1, 0, 1, 0, 1, 0, 1};
+    const c50::dense_dataset dense(features, 8, 1, classes);
+    constexpr auto tree = c50::model_kind::tree;
+    constexpr auto rules = c50::model_kind::rules;
+
+    c50::context context;
+    for (const auto kind : {tree, rules}) {
+        const auto ordinary = c50::model::train(
+            context, kind, "a, b.\nx: red, blue.\n", dense);
+        const auto predictions = ordinary.predict(context, dense);
+        for (std::size_t row = 0; row < dense.row_count; ++row)
+            require(predictions.class_index(row) == classes[row],
+                    "ordinary dense training predicts both classes");
+        const auto continuous =
+            c50::model::train(context, kind, "a, b.\nx: continuous.\n", dense);
+        require(continuous.predict(context, dense).class_index(1) == 1,
+                "continuous dense training");
+    }
+
+    struct ambiguous_schema {
+        const char *names;
+        const char *record_pair;
+        const char *diagnostic;
+    };
+    for (const auto &schema : {
+             ambiguous_schema{"a, a.\nx: continuous.\n", "0,a\n1,a\n",
+                              "unique class names"},
+             ambiguous_schema{"a, b.\nx: red, red.\n", "red,a\nred,b\n",
+                              "unique category names"},
+             ambiguous_schema{"a, b.\nx: red, N/A.\n", "red,a\nN/A,b\n",
+                              "reserves N/A"}}) {
+        for (const auto kind : {tree, rules}) {
+            bool rejected = false;
+            try {
+                c50::model::train(context, kind, schema.names, dense);
+            } catch (const c50::exception &error) {
+                rejected = error.code() == c50::error_code::parse_error &&
+                           contains(error.what(), schema.diagnostic) &&
+                           !contains(error.what(), "rules");
+            }
+            require(rejected, "ambiguous dense schema is rejected");
+
+            const std::string pair = schema.record_pair;
+            const auto legacy = c50::model::train(context, kind, schema.names,
+                                                  pair + pair + pair + pair);
+            const auto loaded = c50::model::load(context, kind, schema.names,
+                                                 legacy.serialized_data());
+            const auto result = loaded.predict(context, pair);
+            require(result.size() == 2, "legacy text trains, reloads, and predicts");
+        }
+    }
+}
+
+// Four categories with alternating classes make a subset test, which stores
+// its members by name.
+void dense_subset_controls()
+{
+    std::vector<double> features;
+    std::vector<std::size_t> classes;
+    for (int copy = 0; copy < 16; ++copy)
+        for (std::size_t level = 0; level < 4; ++level) {
+            features.push_back(static_cast<double>(level));
+            classes.push_back(level % 2);
+        }
+    const c50::dense_dataset dense(features.data(), features.size(), 1,
+                                   classes.data());
+    c50::context context;
+    for (const auto kind : {c50::model_kind::tree, c50::model_kind::rules})
+        for (const bool subsets : {false, true}) {
+            c50::options settings;
+            settings.subset_splits = subsets;
+            const std::string names = "no, yes.\nx: a, b, c, d.\n";
+            const auto model =
+                c50::model::train(context, kind, names, dense, settings);
+            const auto loaded = c50::model::load(context, kind, names,
+                                                 model.serialized_data());
+            auto predictor = model.prepare_predictor();
+            const auto direct = model.predict(context, dense);
+            const auto reloaded = loaded.predict(context, dense);
+            const auto prepared = predictor.predict(dense);
+            for (std::size_t row = 0; row < dense.row_count; ++row) {
+                require(direct.class_index(row) == classes[row],
+                        "four-level control predicts every row");
+                require(reloaded.class_index(row) == classes[row],
+                        "four-level control survives a reload");
+                require(prepared.class_index(row) == classes[row],
+                        "four-level control survives preparation");
+            }
+            const auto inspection = model.inspect(context);
+            require(inspection.class_names ==
+                        std::vector<std::string>({"no", "yes"}),
+                    "four-level control inspects its classes");
+        }
+}
 }  // namespace
 
 int main()
@@ -298,6 +395,8 @@ int main()
         dynamic_value_capacity();
         thresholded_class();
         close_thresholds();
+        dense_training_rejects_ambiguous_names();
+        dense_subset_controls();
     } catch (const std::exception &error) {
         std::fprintf(stderr, "%s\n", error.what());
         return 1;
