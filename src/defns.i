@@ -491,8 +491,11 @@ void	    RecordAttUsage(c50_context *Context, DataRec Case, int *Usage);
 
 	/* getnames.c */
 
+enum class MissingNameDiagnostic { Report, Suppress };
+
 Boolean	    ReadNameInput(c50_context *Context, c50_input *f, String s,
-			  int n, char ColonOpt);
+			  int n, char ColonOpt,
+			  MissingNameDiagnostic Missing = MissingNameDiagnostic::Report);
 void	    GetNames(c50_context *Context, c50_input *Nf);
 void	    ExplicitAtt(c50_context *Context, c50_input *Nf);
 void	    EnsureDynamicValueSpace(c50_context *Context, Attribute Att,

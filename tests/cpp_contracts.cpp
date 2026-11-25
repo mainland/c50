@@ -305,6 +305,36 @@ static void parallel_equivalence()
     }
 }
 
+static void text_cases_without_physical_features()
+{
+    const std::string names = "a, b.\n";
+    const std::string implicit = names + "x := 1+2.\n";
+    const std::string data = "| comment\na.\nb\na,b. | two class tokens\na.\nb";
+    const std::string cases = "?\n?\n?,?\n?\n?";
+    const std::size_t classes[] = {0, 1, 0, 1, 0, 1};
+    const c50::dense_dataset training(nullptr, 6, 0, classes);
+
+    c50::context context;
+    for (double sample : {0.0, 0.5}) {
+        c50::options options;
+        options.sample_fraction = sample;
+        options.random_seed = 1;
+        constexpr auto kind = c50::model_kind::tree;
+        const auto dense = c50::model::train(context, kind, names, training, options);
+        const auto inspection = dense.inspect(context);
+        require(inspection.trees.at(0).nodes.at(0).case_weight ==
+                    (sample == 0 ? 6 : 3), "dense sample size");
+        for (const auto &schema : {names, implicit}) {
+            const auto text = c50::model::train(context, kind, schema, data, options);
+            require(without_stamp(text.serialized_data()) ==
+                    without_stamp(dense.serialized_data()),
+                    "one-field training cases match dense rows");
+            auto result = text.predict(context, cases);
+            require(result.size() == 6, "one prediction per class token");
+        }
+    }
+}
+
 int main()
 {
     try {
@@ -315,6 +345,7 @@ int main()
         concurrent_parallel_fits();
         reused_context_matches_fresh();
         winnowing_uses_case_weights();
+        text_cases_without_physical_features();
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
         return 1;

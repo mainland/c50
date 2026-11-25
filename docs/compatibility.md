@@ -102,6 +102,12 @@ counterparts at the same sample fraction and seed. In Release 2.07 those
 spellings could change the estimated population and the rows selected for
 training or evaluation.
 
+With a list of class names and no physical attribute fields, each class token
+forms one case, including when the schema defines only implicit attributes.
+Sampling counts the same class tokens that training reads, and text prediction
+returns one result per token. Release 2.07 consumed the first token without
+using it, then read a second token as the class, dropping alternate labels.
+
 ## Order of discrete values
 
 The order in which a `.names` file declares the values of a discrete attribute

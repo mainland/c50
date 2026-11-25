@@ -23,7 +23,8 @@
 /*************************************************************************/
 /* Modifications Copyright 2026 Geoffrey Mainland. */
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Modified 2026 by Geoffrey Mainland: check allocations and use portable finiteness tests. */
+/* Modified 2026 by Geoffrey Mainland: check allocations, use portable
+   finiteness tests, and read cases with no physical attribute fields. */
 
 
 
@@ -35,6 +36,7 @@
 /*************************************************************************/
 
 
+#include <algorithm>
 #include <cmath>
 
 #include "defns.i"
@@ -401,7 +403,7 @@ DataRec GetDataRecInput(c50_context *Context, c50_input *Input, Boolean Train)
 	}
 	else
 	{
-	    if ( ! ReadNameInput(Context, Input, Name, 1000, '\00') )
+	    if ( ! FirstValue && ! ReadNameInput(Context, Input, Name, 1000, '\00') )
 	    {
 		XError(HITEOF, Context->io.file_name.c_str(), "");
 		FreeLastCase(Context, DVec);
@@ -460,6 +462,23 @@ CaseNo CountDataInput(c50_context *Context, c50_input *Input)
     bool EndsRecord = false;
     CaseNo Count = 0;
     int Next;
+
+    const auto &Definitions = Context->schema.attribute_definitions;
+    if ( ! Context->schema.class_attribute &&
+         std::all_of(Definitions.begin() + 1, Definitions.end(),
+                     [](const auto &Definition) { return Definition.defined(); }) )
+    {
+        // With no physical attribute fields, each class token is a case.
+        char Name[1000];
+        while ( ReadNameInput(Context, Input, Name, sizeof(Name), '\00',
+                             MissingNameDiagnostic::Suppress) )
+            Count = NextCount(Context, Count);
+        c50_input_rewind(Input);
+        Context->io.line_number = 0;
+        Context->line_buffer.clear();
+        Context->line_buffer_position = 0;
+        return Count;
+    }
 
     while ( (Next = c50_input_getc(Input)) != EOF )
     {

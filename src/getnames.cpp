@@ -112,12 +112,11 @@ static void AppendValueName(c50_context *Context, Attribute Att,
 
 
 Boolean ReadNameInput(c50_context *Context, c50_input *f, String s, int n,
-		      char ColonOpt)
+		      char ColonOpt, MissingNameDiagnostic Missing)
 /*      -------------  */
 {
     char *Sp=s;
     int  c;
-    char	  Msg[2];
 
     /*  Skip to first non-space character  */
 
@@ -196,10 +195,9 @@ Boolean ReadNameInput(c50_context *Context, c50_input *f, String s, int n,
 
     while ( Sp > s && Space(*(Sp-1)) ) Sp--;
 
-    if ( Sp == s )
+    if ( Sp == s && Missing == MissingNameDiagnostic::Report )
     {
-	Msg[0] = ( Space(c) ? '.' : c );
-	Msg[1] = '\00';
+	const char Msg[] = {Space(c) ? '.' : static_cast<char>(c), '\0'};
 	Error(Context, MISSNAME, Context->io.file_name.c_str(), Msg);
     }
 

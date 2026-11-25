@@ -914,6 +914,29 @@ run_case basic winnow tree -w
 run_case basic soft-thresholds tree -p
 run_case soft-threshold-ties soft-thresholds tree -p
 run_case basic sample tree -S 70 -I 17
+
+# The training and held-out reads report empty class tokens. Counting tokens
+# beforehand must leave the diagnostic budget available for those reads.
+(
+    mkdir "$test_dir/sample-empty-class-tokens"
+    cd "$test_dir/sample-empty-class-tokens"
+    printf 'a, b.\n' > sample.names
+    for row in 1 2 3 4 5 6 7 8 9 10 11 12; do
+        printf 'a\nb\n'
+    done > sample.data
+    printf ',\n,\n,\n' >> sample.data
+
+    if ! "$binary" -f sample -S 50 -I 1 > output.raw 2>&1 ||
+        test "$(grep -c 'missing name or value' output.raw)" -ne 6 ||
+        test "$(grep -c 'bad class value' output.raw)" -ne 3 ||
+        ! grep -F -x 'Evaluation on test data (12 cases):' output.raw \
+            > /dev/null; then
+        printf '%s\n' 'wrong result for sampled empty class tokens' >&2
+        cat output.raw >&2
+        exit 1
+    fi
+)
+
 run_case basic costs tree --with-costs
 run_case basic cross-validation - -X 5 -I 17
 run_case print-rounding cross-validation - -X 3 -b -I 3
