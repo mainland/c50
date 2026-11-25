@@ -457,48 +457,39 @@ static int NextCount(c50_context *Context, int Count)
 CaseNo CountDataInput(c50_context *Context, c50_input *Input)
 /*     --------------  */
 {
-    char        Last=',';
-    int         Count=0, Next;
+    bool EndsRecord = false;
+    CaseNo Count = 0;
+    int Next;
 
-    while ( true )
+    while ( (Next = c50_input_getc(Input)) != EOF )
     {
-	if ( (Next = c50_input_getc(Input)) == EOF )
-	{
-	    if ( Last != ',' ) Count = NextCount(Context, Count);
-	    c50_input_rewind(Input);
-	    return Count;
-	}
-
 	if ( Next == '|' )
 	{
 	    while ( (Next = c50_input_getc(Input)) != '\n' && Next != EOF )
 		;
-	    if ( Next == EOF )
-	    {
-		if ( Last != ',' ) Count = NextCount(Context, Count);
-		c50_input_rewind(Input);
-		return Count;
-	    }
+	    if ( Next == EOF ) break;
 	}
 
 	if ( Next == '\n' )
 	{
-	    if ( Last != ',' ) Count = NextCount(Context, Count);
-	    Last = ',';
+	    if ( EndsRecord ) Count = NextCount(Context, Count);
+	    EndsRecord = false;
 	}
-	else
-	if ( Next == '\\' )
+	else if ( Next == '\\' )
 	{
-	    /*  Skip escaped character  */
-
-	    c50_input_getc(Input);
+	    Next = c50_input_getc(Input);
+	    if ( Next == EOF ) break;
+	    if ( ! Space(Next) ) EndsRecord = true;
 	}
-	else
-	if ( Next != '\t' && Next != ' ' )
+	else if ( ! Space(Next) )
 	{
-	    Last = Next;
+	    EndsRecord = Next != ',';
 	}
     }
+
+    if ( EndsRecord ) Count = NextCount(Context, Count);
+    c50_input_rewind(Input);
+    return Count;
 }
 
 

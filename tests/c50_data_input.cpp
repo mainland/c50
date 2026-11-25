@@ -3,6 +3,8 @@
 
 #include <climits>
 #include <string>
+#include <utility>
+#include <vector>
 
 #ifdef __linux__
 #include <dirent.h>
@@ -80,6 +82,43 @@ static void read_cases(c50_context *context, const std::string &text,
 
     c50_input_init_memory(&input, text.data(), text.size());
     GetDataInput(context, &input, train, false);
+}
+
+static int check_sample_records(c50_context *context)
+{
+    std::string plain, blank_lines, crlf, escaped;
+    for ( int row = 0; row < 24; ++row )
+    {
+        const std::string fields =
+            "row" + std::to_string(row) + ", " + std::to_string(row) + ", 1, ";
+        const std::string label = row % 2 ? "high" : "low";
+        plain += fields + label + "\n";
+        blank_lines += fields + label + " | record\n \t\n| comment\n";
+        crlf += fields + label + " | record\r\n \t\r\n| comment\r\n";
+        escaped += fields + (row % 2 ? "\\h\\i\\g\\h" : "\\l\\o\\w");
+        if ( row != 23 ) escaped += "\n";
+    }
+
+    context->options.sample_fraction = 0.5;
+    context->io.random_initial_seed = 17;
+    std::vector<std::string> selected;
+    for ( const std::string *text : {&plain, &blank_lines, &crlf, &escaped} )
+    {
+        FreeData(context);
+        read_cases(context, *text, true);
+        if ( context->sample_from != 24 || context->cases.max_case != 11 )
+            return 1;
+
+        std::vector<std::string> labels;
+        for ( CaseNo row = 0; row <= context->cases.max_case; ++row )
+            labels.emplace_back(CaseLabel(context, row));
+
+        if ( text == &plain ) selected = std::move(labels);
+        else if ( labels != selected ) return 1;
+    }
+
+    context->options.sample_fraction = 0;
+    return 0;
 }
 
 /* Cases keep their layout: the weight sits just before the record, new
@@ -232,7 +271,7 @@ int main(int argc, char *argv[])
     context->line_buffer.clear();
     context->line_buffer_position = 0;
     context->error.reset();
-    if ( check_case_storage(context) ) return 1;
+    if ( check_case_storage(context) || check_sample_records(context) ) return 1;
 
     Cleanup(context);
 

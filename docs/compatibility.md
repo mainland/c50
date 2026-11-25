@@ -93,6 +93,15 @@ tie-breaking differences.
 Each training operation starts from the state of a fresh C5.0 process, so
 reusing a context does not change the classifier.
 
+## Sampling text data
+
+The sampling prescan treats escaped non-whitespace characters as part of a
+value and ignores carriage returns as whitespace. Equivalent records with
+escaped values or CRLF blank lines now select the same rows as their LF
+counterparts at the same sample fraction and seed. In Release 2.07 those
+spellings could change the estimated population and the rows selected for
+training or evaluation.
+
 ## Order of discrete values
 
 The order in which a `.names` file declares the values of a discrete attribute
