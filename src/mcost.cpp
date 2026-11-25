@@ -40,36 +40,58 @@
 #include "extern.i"
 #include "c50_api_internal.h"
 #include <cerrno>
+#include <string>
 
 namespace c50::core {
+
+/*  The class that a costs entry names. A name that two legacy threshold
+    classes share is ambiguous, as it is in a model file, and is reported
+    with the model loader's message.  */
+
+static ClassNo CostClass(c50_context *Context, const char *Name)
+/*             ---------  */
+{
+    const ClassNo Class = Context->schema.find_serialized_class(Name);
+
+    if ( Class < 0 )
+    {
+	Error(Context, BADCOSTCLASS, "",
+	      (std::string("ambiguous legacy class name `") + Name + "'").c_str());
+    }
+    else
+    if ( ! Class )
+    {
+	Error(Context, BADCOSTCLASS, Name, "");
+    }
+    return Class;
+}
 
 
 void GetMCostsInput(c50_context *Context, c50_input *Cf)
 /*   --------------  */
 {
     ClassNo	Pred=0, Real=0, p, r;
-    char	Name[1000];
+    char	Name[c50_threshold_class_name_capacity];
     CaseNo	i;
     float	Val, Sum=0;
 
     Context->io.line_number = 0;
     Context->line_buffer.clear();
     Context->line_buffer_position = 0;
+    const int NameCapacity = Context->schema.legacy_threshold_class_names.empty() ?
+        1000 : c50_threshold_class_name_capacity;
 
     /*  Read entries from cost file  */
 
-    while ( ReadNameInput(Context, Cf, Name, 1000, ':') )
+    while ( ReadNameInput(Context, Cf, Name, NameCapacity, ':') )
     {
-	if ( ! (Pred = Context->schema.find_class(Name)) )
-	{
-	    Error(Context, BADCOSTCLASS, Name, "");
-	}
+	Pred = CostClass(Context, Name);
 
-	if ( ! ReadNameInput(Context, Cf, Name, 1000, ':') ||
-	     ! (Real = Context->schema.find_class(Name)) )
+	if ( ! ReadNameInput(Context, Cf, Name, NameCapacity, ':') )
 	{
 	    Error(Context, BADCOSTCLASS, Name, "");
 	}
+	Real = CostClass(Context, Name);
 
         const bool have_value = ReadNameInput(Context, Cf, Name, 1000, ':');
         char *end = Name;

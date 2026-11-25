@@ -490,7 +490,14 @@ void ErrorContext(c50_context *Context, int ErrNo, const char *S1,
 	    break;
 
 	case BADCOSTCLASS:
-	    AppendFormatted(Buffer, E_BADCOSTCLASS, S1);
+	    if ( *S2 )
+	    {
+		AppendFormatted(Buffer, "bad class (%s)\n", S2);
+	    }
+	    else
+	    {
+		AppendFormatted(Buffer, E_BADCOSTCLASS, S1);
+	    }
 	    Quit = true;
 	    break;
 
