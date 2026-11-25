@@ -294,6 +294,15 @@ exponentiation overflow, yields an unknown value, as division by zero does.
 The imported implementation never finished evaluating such a definition, so
 this change affects no definition that previously completed.
 
+### Continuous target class names
+
+Continuous target intervals retain their Release 2.07 names when those names
+are distinct. If two interval names collide at the original precision, C5.0
+prints their schema's bounds with enough digits to distinguish the classes.
+Models and cost files may use an original name when it identifies one
+class. An ambiguous name produces a parse error. Release 2.07 may reject a
+model that uses the higher-precision names.
+
 ### Model loading
 
 Serialized properties must use the quoted syntax emitted by C5.0. Unquoted

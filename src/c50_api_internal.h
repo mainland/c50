@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -38,6 +39,10 @@ typedef double c50_continuous_value;
 #else
 typedef float c50_continuous_value;
 #endif
+
+// Threshold labels may grow to hold two bounds at round-trip precision.
+inline constexpr int c50_threshold_class_name_capacity =
+    1000 + 2 * std::numeric_limits<c50_continuous_value>::max_digits10;
 
 /* Base of the context's state records. They own their storage, so copying one
  * would duplicate it, but assigning a default record resets a phase, which is
@@ -98,6 +103,8 @@ struct c50_schema_state : c50_state_record
     /* Class names when the class is not an attribute with named values, and
      * the segment names of a thresholded class. */
     std::vector<std::string> own_class_names;
+    /* Names written at the original precision if they include duplicates. */
+    std::vector<std::string> legacy_threshold_class_names;
     /* True when the class names are the value names of class_attribute. The
      * names are then read through the attribute, never copied. */
     bool class_names_from_attribute = false;
@@ -138,6 +145,22 @@ struct c50_schema_state : c50_state_record
         return 0;
     }
 
+    /* The class named in a model or costs file, 0 if absent, -1 if ambiguous. */
+    int find_serialized_class(const char *text) const
+    {
+        const int exact = find_class(text);
+        if (exact || legacy_threshold_class_names.empty()) return exact;
+
+        int match = 0;
+        for (int c = 1; c <= max_class; ++c)
+        {
+            if (legacy_threshold_class_names[c] != text) continue;
+            if (match) return -1;
+            match = c;
+        }
+        return match;
+    }
+
     /* The name of value v of discrete attribute a, or null when the slot holds
      * none. Values 1 to max_attribute_value are named. A "discrete N"
      * attribute also names its "other" value once it has a value of its own.
@@ -150,6 +173,7 @@ struct c50_schema_state : c50_state_record
     void clear_names() noexcept
     {
         c50_release_vector(own_class_names);
+        c50_release_vector(legacy_threshold_class_names);
         class_names_from_attribute = false;
         c50_release_vector(attribute_names);
         c50_release_vector(attribute_value_names);

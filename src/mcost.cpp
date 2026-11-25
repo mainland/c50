@@ -48,25 +48,27 @@ void GetMCostsInput(c50_context *Context, c50_input *Cf)
 /*   --------------  */
 {
     ClassNo	Pred=0, Real=0, p, r;
-    char	Name[1000];
+    char	Name[c50_threshold_class_name_capacity];
     CaseNo	i;
     float	Val, Sum=0;
 
     Context->io.line_number = 0;
     Context->line_buffer.clear();
     Context->line_buffer_position = 0;
+    const int NameCapacity = Context->schema.legacy_threshold_class_names.empty() ?
+        1000 : c50_threshold_class_name_capacity;
 
     /*  Read entries from cost file  */
 
-    while ( ReadNameInput(Context, Cf, Name, 1000, ':') )
+    while ( ReadNameInput(Context, Cf, Name, NameCapacity, ':') )
     {
-	if ( ! (Pred = Context->schema.find_class(Name)) )
+	if ( (Pred = Context->schema.find_serialized_class(Name)) <= 0 )
 	{
 	    Error(Context, BADCOSTCLASS, Name, "");
 	}
 
-	if ( ! ReadNameInput(Context, Cf, Name, 1000, ':') ||
-	     ! (Real = Context->schema.find_class(Name)) )
+	if ( ! ReadNameInput(Context, Cf, Name, NameCapacity, ':') ||
+	     (Real = Context->schema.find_serialized_class(Name)) <= 0 )
 	{
 	    Error(Context, BADCOSTCLASS, Name, "");
 	}

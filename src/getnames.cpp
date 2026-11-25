@@ -39,8 +39,10 @@
 #include "extern.i"
 #include "c50_api_internal.h"
 #include <stdint.h>
+#include <algorithm>
 #include <cerrno>
 #include <climits>
+#include <limits>
 #include <memory>
 
 #include <sys/types.h>
@@ -207,6 +209,41 @@ Boolean ReadNameInput(c50_context *Context, c50_input *f, String s, int n,
 
 
 
+static constexpr int LegacyClassPrecision = 6;
+static constexpr int ClassRoundTripPrecision =
+    std::numeric_limits<c50_continuous_value>::max_digits10;
+
+static void MakeThresholdClassNames(c50_context *Context, int Precision)
+{
+    auto &Schema = Context->schema;
+    const char *Target = Schema.attribute_names[Schema.class_attribute].c_str();
+    const auto &Thresholds = Schema.class_thresholds;
+    constexpr size_t LegacyCapacity = 1000;
+    char Buffer[c50_threshold_class_name_capacity];
+    const size_t Capacity =
+        Precision == LegacyClassPrecision ? LegacyCapacity : sizeof(Buffer);
+
+    c50_resize_vector(Context, Schema.own_class_names,
+                      static_cast<size_t>(Schema.max_class) + 1);
+    for (ClassNo c = 1; c <= Schema.max_class; ++c)
+    {
+        int Length;
+        if (c == 1)
+            Length = snprintf(Buffer, Capacity, "%s <= %.*g", Target, Precision,
+                              Thresholds[c]);
+        else if (c == Schema.max_class)
+            Length = snprintf(Buffer, Capacity, "%s > %.*g", Target, Precision,
+                              Thresholds[c - 1]);
+        else
+            Length = snprintf(Buffer, Capacity, "%.*g < %s <= %.*g",
+                              Precision, Thresholds[c - 1], Target, Precision,
+                              Thresholds[c]);
+        if (Length < 0 || static_cast<size_t>(Length) >= Capacity)
+            Error(Context, LONGNAME, "", "");
+        Schema.own_class_names[c] = c50_make_string(Context, Buffer);
+    }
+}
+
 /*************************************************************************/
 /*									 */
 /*	Read names of classes, attributes and legal attribute values.	 */
@@ -232,7 +269,6 @@ void GetNames(c50_context *Context, c50_input *Nf)
 {
     char	Buffer[1000]="", *EndBuff;
     Attribute	Att;
-    ClassNo	c;
 
     /* The timestamp base belongs to the schema and to the model read
        with it, so it starts again with each schema.  A prepared predictor
@@ -247,6 +283,7 @@ void GetNames(c50_context *Context, c50_input *Nf)
     Context->schema.max_attribute = 0;
     Context->schema.class_names_from_attribute = false;
     Context->schema.own_class_names.clear();
+    Context->schema.legacy_threshold_class_names.clear();
     Context->schema.class_thresholds.clear();
     Context->schema.max_class = Context->schema.class_attribute = Context->schema.label_attribute = Context->schema.case_weight_attribute = 0;
 
@@ -424,33 +461,17 @@ void GetNames(c50_context *Context, c50_input *Nf)
 	}
 	else
 	{
-	    /*  Set up class names as segments of continuous target att  */
+            auto &Schema = Context->schema;
+            ++Schema.max_class;
+            MakeThresholdClassNames(Context, LegacyClassPrecision);
 
-	    Context->schema.max_class++;
-            c50_resize_vector(Context, Context->schema.own_class_names,
-			      static_cast<size_t>(Context->schema.max_class) + 1);
-
-            if (snprintf(Buffer, sizeof(Buffer), "%s <= %g",
-                         Context->schema.attribute_names[Context->schema.class_attribute].c_str(),
-                         Context->schema.class_thresholds[1]) >= (int) sizeof(Buffer))
-                Error(Context, LONGNAME, "", "");
-	    Context->schema.own_class_names[1] = c50_make_string(Context, Buffer);
-
-	    ForEach(c, 2, Context->schema.max_class-1)
-	    {
-                if (snprintf(Buffer, sizeof(Buffer), "%g < %s <= %g",
-                             Context->schema.class_thresholds[c-1],
-                             Context->schema.attribute_names[Context->schema.class_attribute].c_str(),
-                             Context->schema.class_thresholds[c]) >= (int) sizeof(Buffer))
-                    Error(Context, LONGNAME, "", "");
-		Context->schema.own_class_names[c] = c50_make_string(Context, Buffer);
-	    }
-
-            if (snprintf(Buffer, sizeof(Buffer), "%s > %g",
-                         Context->schema.attribute_names[Context->schema.class_attribute].c_str(),
-                         Context->schema.class_thresholds[Context->schema.max_class-1]) >= (int) sizeof(Buffer))
-                Error(Context, LONGNAME, "", "");
-	    Context->schema.own_class_names[Context->schema.max_class] = c50_make_string(Context, Buffer);
+            // The bounds are sorted, so duplicates from rounding are adjacent.
+            auto &Names = Schema.own_class_names;
+            if (std::adjacent_find(Names.begin() + 1, Names.end()) != Names.end())
+            {
+                Schema.legacy_threshold_class_names.swap(Names);
+                MakeThresholdClassNames(Context, ClassRoundTripPrecision);
+            }
 	}
     }
 
