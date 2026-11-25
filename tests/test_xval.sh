@@ -44,25 +44,65 @@ cd "$test_dir/work"
 
 run_xval()
 {
-    PATH="$test_dir/$1:$PATH" csh -f "$xval" -f basic F=2 R=2 \
-        > "$test_dir/$1.out" 2>&1
+    variant=$1
+    shift
+    PATH="$test_dir/$variant:$PATH" csh -f "$xval" "$@" \
+        > "$test_dir/$variant.out" 2>&1
 }
 
-# A summary that report writes removes the fold results.
-if ! run_xval good; then
-    printf 'xval failed with a working report\n' >&2
-    cat "$test_dir/good.out" >&2
+fail()
+{
+    printf '%s\n' "$1" >&2
+    cat "$test_dir/$variant.out" >&2
     exit 1
+}
+
+# An unlabeled run removes its own detail files and keeps earlier labeled
+# details and the unlabeled file for a repetition it did not run.
+run_xval good -f basic F=2 R=2 +audit +d ||
+    fail 'xval could not retain labeled details'
+cp basic.o0+audit saved.o0
+cp basic.o1+audit saved.o1
+cp basic.res+audit saved.res
+printf 'earlier repetition\n' > basic.o2
+
+run_xval good -f basic F=2 R=2 ||
+    fail 'xval failed with a working report'
+if test ! -s basic.res || test -e basic.xsum ||
+    test -e basic.o0 || test -e basic.o1; then
+    fail 'xval did not keep the summary and remove the new fold results'
 fi
-if test ! -s basic.res || test -e basic.xsum; then
-    printf 'xval did not leave basic.res and remove basic.xsum\n' >&2
-    exit 1
-fi
-rm -f basic.res basic.o*
+cmp -s saved.o0 basic.o0+audit && cmp -s saved.o1 basic.o1+audit &&
+    cmp -s saved.res basic.res+audit &&
+    grep -qx 'earlier repetition' basic.o2 ||
+    fail 'xval removed or replaced earlier results'
+
+# Use distinct datasets so a lost space cannot silently select the short stem.
+stem='trial two [*] <<'
+cp basic.names trial.names
+head -n 4 basic.data > trial.data
+cp basic.names "$stem.names"
+cp basic.data "$stem.data"
+run_xval good -f trial F=2 -r +d ||
+    fail 'xval could not write the short-stem results'
+cp trial.res saved-trial.res
+cp trial.o0 saved-trial.o0
+
+run_xval good -f "$stem" F=2 +d +split ||
+    fail 'xval failed with a separate spaced filestem'
+grep -Fqx "Read 20 cases (3 attributes) from $stem.data" "$stem.o0+split" ||
+    fail 'xval did not use the separate spaced filestem'
+
+run_xval good "-f$stem" F=2 +attached ||
+    fail 'xval failed with an attached spaced filestem'
+cmp -s "$stem.res+split" "$stem.res+attached" &&
+    test ! -e "$stem.o0+attached" && test ! -e "$stem.xsum" &&
+    cmp -s saved-trial.res trial.res && cmp -s saved-trial.o0 trial.o0 ||
+    fail 'xval did not preserve the spaced filestem through file operations'
 
 # A report that fails is a failure of xval, which keeps the fold results.
 set +e
-run_xval bad
+run_xval bad -f basic F=2 R=2
 bad_exit_code=$?
 set -e
 if test "$bad_exit_code" -eq 0; then
