@@ -6,7 +6,7 @@
 # Modifications Copyright 2026 Geoffrey Mainland.
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Modified 2026 by Geoffrey Mainland: preserve filestems and retained
-# details, and keep fold results when report fails.
+# details, correct the summary arguments, and keep fold results on failure.
 #
 #---------------------------------------------------------------------
 # Multi F-fold cross-validation script
@@ -92,8 +92,6 @@ while ( $i <= $#argv )
     case "-X*":
 	set folds = "$opt:s/-X//"
 	breaksw
-    default:
-	echo "unrecognised or inappropriate option" $opt
     case "-h":
 	echo ""
 	echo "Summary of options for xval:"
@@ -119,6 +117,9 @@ while ( $i <= $#argv )
 	echo "    -I <integer>  random seed [ignored]"
 	echo "    -h            print this message"
 	exit 0
+    default:
+	echo "unrecognised or inappropriate option" "$opt"
+	exit 1
     endsw
 
     @ i++
@@ -140,6 +141,11 @@ while ( $r < $repeats )
     set outf = "$filestem.o$r$label"
     set detail_paths = ( $detail_paths:q "$outf" )
     c5.0 -f "$filestem" $opts -X "$folds" -I $r > "$outf"
+    set learner_status = $status
+    if ( $learner_status != 0 ) then
+        echo "xval: c5.0 exited with status $learner_status, keeping $outf"
+        exit $learner_status
+    endif
     grep '<<[[:space:]]*$' < "$outf" >> "$summary"
 
     @ r++
@@ -157,7 +163,7 @@ set effective_folds = $counts[2]
 
 report $examples $effective_folds $repeats $rules < "$summary" > "$filestem.res$label"
 if ( $status != 0 ) then
-    echo "xval: report failed, keeping $filestem.xsum"
+    echo "xval: report failed, keeping $summary"
     exit 1
 endif
 

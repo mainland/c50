@@ -593,6 +593,11 @@ count to the number of cases. `xval` counts the completed hold-out evaluations
 and adds their case counts for its summary,
 including for repeated runs. It reports rule counts when `-u` selects rules.
 
+`xval -h` prints help and exits with status 0. An unrecognized option prints a
+diagnostic and exits with status 1. If `c5.0` fails, `xval` stops before invoking
+`report` and returns the learner's exit status. It keeps the detail files and
+the `.xsum` file with results from completed repetitions.
+
 Release 2.07's `report` also accepted a fold line with a negative error count,
 an error count above the number of cases in the fold, or a negative size, and
 included it in the mean. A fold of ten cases with `-1` or `11` errors printed

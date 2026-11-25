@@ -29,14 +29,29 @@ test_dir=$(mktemp -d "${TMPDIR:-/tmp}/c50-xval-test.XXXXXX")
 trap 'rm -rf "$test_dir"' EXIT HUP INT TERM
 
 # The script finds c5.0 and report on the search path. Give it one directory
-# per variant of report, each with the real c5.0.
-mkdir "$test_dir/good" "$test_dir/bad" "$test_dir/work"
+# per combination of real and controlled programs.
+mkdir "$test_dir/good" "$test_dir/bad" "$test_dir/learner-fails" "$test_dir/work"
 for variant in good bad; do
     ln -s "$c50_binary" "$test_dir/$variant/c5.0"
 done
 ln -s "$report_binary" "$test_dir/good/report"
 printf '#!/bin/sh\nexit 1\n' > "$test_dir/bad/report"
-chmod +x "$test_dir/bad/report"
+cat > "$test_dir/learner-fails/c5.0" <<'EOF'
+#!/bin/sh
+"$C50_BINARY" "$@" || exit "$?"
+# The last argument is the repetition's seed. Fail after the second run.
+for seed in "$@"; do :; done
+if test "$seed" -eq 1; then
+    exit 17
+fi
+EOF
+cat > "$test_dir/learner-fails/report" <<'EOF'
+#!/bin/sh
+touch report-called
+exec "$REPORT_BINARY" "$@"
+EOF
+chmod +x "$test_dir/bad/report" "$test_dir/learner-fails/c5.0" \
+    "$test_dir/learner-fails/report"
 
 cp "$script_dir/fixtures/basic/basic.names" "$test_dir/work/"
 cp "$script_dir/fixtures/basic/basic.data" "$test_dir/work/"
@@ -46,7 +61,8 @@ run_xval()
 {
     variant=$1
     shift
-    PATH="$test_dir/$variant:$PATH" csh -f "$xval" "$@" \
+    PATH="$test_dir/$variant:$PATH" C50_BINARY="$c50_binary" \
+        REPORT_BINARY="$report_binary" csh -f "$xval" "$@" \
         > "$test_dir/$variant.out" 2>&1
 }
 
@@ -140,23 +156,42 @@ grep -q 'Fold[[:space:]]*Rules' basic.res ||
     fail 'xval mislabeled rules with an attached utility argument'
 
 # A report that fails is a failure of xval, which keeps the fold results.
-set +e
-run_xval bad -f basic F=2 R=2
-bad_exit_code=$?
-set -e
-if test "$bad_exit_code" -eq 0; then
-    printf 'xval returned 0 after report failed\n' >&2
-    exit 1
+report_exit_code=0
+run_xval bad -f basic F=2 R=2 || report_exit_code=$?
+test "$report_exit_code" -eq 1 ||
+    fail 'xval did not return failure after report failed'
+if test ! -s basic.xsum || test ! -s basic.o0 || test ! -s basic.o1; then
+    fail 'xval did not keep the fold results after report failed'
 fi
-if test ! -s basic.xsum; then
-    printf 'xval did not keep basic.xsum after report failed\n' >&2
-    exit 1
+grep -Fq 'xval: report failed, keeping basic.xsum' "$test_dir/bad.out" ||
+    fail 'xval did not name the file it kept'
+
+# Help is successful, while an unknown option is an error.
+run_xval good -h || fail 'xval help did not return success'
+grep -Fq 'Summary of options for xval' "$test_dir/good.out" ||
+    fail 'xval did not print help'
+if grep -Fq 'unrecognised or inappropriate option' "$test_dir/good.out"; then
+    fail 'xval diagnosed help as an invalid option'
 fi
-if ! grep -F 'xval: report failed, keeping basic.xsum' \
-    "$test_dir/bad.out" > /dev/null; then
-    printf 'xval did not name the file it kept\n' >&2
-    cat "$test_dir/bad.out" >&2
-    exit 1
+if run_xval good -z; then
+    fail 'xval returned success for an invalid option'
 fi
+grep -Fq 'unrecognised or inappropriate option -z' "$test_dir/good.out" ||
+    fail 'xval did not diagnose the invalid option'
+
+# A learner's complete fold output cannot override a failing exit status.
+learner_exit_code=0
+run_xval learner-fails -f basic F=2 R=3 +failed ||
+    learner_exit_code=$?
+test "$learner_exit_code" -eq 17 ||
+    fail 'xval did not return the failing learner status'
+if test -e report-called || test -e basic.res+failed ||
+    test -e basic.o2+failed; then
+    fail 'xval continued after the learner failed'
+fi
+test "$(grep -Ec '<<[[:space:]]*$' basic.o0+failed)" -eq 2 &&
+    test "$(grep -Ec '<<[[:space:]]*$' basic.o1+failed)" -eq 2 &&
+    test "$(grep -Ec '<<[[:space:]]*$' basic.xsum)" -eq 2 ||
+    fail 'xval did not keep the output from the completed and failed learners'
 
 printf 'xval tests passed\n'
