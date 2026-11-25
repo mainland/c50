@@ -60,6 +60,15 @@ int Boost=0, Composite=0, Costs=0, Rules;
 #define	ERRP	1
 #define	COST	2
 
+static constexpr std::string_view CompositePrefix = "composite ruleset";
+
+static bool HasCompositePrefix(std::string_view Line)
+{
+    return Line.size() > CompositePrefix.size() &&
+           Line.substr(0, CompositePrefix.size()) == CompositePrefix &&
+           isspace(static_cast<unsigned char>(Line[CompositePrefix.size()]));
+}
+
 static bool ParseInteger(std::string_view Text, int &Value)
 {
     constexpr std::string_view Padding = " \t";
@@ -90,8 +99,8 @@ static bool ParseResult(const std::string &Line, bool BoostLine,
     std::string_view Data(Line);
     if ( CompositeLine )
     {
-        if ( Data.size() < 18 ) return false;
-        Data.remove_prefix(18);
+        if ( ! HasCompositePrefix(Data) ) return false;
+        Data.remove_prefix(CompositePrefix.size());
     }
 
     std::istringstream Input{std::string(Data)};
@@ -150,6 +159,7 @@ int main(int argc, char *argv[])
 
     /*  Assemble all data  */
 
+    const auto ExpectedLines = static_cast<long long>(Folds) * Repeats;
     std::vector<std::vector<Metrics>> Raw(
         static_cast<size_t>(Repeats),
         std::vector<Metrics>(static_cast<size_t>(Folds)));
@@ -160,7 +170,7 @@ int main(int argc, char *argv[])
 
     if ( ! std::getline(std::cin, Line) )
     {
-	fprintf(stderr, "Expecting %lld lines\n", (long long) Folds * Repeats);
+	fprintf(stderr, "Expecting %lld lines\n", ExpectedLines);
 	return 1;
     }
 
@@ -186,7 +196,7 @@ int main(int argc, char *argv[])
 	Costs = ( N == 3 );
     }
     else
-    if ( Line.compare(0, 9, "composite") == 0 )
+    if ( HasCompositePrefix(Line) )
     {
 	Composite = 1;
 	Rules = 0;
@@ -203,7 +213,7 @@ int main(int argc, char *argv[])
 	{
 	    if ( r + f != 0 && ! std::getline(std::cin, Line) )
 	    {
-		printf("\nExpecting %lld lines\n", (long long) Folds * Repeats);
+		printf("\nExpecting %lld lines\n", ExpectedLines);
 		return 1;
 	    }
 
@@ -252,7 +262,7 @@ int main(int argc, char *argv[])
 
     if ( std::getline(std::cin, Line) )
     {
-	printf("\nExpecting %lld lines\n", (long long) Folds * Repeats * 2);
+	printf("\nExpecting %lld lines\n", ExpectedLines);
 	return 1;
     }
 

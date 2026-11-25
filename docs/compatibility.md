@@ -589,8 +589,10 @@ included it in the mean. A fold of ten cases with `-1` or `11` errors printed
 `-10.0%` or `110.0%`. This project rejects such a line as it rejects a line
 that does not parse, with `Cannot parse line` and status 1. It rejects a
 negative cost per case in the same way, although `c5.0 -X` cannot write one,
-because the costs file rejects a negative cost. The output for valid lines is
-unchanged.
+because the costs file rejects a negative cost. Every composite fold line
+must start with `composite ruleset`. `report` rejects a malformed header and
+reports the required line count when fold lines are missing or surplus. The
+output for valid lines is unchanged.
 
 ## Pruning with two-class costs
 
