@@ -145,6 +145,27 @@ run_xval good -f small ||
 test "$(grep -Ec '^[[:space:]]+[1-6][[:space:]]' small.res)" -eq 6 ||
     fail 'xval did not report all six folds from the combined files'
 
+# Sampling can leave 7, 5, and 6 cases after omitting unknown classes.
+# Eighteen fold lines fit the report's shape but describe different runs.
+cp basic.names varying.names
+awk 'BEGIN { FS = OFS = "," }
+    NR ~ /^(3|5|7|10|1[5-9]|20)$/ { $4 = "?" }
+    { print }' basic.data > varying.data
+fold_exit_code=0
+run_xval good -f varying -S 55 R=3 || fold_exit_code=$?
+test "$fold_exit_code" -eq 1 ||
+    fail 'xval treated repetitions with different fold counts as uniform'
+grep -Fq 'inconsistent fold counts' "$test_dir/good.out" ||
+    fail 'xval did not diagnose the inconsistent fold counts'
+if test -e varying.res; then
+    fail 'xval invoked report with inconsistent fold counts'
+fi
+test "$(grep -Ec '<<[[:space:]]*$' varying.o0)" -eq 7 &&
+    test "$(grep -Ec '<<[[:space:]]*$' varying.o1)" -eq 5 &&
+    test "$(grep -Ec '<<[[:space:]]*$' varying.o2)" -eq 6 &&
+    test "$(grep -Ec '<<[[:space:]]*$' varying.xsum)" -eq 18 ||
+    fail 'xval did not keep all the fold results with inconsistent counts'
+
 # Utility selection implies rules for either argument form.
 run_xval good -f basic F=2 -u 3 ||
     fail 'xval failed with a separate utility argument'

@@ -135,6 +135,7 @@ cp -- /dev/null "$summary"
 #	Repeat cross-validations, incrementing the random seed
 
 set detail_paths = ( )
+set fold_mismatch = ""
 set r = 0
 while ( $r < $repeats )
 
@@ -148,15 +149,24 @@ while ( $r < $repeats )
     endif
     grep '<<[[:space:]]*$' < "$outf" >> "$summary"
 
+    # Count the hold-out evaluations and their cases. Report expects the same fold count for every repetition.
+    set counts = ( `awk '/^Evaluation on hold-out data \([1-9][0-9]* cases\):$/ { cases += substr($5, 2); ++folds } END { print int(cases), int(folds) }' < "$outf"` )
+    set examples = $counts[1]
+    set run_folds = $counts[2]
+    if ( $r == 0 ) then
+        set effective_folds = $run_folds
+    else if ( $run_folds != $effective_folds && "$fold_mismatch" == "" ) then
+        set fold_mismatch = "$outf used $run_folds folds, $detail_paths[1] used $effective_folds"
+    endif
+
     @ r++
 end
 
-
-#	Count the hold-out evaluations and their cases.
-
-set counts = ( `awk '/^Evaluation on hold-out data \([1-9][0-9]* cases\):$/ { cases += substr($5, 2); ++folds } END { print int(cases), int(folds) }' < "$outf"` )
-set examples = $counts[1]
-set effective_folds = $counts[2]
+if ( "$fold_mismatch" != "" ) then
+    echo "xval: inconsistent fold counts ($fold_mismatch)."
+    echo "xval: kept $summary and the detail files. Use c5.0 -X with a separate -I seed for each run."
+    exit 1
+endif
 
 
 #	Summarize results, then remove temporary files.

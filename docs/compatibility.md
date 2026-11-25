@@ -590,8 +590,10 @@ Detail files retained under a different label are kept.
 
 When there are fewer cases than requested folds, the learner reduces the fold
 count to the number of cases. `xval` counts the completed hold-out evaluations
-and adds their case counts for its summary,
-including for repeated runs. It reports rule counts when `-u` selects rules.
+and adds their case counts for its summary.
+If the effective fold count varies across repetitions, `xval` exits with status
+1 before writing the summary and keeps the detail files and `.xsum` file.
+`xval` reports rule counts when `-u` selects rules.
 
 `xval -h` prints help and exits with status 0. An unrecognized option prints a
 diagnostic and exits with status 1. If `c5.0` fails, `xval` stops before invoking
