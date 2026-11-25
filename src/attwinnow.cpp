@@ -84,7 +84,7 @@ void WinnowAtts(c50_context *Context)
 	Context->cases.saved_records[i] = Context->cases.records[i];
     }
 
-    /*  Context->training.split_attributes data into two halves with equal class frequencies  */
+    /*  Split the cases into two halves with equal class frequencies  */
 
     Upper = AllocZero(Context->schema.max_class+1, Boolean);
 
@@ -214,7 +214,7 @@ void WinnowAtts(c50_context *Context)
 
     if ( Removed )
     {
-	/*  Reset Context->splits.discrete_attributes  */
+	/*  Reset the list of discrete attributes  */
 
 	Context->splits.discrete_attribute_count = 0;
 	ForEach(Att, 1, Context->schema.max_attribute)

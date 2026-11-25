@@ -207,11 +207,18 @@ int main(int argc, char *argv[])
 		return 1;
 	    }
 
-	    Tests = Cases / Folds + ( f >= Folds - Cases % Folds);
+	    const int FoldCases = Cases / Folds + ( f >= Folds - Cases % Folds);
+	    Tests = FoldCases;
             const bool BoostLine = Line.compare(0, 5, "boost") == 0;
             if ( BoostLine ) Boost = 1;
             OK = ParseResult(Line, BoostLine, Composite, Costs, Size, Errs,
                              FX, Cost);
+
+            /*  An error count outside 0..FoldCases, a negative size, or a
+		negative cost is corruption, so keep it out of the mean.  */
+
+            if ( OK && ( Errs < 0 || Errs > FoldCases || Size < 0 ||
+                         Cost < 0 ) ) OK = 0;
 
             if ( ! OK )
 	    {
@@ -256,6 +263,15 @@ int main(int argc, char *argv[])
     else
     {
 	PrintSummary(Raw[0], "Fold");
+    }
+
+    /*  A summary that is not written is not a success. Flush so that a
+	buffered write error appears here and not at exit.  */
+
+    if ( fflush(stdout) != 0 || ferror(stdout) )
+    {
+	fprintf(stderr, "Cannot write the summary\n");
+	return 1;
     }
     return 0;
     }

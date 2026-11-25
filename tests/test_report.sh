@@ -243,4 +243,85 @@ for suffix in '<' 'extra' '<< extra'; do
     fi
 done
 
+# The error count of a fold is between 0 and the number of cases in the fold,
+# and a size is not negative. Twenty-one cases in two folds give folds of 10
+# and 11 cases, so the bounds differ between the folds. A cost per case is not
+# negative either.
+run_fold_bounds()
+{
+    bounds_name=$1
+    bounds_status=$2
+    bounds_input=$3
+
+    set +e
+    printf '%b' "$bounds_input" | "$binary" 21 2 1 0 \
+        > "$test_dir/bounds-$bounds_name.actual" 2>&1
+    bounds_exit_code=$?
+    set -e
+
+    if test "$bounds_exit_code" -ne "$bounds_status"; then
+        printf 'fold bounds (%s) returned %d, expected %d\n' \
+            "$bounds_name" "$bounds_exit_code" "$bounds_status" >&2
+        cat "$test_dir/bounds-$bounds_name.actual" >&2
+        return 1
+    fi
+    if test "$bounds_status" -ne 0 &&
+        ! grep -F 'Cannot parse line' \
+            "$test_dir/bounds-$bounds_name.actual" > /dev/null; then
+        printf 'fold bounds (%s) did not print a diagnostic\n' \
+            "$bounds_name" >&2
+        return 1
+    fi
+}
+
+run_fold_bounds zero-errors 0 '3 0 (0.0%)\n3 0 (0.0%)\n'
+run_fold_bounds full-folds 0 '3 10 (100.0%)\n3 11 (100.0%)\n'
+run_fold_bounds negative-errors 1 '3 -1 (0.0%)\n3 0 (0.0%)\n'
+run_fold_bounds negative-errors-second 1 '3 0 (0.0%)\n3 -1 (0.0%)\n'
+run_fold_bounds too-many-first 1 '3 11 (100.0%)\n3 0 (0.0%)\n'
+run_fold_bounds too-many-second 1 '3 0 (0.0%)\n3 12 (100.0%)\n'
+run_fold_bounds negative-size 1 '-3 1 (10.0%)\n3 1 (10.0%)\n'
+run_fold_bounds negative-cost 1 '3 1 (10.0%) -5.00\n3 1 (10.0%) 0.10\n'
+run_fold_bounds negative-cost-second 1 \
+    '3 1 (10.0%) 0.10\n3 1 (10.0%) -5.00\n'
+run_fold_bounds zero-cost 0 '3 1 (10.0%) 0.00\n3 1 (10.0%) 0.10\n'
+
+# A summary that cannot be written is a failure, so that a cross-validation
+# does not report success after it loses its results. /dev/full accepts the
+# open and fails every write with ENOSPC. Only Linux and the BSDs behave so for
+# the program. macOS has no /dev/full, and under MSYS the shell provides the
+# device but the program's writes to it succeed, so other platforms skip the
+# case.
+run_write_failure()
+{
+    case $(uname -s) in
+        Linux|*BSD) ;;
+        *)
+            printf 'skipping the write failure test: it needs Linux or a BSD\n'
+            return 0
+            ;;
+    esac
+    if test ! -c /dev/full; then
+        printf 'skipping the write failure test: no /dev/full\n'
+        return 0
+    fi
+
+    set +e
+    printf '3 1 (10.0%%)\n5 2 (20.0%%)\n' | \
+        "$binary" 20 2 1 0 > /dev/full 2> "$test_dir/write-failure.err"
+    write_failure_exit_code=$?
+    set -e
+
+    if test "$write_failure_exit_code" -ne 1 ||
+        ! grep -F 'Cannot write the summary' \
+            "$test_dir/write-failure.err" > /dev/null; then
+        printf 'write failure returned %d, expected 1 and a diagnostic\n' \
+            "$write_failure_exit_code" >&2
+        cat "$test_dir/write-failure.err" >&2
+        return 1
+    fi
+}
+
+run_write_failure
+
 printf 'Report regression tests passed\n'

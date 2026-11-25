@@ -853,7 +853,7 @@ void InitialiseExtraErrs(c50_context *Context)
 /*									 */
 /*	Calculate extra errors to correct the resubstitution error	 */
 /*	rate at a leaf with N cases, E errors, predicted class C.	 */
-/*	If Context->costs.weighted are used, N and E are normalised by removing	 */
+/*	If cost weights are used, N and E are normalised by removing	 */
 /*	the effects of cost weighting and then reapplying weights to	 */
 /*	the result.							 */
 /*									 */

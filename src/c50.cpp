@@ -46,6 +46,7 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <new>
 #include <string>
 #include <type_traits>
 
@@ -539,6 +540,19 @@ int main(int Argc, char *Argv[])
         }
 
         c50_run_operation(context.get(), Run, CleanupCli, &Arguments);
+    }
+    catch (const std::bad_alloc &)
+    {
+        // Report every allocation failure that Error has not reported with the
+        // message of Release 2.07, including those in storage that Release
+        // 2.07 did not allocate. The fixed text needs no allocation.
+        if ( ! context || ! context->failure_reported )
+        {
+            std::fputs("\n*** " E_NOMEM,
+                       context && context->io.output ? context->io.output :
+                       stderr);
+        }
+        Status = 1;
     }
     catch (const std::exception &error)
     {
