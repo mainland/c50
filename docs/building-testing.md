@@ -29,8 +29,9 @@ their current results.
 | Windows AMD64 wheels for CPython 3.11 through 3.14 | `windows-2022` runner, `servercore:ltsc2022` container with process isolation, embeddable CPython | `wheels.yml`, `windows-clean-import` | Check that each wheel bundles no runtime DLL and fails to import in a container without the Visual C++ Redistributable, then install the redistributable and import, train, and predict with a tree and a ruleset. Also lock a mutex in a process that uses a planted `msvcp140.dll` older than 14.38 |
 
 Free-threaded Python, GPU arrays, and other compiler or platform combinations
-are not tested. Seven tests run only on Linux. `in-memory-without-files`,
-`allocation-failure`, and `parallel-failure` need GNU or Clang on Linux because
+are not tested. Eight tests run only on Linux. `in-memory-without-files`,
+`cli-allocation-failure`, `allocation-failure`, and `parallel-failure` need GNU
+or Clang on Linux because
 they link with `-Wl,--wrap`, and `writable-global-inventory` reads ELF symbols
 with GNU `nm`. `core-namespace` lists the external symbols of `libc50_core.a`
 with `nm` and fails on any outside the `c50` and standard-library namespaces,
@@ -49,10 +50,11 @@ exact in every precision, and it runs in every Linux job that runs CTest.
 `writable-global-inventory-lto` reads no symbols. It configures
 nested builds with `-flto` flags, so CMake registers it only on Linux with
 `nm`, a single-configuration generator, and GCC or Clang. The macOS and Windows
-jobs omit them, so the no-file guarantee, the allocation-failure behavior, and
-the parallel-failure guarantees are tested only on Linux. The
-`locale-independence` test exits with status 77, which CTest reports as
-skipped, on Windows, so the Windows branch of its locale scope has no C++ test.
+jobs omit them, so the no-file guarantee, the allocation-failure behavior of
+the library and of the command-line program, and the parallel-failure
+guarantees are tested only on Linux. The `locale-independence` test exits with
+status 77, which CTest reports as skipped, on Windows, so the Windows branch of
+its locale scope has no C++ test.
 A core compiled with link-time optimization, whether Clang's LLVM bitcode or
 GCC's slim LTO objects, records no sections, so `nm` cannot tell constants from
 writable data and CMake does not register `writable-global-inventory`. Native
