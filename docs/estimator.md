@@ -43,9 +43,12 @@ as the columns returned by `predict_proba`. It holds the labels as
 scikit-learn's input check returns them. NumPy, polars, pyarrow, and PyTorch
 labels keep their type, while scikit-learn converts the labels of a pandas
 nullable or Arrow-backed dtype, such as `boolean`, `Int64`, `UInt8`,
-`bool[pyarrow]`, or `int64[pyarrow]`, to `float64`. Then `classes_` and the
-result of `predict` hold floats that compare equal to the original labels, as
-they do for `DecisionTreeClassifier`.
+`bool[pyarrow]`, or `int64[pyarrow]`, to `float64`. As with
+`DecisionTreeClassifier`, `classes_` and `predict` then hold floats. Distinct
+large integer labels can round to the same float. To preserve all nonmissing
+integer labels, convert a nullable `Series` to the corresponding NumPy
+integer dtype with `y.to_numpy(dtype=np.int64)` or
+`y.to_numpy(dtype=np.uint64)` before fitting.
 
 With `categorical_features=None`, numeric columns are continuous, and Boolean
 or non-numeric columns are categorical. For a data frame other than a pandas
