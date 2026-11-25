@@ -95,7 +95,7 @@ void PrintConfusionMatrix(c50_context *Context, CaseNo *ConfusionMat)
 		c50_diagnostic_printf(Context->io.output, "%*s", EntryWidth, " ");
 	    }
 	}
-	c50_diagnostic_printf(Context->io.output, "    (%c): " T_class " %s\n", 'a' + Row-1, Context->schema.class_names[Row]);
+	c50_diagnostic_printf(Context->io.output, "    (%c): " T_class " %s\n", 'a' + Row-1, Context->schema.class_name(Row));
     }
 }
 
@@ -104,13 +104,13 @@ void PrintConfusionMatrix(c50_context *Context, CaseNo *ConfusionMat)
 void PrintErrorBreakdown(c50_context *Context, CaseNo *ConfusionMat)
 /*   -------------------  */
 {
-    CaseNo	*TruePos, *FalsePos, *FalseNeg, Entry;
+    CaseNo	Entry;
     int		Row, Col, EntryWidth=100000, ClassWidth=5;
     size_t	NameWidth;
 
-    TruePos  = AllocZero(Context->schema.max_class+1, CaseNo);
-    FalsePos = AllocZero(Context->schema.max_class+1, CaseNo);
-    FalseNeg = AllocZero(Context->schema.max_class+1, CaseNo);
+    std::vector<CaseNo> TruePos  = c50_make_vector<CaseNo>(Context, Context->schema.max_class+1);
+    std::vector<CaseNo> FalsePos = c50_make_vector<CaseNo>(Context, Context->schema.max_class+1);
+    std::vector<CaseNo> FalseNeg = c50_make_vector<CaseNo>(Context, Context->schema.max_class+1);
 
     ForEach(Row, 1, Context->schema.max_class)
     {
@@ -130,7 +130,7 @@ void PrintErrorBreakdown(c50_context *Context, CaseNo *ConfusionMat)
 	}
 
 	EntryWidth = Max(EntryWidth, TruePos[Row] + FalseNeg[Row]);
-	NameWidth = strlen(Context->schema.class_names[Row]);
+	NameWidth = strlen(Context->schema.class_name(Row));
 	if ( NameWidth > INT_MAX ) Error(Context, LONGNAME, "", "");
 	ClassWidth = Max(ClassWidth, (int) NameWidth);
     }
@@ -157,15 +157,11 @@ void PrintErrorBreakdown(c50_context *Context, CaseNo *ConfusionMat)
     ForEach(Row, 1, Context->schema.max_class)
     {
 	c50_diagnostic_printf(Context->io.output, "\t  %-*s %*d %*d %*d\n",
-		ClassWidth, Context->schema.class_names[Row],
+		ClassWidth, Context->schema.class_name(Row),
 		EntryWidth, TruePos[Row] + FalseNeg[Row],
 		EntryWidth, FalsePos[Row],
 		EntryWidth, FalseNeg[Row]);
     }
-
-    Free(TruePos);
-    Free(FalsePos);
-    Free(FalseNeg);
 }
 
 
@@ -197,7 +193,7 @@ void PrintUsageInfo(c50_context *Context, CaseNo *Usage)
 	}
 
 	c50_diagnostic_printf(Context->io.output, "\t%7d%%  %s\n",
-	    UsagePercent(Usage[Best], Tests), Context->schema.attribute_names[Best]);
+	    UsagePercent(Usage[Best], Tests), Context->schema.attribute_names[Best].c_str());
 
 	Usage[Best] = 0;
     }

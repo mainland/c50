@@ -50,11 +50,14 @@
 #include <stdlib.h>
 #include <time.h>
 #include <ctype.h>
+#include <string>
+#include <vector>
 #include <limits.h>
 #include <float.h>
 
 #include <c50/c50.hpp>
 
+#include "c50_alloc.h"
 #include "c50_file.h"
 #include "c50_input.h"
 #include "c50_rng.h"
@@ -63,6 +66,8 @@
 namespace c50::core {
 
 using c50_context = c50::detail::context_state;
+
+struct c50_definition;
 
 
 
@@ -256,20 +261,6 @@ typedef	 float	ContValue;	/* continuous attribute value */
 #endif
 
 
-typedef  union	 _def_val
-	 {
-	    String	_s_val;		/* att val for comparison */
-	    ContValue	_n_val;		/* number for arith */
-	 }
-	 DefVal;
-
-typedef  struct  _def_elt
-	 {
-	    short	_op_code;	/* type of element */
-	    DefVal	_operand;	/* string or numeric value */
-	 }
-	 DefElt, *Definition;
-
 typedef  struct  _elt_rec
 	 {
 	    int		Fi,		/* index of first char of element */
@@ -279,6 +270,7 @@ typedef  struct  _elt_rec
 	 EltRec;
 
 #define	 DefOp(DE)	DE._op_code
+#define	 DefAVal(DE)	DE._operand._a_val
 #define	 DefSVal(DE)	DE._operand._s_val
 #define	 DefNVal(DE)	DE._operand._n_val
 
@@ -312,12 +304,7 @@ typedef  struct  _elt_rec
 #define	 OP_END			99
 
 
-typedef  union  _attribute_value
-	 {
-	    DiscrValue	_discr_val;
-	    ContValue	_cont_val;
-	 }
-	 AttValue, *DataRec;
+typedef  union  _attribute_value  AttValue, *DataRec;
 
 
 }  // namespace c50::core
@@ -404,6 +391,19 @@ typedef	 struct _split_workspace
 	 }
 	 SplitWorkspace;
 
+/* The subset bit sets of one attribute, which a split worker fills in place.
+ * It borrows the attribute's row of the context's subsets, which no thread
+ * resizes while workers run, and indexes it as an array of Set. */
+struct SubsetRows
+{
+	std::vector<std::vector<Byte>> *Rows = nullptr;
+
+	Set operator[](int Index) const
+	{
+	    return (*Rows)[static_cast<size_t>(Index)].data();
+	}
+};
+
 /* One attribute's scalar evaluation result before serial publication. */
 typedef struct _split_result
      {
@@ -412,7 +412,7 @@ typedef struct _split_result
 	float EstimatedMaxGR;
 	ContValue Threshold;
 	int SubsetCount;
-	Set *Subsets; /* borrowed per-attribute output buffer */
+	SubsetRows Subsets; /* borrowed per-attribute output buffer */
      }
      SplitResult;
 
@@ -497,9 +497,9 @@ void	    GetNames(c50_context *Context, c50_input *Nf);
 void	    ExplicitAtt(c50_context *Context, c50_input *Nf);
 void	    EnsureDynamicValueSpace(c50_context *Context, Attribute Att,
 				    DiscrValue Value);
-int	    Which(String Val, String *List, int First, int Last);
+int	    Which(const char *Val, const std::vector<std::string> &List,
+		  int First, int Last);
 void	    ListAttsUsed(c50_context *Context);
-void	    FreeNames(c50_context *Context);
 int	    InChar(c50_context *Context, c50_input *f);
 
 	/* implicitatt.c */
@@ -521,12 +521,15 @@ Attribute   FindAttName(c50_context *Context);
 void	    DefSyntaxError(c50_context *Context, const char *Msg);
 void	    DefSemanticsError(c50_context *Context, int Fi, const char *Msg,
 			      int OpCode);
-void	    Dump(c50_context *Context, char OpCode, ContValue F, String S,
-		     int Fi);
+void	    Dump(c50_context *Context, char OpCode, ContValue F, int Fi);
+void	    DumpAttribute(c50_context *Context, Attribute Att, int Fi);
+void	    DumpString(c50_context *Context, std::string Text, int Fi);
+void	    DumpUnknownString(c50_context *Context, int Fi);
 void	    DumpOp(c50_context *Context, char OpCode, int Fi);
-Boolean	    UpdateTStack(c50_context *Context, char OpCode, ContValue F,
-			 String S, int Fi);
-AttValue    EvaluateDef(c50_context *Context, Definition D, DataRec Case);
+Boolean	    UpdateTStack(c50_context *Context, char OpCode, Attribute Att,
+			 int Fi);
+AttValue    EvaluateDef(c50_context *Context, const c50_definition &D,
+			DataRec Case);
 
 	/* getdata.c */
 
@@ -556,7 +559,6 @@ void	    ScanTree(Tree T, Boolean *Used);
 	/* formtree.c */
 
 void	    InitialiseTreeData(c50_context *Context);
-void	    FreeTreeData(c50_context *Context);
 void	    SetMinGainThresh(c50_context *Context);
 void	    FormTree(c50_context *Context, CaseNo, CaseNo, int, Tree *);
 void	    SampleEstimate(c50_context *Context, CaseNo Fp, CaseNo Lp,
@@ -723,7 +725,6 @@ void        *PreallocArray(c50_context *Context, void *Present,
                            size_t Number, size_t Size);
 void	    FreeVector(void **V, int First, int Last);
 DataRec	    NewCase(c50_context *Context);
-void	    FreeCases(c50_context *Context);
 void	    FreeLastCase(c50_context *Context, DataRec Case);
 void	    Error(c50_context *Context, int ErrNo, const char *S1,
 			 const char *S2);
@@ -780,7 +781,7 @@ Boolean	    NewRule(c50_context *Context, Condition Cond[], int NConds,
 		    Boolean *Deleted, CRule Existing,
 		    CaseCount Cover, CaseCount Correct, float Prior);
 void	    ListSort(int *L, int Fp, int Lp);
-Byte	    *Compress(c50_context *Context, int *L);
+std::vector<Byte> Compress(c50_context *Context, int *L);
 void	    Uncompress(Byte *CL, int *UCL);
 Boolean	    SameRule(c50_context *Context, RuleNo r, Condition Cond[],
 		     int NConds, ClassNo TargetClass);

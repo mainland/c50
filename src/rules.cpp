@@ -47,7 +47,7 @@ namespace c50::core {
 /*************************************************************************/
 /*								  	 */
 /*	Add a new rule to the current ruleset, by updating Context->rules.rules[],  	 */
-/*	Context->rules.count and, if necessary, Context->rules.capacity			  	 */
+/*	and Context->rules.count, and growing both arrays if necessary		  	 */
 /*								  	 */
 /*************************************************************************/
 
@@ -64,7 +64,7 @@ Boolean NewRule(c50_context *Context, Condition Cond[], int NCond,
     Boolean	Exclude=false;
     int		Vote;
 
-    std::unique_ptr<RuleRec, decltype(&FreeRule)> Owner(Alloc(1, RuleRec), &FreeRule);
+    c50_rule_owner Owner(Alloc(1, RuleRec));
     CRule R = Owner.get();
 
     /*  Sort and copy the conditions if required  */
@@ -134,28 +134,15 @@ Boolean NewRule(c50_context *Context, Condition Cond[], int NCond,
 
     if ( Exclude ) return false;
 
-    /*  Publish capacity only after both arrays have grown. Cleanup then
-        visits only initialized entries if either allocation fails.  */
+    /*  The arrays of rules and of their cover lists have one size, which is
+	the capacity.  Context->rule_build.fires grows first, so that a rule
+	is never without a slot for its list.  */
 
-    if ( Context->rules.count+1 >= Context->rules.capacity )
+    if ( Context->rules.count+1 >= static_cast<int>(Context->rules.rules.size()) )
     {
-        const int Capacity = Context->rules.capacity + 100;
-        if ( Context->rules.capacity )
-        {
-            Realloc(Context->rules.rules, Capacity, CRule);
-            Realloc(Context->rule_build.fires, Capacity, Byte *);
-            ForEach(r, Context->rules.capacity, Capacity-1)
-            {
-                Context->rules.rules[r] = Nil;
-                Context->rule_build.fires[r] = Nil;
-            }
-        }
-        else
-        {
-            Context->rules.rules = Alloc(Capacity, CRule);
-            Context->rule_build.fires = AllocZero(Capacity, Byte *);
-        }
-        Context->rules.capacity = Capacity;
+        const size_t Capacity = Context->rules.rules.size() + 100;
+        c50_resize_vector(Context, Context->rule_build.fires, Capacity);
+        c50_resize_vector(Context, Context->rules.rules, Capacity);
     }
 
     /*  Form the new rule  */
@@ -170,13 +157,13 @@ Boolean NewRule(c50_context *Context, Condition Cond[], int NCond,
     R->Prior   = Prior;
     R->Vote    = Vote;
 
-    Context->rules.rules[++Context->rules.count] = Owner.release();
+    Context->rules.rules[++Context->rules.count] = std::move(Owner);
 
     /*  Record entry in Context->rule_build.fires and Context->rule_build.coverage_counts  */
 
-    ListSort(Context->rule_build.list, 1, Context->rule_build.list[0]);
+    ListSort(Context->rule_build.list.data(), 1, Context->rule_build.list[0]);
     Context->rule_build.fires[Context->rules.count] =
-	Compress(Context, Context->rule_build.list);
+	Compress(Context, Context->rule_build.list.data());
 
     ForEach(i, 1, Context->rule_build.list[0])
     {
@@ -206,16 +193,16 @@ Boolean NewRule(c50_context *Context, Condition Cond[], int NCond,
 /*************************************************************************/
 
 
-Byte *Compress(c50_context *Context, int *L)
-/*    --------  */
+std::vector<Byte> Compress(c50_context *Context, int *L)
+/*                --------  */
 {
     int		i, Last=0, Entry, Blocks;
-    Byte	*p, *Compressed;
+    Byte	*p, *Buffer = Context->rule_build.compression_buffer.data();
 
     /*  Copy first integer (uncompressed)  */
 
-    memcpy(Context->rule_build.compression_buffer, L, 4);
-    p = Context->rule_build.compression_buffer + 4;
+    memcpy(Buffer, L, 4);
+    p = Buffer + 4;
 
     ForEach(i, 1, L[0])
     {
@@ -235,10 +222,9 @@ Byte *Compress(c50_context *Context, int *L)
 	*p++ = Entry;
     }
 
-    Compressed = Alloc(p - Context->rule_build.compression_buffer, Byte);
-    memcpy(Compressed, Context->rule_build.compression_buffer, p - Context->rule_build.compression_buffer);
-
-    return Compressed;
+    return c50_allocate_or_report(Context, [Buffer, p] {
+	return std::vector<Byte>(Buffer, p);
+    });
 }
 
 
@@ -444,7 +430,7 @@ void PrintRule(c50_context *Context, CRule R)
     }
 
     c50_diagnostic_printf(Context->io.output, "\t->  " T_class " %s  [%.3f]\n",
-		Context->schema.class_names[R->Rhs], R->Vote/1000.0);
+		Context->schema.class_name(R->Rhs), R->Vote/1000.0);
 }
 
 
@@ -468,7 +454,7 @@ void PrintCondition(c50_context *Context, Condition C)
     v   = C->TestValue;
     Att = C->Tested;
 
-    c50_diagnostic_printf(Context->io.output, "\t%s", Context->schema.attribute_names[Att]);
+    c50_diagnostic_printf(Context->io.output, "\t%s", Context->schema.attribute_names[Att].c_str());
 
     if ( v < 0 )
     {
@@ -479,7 +465,7 @@ void PrintCondition(c50_context *Context, Condition C)
     switch ( C->NodeType )
     {
 	case BrDiscr:
-	    c50_diagnostic_printf(Context->io.output, " = %s\n", Context->schema.attribute_value_names[Att][v]);
+	    c50_diagnostic_printf(Context->io.output, " = %s\n", Context->schema.attribute_value_names[Att][v].c_str());
 	    break;
 
 	case BrThresh:
@@ -500,7 +486,7 @@ void PrintCondition(c50_context *Context, Condition C)
 	    Values = Elements(Context, Att, C->Subset, &Last);
 	    if ( Values == 1 )
 	    {
-		c50_diagnostic_printf(Context->io.output, " = %s\n", Context->schema.attribute_value_names[Att][Last]);
+		c50_diagnostic_printf(Context->io.output, " = %s\n", Context->schema.attribute_value_names[Att][Last].c_str());
 		break;
 	    }
 
@@ -512,20 +498,20 @@ void PrintCondition(c50_context *Context, Condition C)
 		    ;
 
 		c50_diagnostic_printf(Context->io.output, " %s [%s-%s]\n", T_InRange,
-			Context->schema.attribute_value_names[Att][pv], Context->schema.attribute_value_names[Att][Last]);
+			Context->schema.attribute_value_names[Att][pv].c_str(), Context->schema.attribute_value_names[Att][Last].c_str());
 		break;
 	    }
 
 	    /*  Must keep track of position to break long lines  */
 
 	    c50_diagnostic_printf(Context->io.output, " %s {", T_ElementOf);
-	    Col = Base = CharWidth(Context->schema.attribute_names[Att]) + CharWidth(T_ElementOf) + 11;
+	    Col = Base = CharWidth(Context->schema.attribute_names[Att].c_str()) + CharWidth(T_ElementOf) + 11;
 
 	    ForEach(pv, 1, Context->schema.max_attribute_value[Att])
 	    {
 		if ( In(pv, C->Subset) )
 		{
-		    Entry = CharWidth(Context->schema.attribute_value_names[Att][pv]);
+		    Entry = CharWidth(Context->schema.attribute_value_names[Att][pv].c_str());
 
 		    if ( First )
 		    {
@@ -543,7 +529,7 @@ void PrintCondition(c50_context *Context, Condition C)
 			Col += 2;
 		    }
 
-		    c50_diagnostic_printf(Context->io.output, "%s", Context->schema.attribute_value_names[Att][pv]);
+		    c50_diagnostic_printf(Context->io.output, "%s", Context->schema.attribute_value_names[Att][pv].c_str());
 		    Col += Entry;
 		}
 	    }

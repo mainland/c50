@@ -65,7 +65,7 @@ void EvalContinuousAtt(c50_context *Context, SplitWorkspace &Workspace, SplitRes
     ClassNo	c;
     ContValue	Interval;
 
-    Verbosity(3, c50_diagnostic_printf(Context->io.output, "\tAtt %s\n", Context->schema.attribute_names[Att]))
+    Verbosity(3, c50_diagnostic_printf(Context->io.output, "\tAtt %s\n", Context->schema.attribute_names[Att].c_str()))
 
     Result.Gain = None;
     PrepareForContin(Context, Workspace, Att, Fp, Lp);
@@ -76,7 +76,7 @@ void EvalContinuousAtt(c50_context *Context, SplitWorkspace &Workspace, SplitRes
     {
 	Verbosity(2,
 	    c50_diagnostic_printf(Context->io.output, "\tAtt %s\tinsufficient cases with known values\n",
-			Context->schema.attribute_names[Att]))
+			Context->schema.attribute_names[Att].c_str()))
 	return;
     }
 
@@ -188,7 +188,7 @@ void EvalContinuousAtt(c50_context *Context, SplitWorkspace &Workspace, SplitRes
 
     if ( BestGain <= 0 )
     {
-	Verbosity(2, c50_diagnostic_printf(Context->io.output, "\tAtt %s\tno gain\n", Context->schema.attribute_names[Att]))
+	Verbosity(2, c50_diagnostic_printf(Context->io.output, "\tAtt %s\tno gain\n", Context->schema.attribute_names[Att].c_str()))
     }
     else
     {
@@ -219,7 +219,7 @@ void EvalContinuousAtt(c50_context *Context, SplitWorkspace &Workspace, SplitRes
 
 	Verbosity(2,
 	    c50_diagnostic_printf(Context->io.output, "\tAtt %s\tcut=%.3f, inf %.3f, gain %.3f\n",
-		   Context->schema.attribute_names[Att], Result.Threshold, Result.Information, Result.Gain))
+		   Context->schema.attribute_names[Att].c_str(), Result.Threshold, Result.Information, Result.Gain))
     }
 }
 
@@ -324,7 +324,7 @@ void EstimateMaxGR(c50_context *Context, SplitWorkspace &Workspace, SplitResult 
 
     Verbosity(2,
 	c50_diagnostic_printf(Context->io.output, "\tAtt %s: max GR estimate %.3f\n",
-		    Context->schema.attribute_names[Att], Result.EstimatedMaxGR))
+		    Context->schema.attribute_names[Att].c_str(), Result.EstimatedMaxGR))
 }
 
 
@@ -583,7 +583,7 @@ void AdjustThresholds(c50_context *Context, Tree T, Attribute Att, CaseNo *Ep)
 	    }
 	    Cachesort(0, *Ep, Context->training.environment->SRec);
 
-	    if ( Context->splits.possible_cuts && Context->trees.trial == 0 )
+	    if ( ! Context->splits.possible_cuts.empty() && Context->trees.trial == 0 )
 	    {
 		int Cuts=0;
 

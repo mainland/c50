@@ -39,7 +39,9 @@
 #include "defns.i"
 #include "extern.i"
 #include "c50_api_internal.h"
+#include <algorithm>
 #include <memory>
+#include <utility>
 
 namespace c50::core {
 
@@ -77,19 +79,19 @@ void SiftRules(c50_context *Context, float EstErrRate)
 	PruneSubsets(Context);
     }
 
-    Context->rule_selection.covered_cases = Alloc(Context->cases.max_case+1, Boolean);
-    Context->rule_selection.rules_included  = AllocZero(Context->rules.count+1, Boolean);
+    Context->rule_selection.covered_cases = c50_make_vector<Boolean>(Context, Context->cases.max_case+1);
+    Context->rule_selection.rules_included  = c50_make_vector<Boolean>(Context, Context->rules.count+1);
 
     /*  Set initial theory  */
 
     SetInitialTheory(Context);
 
-    Context->rule_selection.rule_bits = Alloc(Context->rules.count+1, float);
+    Context->rule_selection.rule_bits = c50_make_vector<float>(Context, Context->rules.count+1);
 
     /*  Calculate the number of bits associated with attribute tests;
 	this is not repeated in boosting, composite rulesets etc  */
 
-    if ( ! Context->rule_build.branch_bits || Context->rules.count > Context->cases.max_case )
+    if ( Context->rule_build.branch_bits.empty() || Context->rules.count > Context->cases.max_case )
     {
 	GenerateLogs(Context,
 	    Max(Context->cases.max_case+1,
@@ -99,7 +101,7 @@ void SiftRules(c50_context *Context, float EstErrRate)
 			    Context->rules.count)))));
     }
 
-    if ( ! Context->rule_build.branch_bits )
+    if ( Context->rule_build.branch_bits.empty() )
     {
 	FindTestCodes(Context);
     }
@@ -108,12 +110,12 @@ void SiftRules(c50_context *Context, float EstErrRate)
 
     if ( Context->rules.count >= Context->cases.max_case+1 )
     {
-	Realloc(Context->rule_build.list, Context->rules.count+1, CaseNo);
+	c50_resize_vector(Context, Context->rule_build.list, Context->rules.count+1);
     }
 
     ForEach(r, 1, Context->rules.count)
     {
-	R = Context->rules.rules[r];
+	R = Context->rules.rules[r].get();
 
 	CodeLength = 0;
 	ForEach(d, 1, R->Size)
@@ -134,14 +136,16 @@ void SiftRules(c50_context *Context, float EstErrRate)
 
     /*  Allocate tables used in hillclimbing  */
 
-    Context->rule_selection.delta_errors = Alloc(Context->rules.count+1, float);
-    Context->rule_selection.top_classes = Alloc(Context->cases.max_case+1, ClassNo);
+    Context->rule_selection.delta_errors = c50_make_vector<float>(Context, Context->rules.count+1);
+    Context->rule_selection.top_classes = c50_make_vector<ClassNo>(Context, Context->cases.max_case+1);
 
-    Context->rule_selection.alternate_classes = Alloc(Context->cases.max_case+1, ClassNo);
-    Context->rule_selection.total_votes  = Alloc(Context->cases.max_case+1, int *);
+    Context->rule_selection.alternate_classes = c50_make_vector<ClassNo>(Context, Context->cases.max_case+1);
+    Context->rule_selection.total_votes  = c50_make_vector<int *>(Context, Context->cases.max_case+1);
 
-    bp = AllocZero(static_cast<size_t>(Context->cases.max_case + 1) *
-	                   static_cast<size_t>(Context->schema.max_class + 1), int);
+    Context->rule_selection.total_vote_block = c50_make_flat_table<int>(
+	Context, static_cast<size_t>(Context->cases.max_case + 1),
+	static_cast<size_t>(Context->schema.max_class) + 1);
+    bp = Context->rule_selection.total_vote_block.data();
     ForEach(i, 0, Context->cases.max_case)
     {
 	Context->rule_selection.total_votes[i] = bp;
@@ -185,61 +189,61 @@ void InvertFires(c50_context *Context)
     Byte	*p, *From, *To, *Next;
     size_t	CovByBlockSize=0;
 
-    Context->rule_selection.coverage_pointers = Alloc(Context->cases.max_case+2, Byte *);
+    Context->rule_selection.coverage_pointers = c50_make_vector<Byte *>(Context, Context->cases.max_case+2);
     Extra = Context->rules.count / 128;		/* max number of filler entries */
     ForEach(i, 1, Context->cases.max_case+1)
     {
 	const size_t Stride = (size_t) Context->rule_build.coverage_counts[i-1] + (size_t) Extra;
-	if ( Stride > (size_t) -1 - CovByBlockSize )
+	if ( Stride > std::vector<Byte>().max_size() - CovByBlockSize )
 	{
-	    Error(Context, NOMEM, "", "");
+	    c50_report_no_memory(Context);
 	}
 	CovByBlockSize += Stride;
     }
 
-    Context->rule_selection.coverage_block = Alloc(CovByBlockSize, Byte);
-    Context->rule_selection.coverage_pointers[0] = Context->rule_selection.coverage_block;
+    Context->rule_selection.coverage_block = c50_make_vector<Byte>(Context, CovByBlockSize);
+    Context->rule_selection.coverage_pointers[0] = Context->rule_selection.coverage_block.data();
     ForEach(i, 1, Context->cases.max_case+1)
     {
 	Context->rule_selection.coverage_pointers[i] = Context->rule_selection.coverage_pointers[i-1] + Context->rule_build.coverage_counts[i-1] + Extra;
     }
 
-    Context->rule_selection.last_covering_rule = AllocZero(Context->cases.max_case+1, RuleNo);
-
-    /*  Add entries for each rule  */
-
-    ForEach(r, 1, Context->rules.count)
     {
-	Uncompress(Context->rule_build.fires[r], Context->rule_build.list);
-	ForEach(j, 1, Context->rule_build.list[0])
+	std::vector<RuleNo> LastCoveringRule = c50_make_vector<RuleNo>(Context, Context->cases.max_case+1);
+
+	/*  Add entries for each rule  */
+
+	ForEach(r, 1, Context->rules.count)
 	{
-	    i = Context->rule_build.list[j];
-
-	    /*  Add compressed entry for this rule  */
-
-	    p = Context->rule_selection.coverage_pointers[i];
-	    Entry = r - Context->rule_selection.last_covering_rule[i];
-	    Context->rule_selection.last_covering_rule[i] = r;
-
-	    while ( Entry > 127 )
+	    Uncompress(Context->rule_build.fires[r].data(), Context->rule_build.list.data());
+	    ForEach(j, 1, Context->rule_build.list[0])
 	    {
-		Blocks = (Entry >> 7);
-		if ( Blocks > 127 ) Blocks = 127;
-		Entry -= Blocks * 128;
-		*p++   = Blocks + 128;
-	    }
+		i = Context->rule_build.list[j];
 
-	    *p++ = Entry;
-	    Context->rule_selection.coverage_pointers[i] = p;
+		/*  Add compressed entry for this rule  */
+
+		p = Context->rule_selection.coverage_pointers[i];
+		Entry = r - LastCoveringRule[i];
+		LastCoveringRule[i] = r;
+
+		while ( Entry > 127 )
+		{
+		    Blocks = (Entry >> 7);
+		    if ( Blocks > 127 ) Blocks = 127;
+		    Entry -= Blocks * 128;
+		    *p++   = Blocks + 128;
+		}
+
+		*p++ = Entry;
+		Context->rule_selection.coverage_pointers[i] = p;
+	    }
 	}
     }
-
-    Free(Context->rule_selection.last_covering_rule);					Context->rule_selection.last_covering_rule = Nil;
 
     /*  Reset Context->rule_selection.coverage_pointers entries and compact  */
 
     To   = Context->rule_selection.coverage_pointers[0];
-    From = Context->rule_selection.coverage_pointers[0] = Context->rule_selection.coverage_block;
+    From = Context->rule_selection.coverage_pointers[0] = Context->rule_selection.coverage_block.data();
 
     ForEach(i, 1, Context->cases.max_case)
     {
@@ -253,21 +257,12 @@ void InvertFires(c50_context *Context)
 	}
     }
 
-    /*  Reduce Context->rule_selection.coverage_block to size actually used  */
+    /*  Reduce Context->rule_selection.coverage_block to the size actually
+	used.  Shortening a vector keeps its storage, so the pointers into it
+	stay valid and need no rebasing.  */
 
-    From = Context->rule_selection.coverage_block;			/* current address */
-
-    Realloc(Context->rule_selection.coverage_block, To - Context->rule_selection.coverage_block, Byte);
-
-    if ( Context->rule_selection.coverage_block != From )
-    {
-	/*  Context->rule_selection.coverage_block has been moved  */
-
-	ForEach(i, 0, Context->cases.max_case)
-	{
-	    Context->rule_selection.coverage_pointers[i] += Context->rule_selection.coverage_block - From;
-	}
-    }
+    Context->rule_selection.coverage_block.resize(
+	To - Context->rule_selection.coverage_block.data());
 }
 
 
@@ -284,12 +279,12 @@ void FindTestCodes(c50_context *Context)
 {
     Attribute	Att;
     DiscrValue	v, V;
-    CaseNo	i, *ValFreq;
+    CaseNo	i;
     int		PossibleAtts=0;
     float	Sum;
 
-    Context->rule_build.branch_bits = AllocZero(Context->schema.max_attribute+1, float);
-    Context->rule_build.attribute_values  = AllocZero(Context->schema.max_attribute+1, int);
+    Context->rule_build.branch_bits = c50_make_vector<float>(Context, Context->schema.max_attribute+1);
+    Context->rule_build.attribute_values  = c50_make_vector<int>(Context, Context->schema.max_attribute+1);
 
     ForEach(Att, 1, Context->schema.max_attribute)
     {
@@ -306,7 +301,7 @@ void FindTestCodes(c50_context *Context)
 	{
 	    /*  Discrete attribute  */
 
-	    ValFreq = AllocZero(V+1, CaseNo);
+	    std::vector<CaseNo> ValFreq = c50_make_vector<CaseNo>(Context, V+1);
 
 	    ForEach(i, 0, Context->cases.max_case)
 	    {
@@ -324,7 +319,6 @@ void FindTestCodes(c50_context *Context)
 		    Context->rule_build.attribute_values[Att]++;
 		}
 	    }
-	    Free(ValFreq);
 
 	    Context->rule_build.branch_bits[Att] = Sum;
 	}
@@ -438,7 +432,7 @@ void CoverClass(c50_context *Context, ClassNo Target)
 
     if ( Context->cases.max_case >= 0 )
     {
-	memset(Context->rule_selection.covered_cases, false, Context->cases.max_case+1);
+	memset(Context->rule_selection.covered_cases.data(), false, Context->cases.max_case+1);
     }
 
     Remaining = Context->training.class_frequencies[Target];
@@ -463,7 +457,7 @@ void CoverClass(c50_context *Context, ClassNo Target)
 
 	NewFalsePos = NewTruePos = 0;
 
-	Uncompress(Context->rule_build.fires[Best], Context->rule_build.list);
+	Uncompress(Context->rule_build.fires[Best].data(), Context->rule_build.list.data());
 	for( j = Context->rule_build.list[0] ; j ; j-- )
 	{
 	    i = Context->rule_build.list[j];
@@ -494,7 +488,7 @@ void CoverClass(c50_context *Context, ClassNo Target)
 
 	    Context->rule_selection.rules_included[Best] = true;
 
-	    Uncompress(Context->rule_build.fires[Best], Context->rule_build.list);
+	    Uncompress(Context->rule_build.fires[Best].data(), Context->rule_build.list.data());
 	    for( j = Context->rule_build.list[0] ; j ; j-- )
 	    {
 		i = Context->rule_build.list[j];
@@ -643,7 +637,7 @@ void HillClimb(c50_context *Context)
 
 	/*  Adjust vote information  */
 
-	Uncompress(Context->rule_build.fires[Toggle], Context->rule_build.list);
+	Uncompress(Context->rule_build.fires[Toggle].data(), Context->rule_build.list.data());
 	for ( j = Context->rule_build.list[0] ; j ; j-- )
 	{
 	    i = Context->rule_build.list[j];
@@ -720,7 +714,7 @@ void InitialiseVotes(c50_context *Context)
 	Rhs  = Context->rules.rules[r]->Rhs;
 	Vote = Context->rules.rules[r]->Vote;
 
-	Uncompress(Context->rule_build.fires[r], Context->rule_build.list);
+	Uncompress(Context->rule_build.fires[r].data(), Context->rule_build.list.data());
 	for ( j = Context->rule_build.list[0] ; j ; j-- )
 	{
 	    Context->rule_selection.total_votes[Context->rule_build.list[j]][Rhs] += Vote;
@@ -912,7 +906,7 @@ void PruneSubsets(c50_context *Context)
 
     ForEach(r, 1, Context->rules.count)
     {
-	R = Context->rules.rules[r];
+	R = Context->rules.rules[r].get();
 	NAtts = 0;
 
 	/*  Find all subset conditions  */
@@ -929,7 +923,7 @@ void PruneSubsets(c50_context *Context)
 
 	/*  Scan cases covered by this rule  */
 
-	Uncompress(Context->rule_build.fires[r], Context->rule_build.list);
+	Uncompress(Context->rule_build.fires[r].data(), Context->rule_build.list.data());
 	for ( j = Context->rule_build.list[0] ; j ; j-- )
 	{
 	    i = Context->rule_build.list[j];
@@ -980,14 +974,14 @@ void SetDefaultClass(c50_context *Context)
 {
     RuleNo	r;
     ClassNo	c;
-    double	*UncoveredWeight, TotUncovered=1E-3;
+    double	TotUncovered=1E-3;
     CaseNo	i, j;
 
     if ( Context->cases.max_case >= 0 )
     {
-	memset(Context->rule_selection.covered_cases, false, Context->cases.max_case+1);
+	memset(Context->rule_selection.covered_cases.data(), false, Context->cases.max_case+1);
     }
-    UncoveredWeight = AllocZero(Context->schema.max_class+1, double);
+    std::vector<double> UncoveredWeight = c50_make_vector<double>(Context, Context->schema.max_class+1);
 
     /*  Check which cases are covered by at least one rule  */
 
@@ -995,7 +989,7 @@ void SetDefaultClass(c50_context *Context)
     {
 	if ( ! Context->rule_selection.rules_included[r] ) continue;
 
-	Uncompress(Context->rule_build.fires[r], Context->rule_build.list);
+	Uncompress(Context->rule_build.fires[r].data(), Context->rule_build.list.data());
 	for ( j = Context->rule_build.list[0] ; j ; j-- )
 	{
 	    Context->rule_selection.covered_cases[Context->rule_build.list[j]] = true;
@@ -1020,7 +1014,7 @@ void SetDefaultClass(c50_context *Context)
     ForEach(c, 1, Context->schema.max_class)
     {
 	Verbosity(1, c50_diagnostic_printf(Context->io.output, "\t%s (%.2f): %.1f\n",
-			    Context->schema.class_names[c], Context->training.class_frequencies[c] / (Context->cases.max_case + 1.0),
+			    Context->schema.class_name(c), Context->training.class_frequencies[c] / (Context->cases.max_case + 1.0),
 			    UncoveredWeight[c]));
 
 	Context->class_sum[c] = (UncoveredWeight[c] + 1) / (TotUncovered + 2.0) +
@@ -1028,9 +1022,7 @@ void SetDefaultClass(c50_context *Context)
     }
 
     Context->default_class =
-	SelectClass(Context, 1, (Boolean) (Context->costs.matrix && ! Context->costs.weighted));
-
-    Free(UncoveredWeight);
+	SelectClass(Context, 1, (Boolean) (Context->costs.has_costs() && ! Context->costs.weighted));
 }
 
 
@@ -1045,12 +1037,9 @@ void SetDefaultClass(c50_context *Context)
 void SwapRule(c50_context *Context, RuleNo A, RuleNo B)
 /*   --------  */
 {
-    CRule	Hold;
     Boolean	HoldIn;
 
-    Hold    = Context->rules.rules[A];
-    Context->rules.rules[A] = Context->rules.rules[B];
-    Context->rules.rules[B] = Hold;
+    std::swap(Context->rules.rules[A], Context->rules.rules[B]);
 
     HoldIn    = Context->rule_selection.rules_included[A];
     Context->rule_selection.rules_included[A] = Context->rule_selection.rules_included[B];
@@ -1070,14 +1059,14 @@ void SwapRule(c50_context *Context, RuleNo A, RuleNo B)
 int OrderByUtility(c50_context *Context)
 /*  --------------  */
 {
-    RuleNo	r, *Drop, NDrop=0, NewNRules=0, Toggle;
+    RuleNo	r, NDrop=0, NewNRules=0, Toggle;
     CaseNo	i;
     int		j, OutCount;
     [[maybe_unused]] double	Errs=0;
 
     Verbosity(1, c50_diagnostic_printf(Context->io.output, "\n    Determining rule utility\n"))
 
-    Drop = Alloc(Context->rules.count, RuleNo);
+    std::vector<RuleNo> Drop = c50_make_vector<RuleNo>(Context, Context->rules.count);
 
     /*  Find the rule that has the least beneficial effect on accuracy  */
 
@@ -1112,7 +1101,7 @@ int OrderByUtility(c50_context *Context)
 
 	/*  Adjust vote information  */
 
-	Uncompress(Context->rule_build.fires[Toggle], Context->rule_build.list);
+	Uncompress(Context->rule_build.fires[Toggle].data(), Context->rule_build.list.data());
 	for ( j = Context->rule_build.list[0] ; j ; j-- )
 	{
 	    i = Context->rule_build.list[j];
@@ -1150,7 +1139,6 @@ int OrderByUtility(c50_context *Context)
 	    if ( Drop[r] == NewNRules ) Drop[r] = Drop[NDrop];
 	}
     }
-    Free(Drop);
 
     return NewNRules;
 }
@@ -1224,7 +1212,7 @@ void OrderRules(c50_context *Context)
 
     ForEach(r, NewNRules+1, Context->rules.count)
     {
-	FreeRule(Context->rules.rules[r]);
+	Context->rules.rules[r].reset();
     }
 
     Context->rules.count = NewNRules;
@@ -1244,16 +1232,8 @@ void GenerateLogs(c50_context *Context, int MaxN)
 {
     CaseNo	i;
 
-    if ( Context->rule_build.log_case_count )
-    {
-	Realloc(Context->rule_build.log_case_count, MaxN+2, double);
-	Realloc(Context->rule_build.log_factorial, MaxN+2, double);
-    }
-    else
-    {
-	Context->rule_build.log_case_count = Alloc(MaxN+2, double);
-	Context->rule_build.log_factorial   = Alloc(MaxN+2, double);
-    }
+    c50_resize_vector(Context, Context->rule_build.log_case_count, MaxN+2);
+    c50_resize_vector(Context, Context->rule_build.log_factorial, MaxN+2);
 
     Context->rule_build.log_case_count[0] = -1E38;
     Context->rule_build.log_case_count[1] = 0;
@@ -1272,26 +1252,23 @@ void GenerateLogs(c50_context *Context, int MaxN)
 void FreeSiftRuleData(c50_context *Context)
 /*   ----------------  */
 {
-    FreeUnlessNil(Context->rule_build.list);				Context->rule_build.list = Nil;
-    FreeVector((void **) Context->rule_build.fires, 1, Context->rules.capacity-1);	Context->rule_build.fires = Nil;
-    FreeUnlessNil(Context->rule_build.compression_buffer);				Context->rule_build.compression_buffer = Nil;
-    FreeUnlessNil(Context->rule_selection.covered_cases);				Context->rule_selection.covered_cases = Nil;
-    FreeUnlessNil(Context->rule_selection.rules_included);				Context->rule_selection.rules_included = Nil;
-    FreeUnlessNil(Context->rule_build.coverage_counts);				Context->rule_build.coverage_counts = Nil;
-    FreeUnlessNil(Context->rule_selection.coverage_pointers);				Context->rule_selection.coverage_pointers = Nil;
-    FreeUnlessNil(Context->rule_build.branch_bits);				Context->rule_build.branch_bits = Nil;
-    FreeUnlessNil(Context->rule_build.attribute_values);				Context->rule_build.attribute_values = Nil;
+    c50_release_vector(Context->rule_build.list);
+    c50_release_vector(Context->rule_build.fires);
+    c50_release_vector(Context->rule_build.compression_buffer);
+    c50_release_vector(Context->rule_selection.covered_cases);
+    c50_release_vector(Context->rule_selection.rules_included);
+    c50_release_vector(Context->rule_build.coverage_counts);
+    c50_release_vector(Context->rule_selection.coverage_pointers);
+    c50_release_vector(Context->rule_build.branch_bits);
+    c50_release_vector(Context->rule_build.attribute_values);
 
-    FreeUnlessNil(Context->rule_selection.delta_errors);				Context->rule_selection.delta_errors = Nil;
-    FreeUnlessNil(Context->rule_selection.coverage_block);				Context->rule_selection.coverage_block = Nil;
-    FreeUnlessNil(Context->rule_selection.rule_bits);				Context->rule_selection.rule_bits = Nil;
-    FreeUnlessNil(Context->rule_selection.top_classes);				Context->rule_selection.top_classes = Nil;
-    FreeUnlessNil(Context->rule_selection.alternate_classes);				Context->rule_selection.alternate_classes = Nil;
-    if ( Context->rule_selection.total_votes )
-    {
-	FreeUnlessNil(Context->rule_selection.total_votes[0]);
-	FreeUnlessNil(Context->rule_selection.total_votes);				Context->rule_selection.total_votes = Nil;
-    }
+    c50_release_vector(Context->rule_selection.delta_errors);
+    c50_release_vector(Context->rule_selection.coverage_block);
+    c50_release_vector(Context->rule_selection.rule_bits);
+    c50_release_vector(Context->rule_selection.top_classes);
+    c50_release_vector(Context->rule_selection.alternate_classes);
+    c50_release_vector(Context->rule_selection.total_votes);
+    c50_release_vector(Context->rule_selection.total_vote_block);
 }
 
 }  // namespace c50::core

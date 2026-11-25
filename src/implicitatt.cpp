@@ -121,7 +121,7 @@ typedef  union  _xstack_elt
          {
             DiscrValue  _discr_val;
             ContValue   _cont_val;
-            String      _string_val;
+            const char  *_string_val;
          }
 	 XStackElt;
 
@@ -160,9 +160,11 @@ void ImplicitAtt(c50_context *Context, c50_input *Nf)
     Context->implicit_state->type_stack.reserve(50);
     Context->implicit_state->type_stack_position = 0;
 
-    Context->schema.attribute_definitions[Context->schema.max_attribute] = Alloc(Context->implicit_state->definition_size = 100, DefElt);
+    Context->implicit_state->definition_size = 100;
+    Context->schema.attribute_definitions[Context->schema.max_attribute].elements =
+	c50_make_vector<DefElt>(Context, 100);
     Context->implicit_state->definition_position = 0;
-    DefOp(Context->schema.attribute_definitions[Context->schema.max_attribute][0]) = OP_END;
+    DefOp(Context->schema.attribute_definitions[Context->schema.max_attribute].elements[0]) = OP_END;
 
     /*  Parse Context->implicit_state->buffer as an expression terminated by a period  */
 
@@ -193,11 +195,11 @@ void ImplicitAtt(c50_context *Context, c50_input *Nf)
 	    Context->implicit_state->previous_error = true;
 	}
 	else
-	if ( Context->implicit_state->definition_position == 1 && DefOp(Context->schema.attribute_definitions[Context->schema.max_attribute][0]) == OP_ATT &&
-	     strcmp(Context->schema.attribute_names[Context->schema.max_attribute], "case weight") )
+	if ( Context->implicit_state->definition_position == 1 && DefOp(Context->schema.attribute_definitions[Context->schema.max_attribute].elements[0]) == OP_ATT &&
+	     Context->schema.attribute_names[Context->schema.max_attribute] != "case weight" )
 	{
 	    ErrorContext(Context, SAMEATT,
-		  Context->schema.attribute_names[ (Attribute) (intptr_t) DefSVal(Context->schema.attribute_definitions[Context->schema.max_attribute][0]) ],
+		  Context->schema.attribute_names[ DefAVal(Context->schema.attribute_definitions[Context->schema.max_attribute].elements[0]) ].c_str(),
 		  Nil);
 	}
 
@@ -206,10 +208,11 @@ void ImplicitAtt(c50_context *Context, c50_input *Nf)
 	    /*  Defined attributes should never have a value N/A  */
 
 	    Context->schema.max_attribute_value[Context->schema.max_attribute] = 3;
-	    Context->schema.attribute_value_names[Context->schema.max_attribute] = AllocZero(4, String);
-	    Context->schema.attribute_value_names[Context->schema.max_attribute][1] = Pstrdup(Context, "??");
-	    Context->schema.attribute_value_names[Context->schema.max_attribute][2] = Pstrdup(Context, "t");
-	    Context->schema.attribute_value_names[Context->schema.max_attribute][3] = Pstrdup(Context, "f");
+	    auto &Names = Context->schema.attribute_value_names[Context->schema.max_attribute];
+	    Names = c50_make_vector<std::string>(Context, 4);
+	    Names[1] = c50_make_string(Context, "??");
+	    Names[2] = c50_make_string(Context, "t");
+	    Names[3] = c50_make_string(Context, "f");
 	}
 	else
 	{
@@ -219,18 +222,14 @@ void ImplicitAtt(c50_context *Context, c50_input *Nf)
 
     if ( Context->implicit_state->previous_error )
     {
-        for ( int index = 0; index < State.definition_position; ++index )
-        {
-            auto &element = Context->schema.attribute_definitions[Context->schema.max_attribute][index];
-            if ( DefOp(element) == OP_STR ) free(DefSVal(element));
-        }
+	Context->schema.attribute_definitions[Context->schema.max_attribute].strings.clear();
 	Context->implicit_state->definition_position = 0;
 	Context->schema.special_status[Context->schema.max_attribute] = EXCLUDE;
     }
 
     /*  Write a terminating marker  */
 
-    DefOp(Context->schema.attribute_definitions[Context->schema.max_attribute][Context->implicit_state->definition_position]) = OP_END;
+    DefOp(Context->schema.attribute_definitions[Context->schema.max_attribute].elements[Context->implicit_state->definition_position]) = OP_END;
 }
 
 
@@ -518,7 +517,7 @@ static const char Funcs[] = "sin\0cos\0tan\0log\0exp\0int\0";
 Boolean Atom(c50_context *Context)
 /*      ----  */
 {
-    char	*EndPtr, *Str, Date[11], Time[9];
+    char	*EndPtr, Date[11], Time[9];
     int		o, FirstBN, Remaining, Fi=Context->implicit_state->buffer_position;
     ContValue	F;
     Attribute	Att;
@@ -541,17 +540,17 @@ Boolean Atom(c50_context *Context)
 	/*  Make a copy of the string without double quotes  */
 
 	Context->implicit_state->buffer[Context->implicit_state->buffer_position] = '\00';
-	Str = Pstrdup(Context, Context->implicit_state->buffer.data() + FirstBN);
+	std::string Str = c50_make_string(Context, Context->implicit_state->buffer.data() + FirstBN);
 
 	Context->implicit_state->buffer[Context->implicit_state->buffer_position++] = '"';
-	Dump(Context, OP_STR, 0, Str, Fi);
+	DumpString(Context, std::move(Str), Fi);
     }
     else
     if ( (Att = FindAttName(Context)) )
     {
-	Context->implicit_state->buffer_position += strlen(Context->schema.attribute_names[Att]);
+	Context->implicit_state->buffer_position += Context->schema.attribute_names[Att].size();
 
-	Dump(Context, OP_ATT, 0, (String) (intptr_t) Att, Fi);
+	DumpAttribute(Context, Att, Fi);
     }
     else
     if ( isdigit((unsigned char) Context->implicit_state->buffer[Context->implicit_state->buffer_position]) )
@@ -606,7 +605,7 @@ Boolean Atom(c50_context *Context)
 	    Context->implicit_state->buffer_position = EndPtr - Context->implicit_state->buffer.data();
 	}
 
-	Dump(Context, OP_NUM, F, Nil, Fi);
+	Dump(Context, OP_NUM, F, Fi);
     }
     else
     if ( (o = FindOne(Context, Funcs)) >= 0 )
@@ -630,11 +629,11 @@ Boolean Atom(c50_context *Context)
 	Context->implicit_state->buffer_position++;
 	if ( Context->implicit_state->type_stack[Context->implicit_state->type_stack_position-1].Type == 'N' )
 	{
-	    Dump(Context, OP_NUM, UnknownContValue(), Nil, Fi);
+	    Dump(Context, OP_NUM, UnknownContValue(), Fi);
 	}
 	else
 	{
-	    Dump(Context, OP_STR, 0, Nil, Fi);
+	    DumpUnknownString(Context, Fi);
 	}
     }
     else
@@ -644,11 +643,11 @@ Boolean Atom(c50_context *Context)
 	Context->implicit_state->buffer_position += 3;
 	if ( Context->implicit_state->type_stack[Context->implicit_state->type_stack_position-1].Type == 'N' )
 	{
-	    Dump(Context, OP_NUM, NotApplicContValue(), Nil, Fi);
+	    Dump(Context, OP_NUM, NotApplicContValue(), Fi);
 	}
 	else
 	{
-	    Dump(Context, OP_STR, 0, Pstrdup(Context, "N/A"), Fi);
+	    DumpString(Context, c50_make_string(Context, "N/A"), Fi);
 	}
     }
     else
@@ -720,18 +719,18 @@ Attribute FindAttName(c50_context *Context)
 
     ForEach(Att, 1, Context->schema.max_attribute-1)
     {
-	if ( ! Exclude(Att) && Find(Context, Context->schema.attribute_names[Att]) )
+	if ( ! Exclude(Att) && Find(Context, Context->schema.attribute_names[Att].c_str()) )
 	{
 	    if ( ! LongestAtt ||
-		 strlen(Context->schema.attribute_names[Att]) > strlen(Context->schema.attribute_names[LongestAtt]) )
+		 Context->schema.attribute_names[Att].size() > Context->schema.attribute_names[LongestAtt].size() )
 	    {
 		LongestAtt = Att;
 	    }
 	}
     }
 
-    if ( LongestAtt && ( Context->schema.max_class == 1 || Context->schema.class_thresholds ) &&
-	 ! strcmp(Context->schema.class_names[1], Context->schema.attribute_names[LongestAtt]) )
+    if ( LongestAtt && ( Context->schema.max_class == 1 || Context->schema.thresholded_class() ) &&
+	 Context->schema.own_class_names[1] == Context->schema.attribute_names[LongestAtt] )
     {
 	ErrorContext(Context, BADDEF4, Nil, Nil);
     }
@@ -851,37 +850,92 @@ void DefSemanticsError(c50_context *Context, int Fi, const char *Msg,
 
 
 
-void Dump(c50_context *Context, char OpCode, ContValue F, String S, int Fi)
-/*   ----  */
+namespace {
+
+/*  Add an element to the definition being read.  Att is the operand of
+    OP_ATT, Text that of OP_STR (null for the unknown string), and F that
+    of OP_NUM.  */
+
+void Publish(c50_context *Context, char OpCode, ContValue F, Attribute Att,
+	     std::string *Text, int Fi)
 {
     // A string remains local until its instruction is published successfully.
-    std::unique_ptr<char, decltype(&free)> StringOwner(
-        OpCode == OP_STR ? S : nullptr, &free);
-
     if ( Context->implicit_state->buffer[Fi] == ' ' ) Fi++;
 
-    if ( ! UpdateTStack(Context, OpCode, F, S, Fi) ) return;
+    if ( ! UpdateTStack(Context, OpCode, Att, Fi) ) return;
+
+    auto &Definition = Context->schema.attribute_definitions[Context->schema.max_attribute];
 
     /*  Make sure enough room for this element  */
 
     if ( Context->implicit_state->definition_position >= Context->implicit_state->definition_size-1 )
     {
-	Realloc(Context->schema.attribute_definitions[Context->schema.max_attribute], Context->implicit_state->definition_size += 100, DefElt);
+	Context->implicit_state->definition_size += 100;
+	c50_resize_vector(Context, Definition.elements,
+			  static_cast<size_t>(Context->implicit_state->definition_size));
     }
 
-    DefOp(Context->schema.attribute_definitions[Context->schema.max_attribute][Context->implicit_state->definition_position]) = OpCode;
-    if ( OpCode == OP_ATT || OpCode == OP_STR )
+    DefElt &Element = Definition.elements[Context->implicit_state->definition_position];
+    DefOp(Element) = OpCode;
+    if ( OpCode == OP_ATT )
     {
-	DefSVal(Context->schema.attribute_definitions[Context->schema.max_attribute][Context->implicit_state->definition_position]) = S;
+	DefAVal(Element) = Att;
+    }
+    else
+    if ( OpCode == OP_STR )
+    {
+	if ( Text )
+	{
+	    c50_resize_vector(Context, Definition.strings, Definition.strings.size() + 1);
+	    Definition.strings.back() = std::move(*Text);
+	    DefSVal(Element) = static_cast<int>(Definition.strings.size()) - 1;
+	}
+	else
+	{
+	    DefSVal(Element) = -1;
+	}
     }
     else
     {
-	DefNVal(Context->schema.attribute_definitions[Context->schema.max_attribute][Context->implicit_state->definition_position]) = F;
+	DefNVal(Element) = F;
     }
 
     Context->implicit_state->definition_position++;
-    DefOp(Context->schema.attribute_definitions[Context->schema.max_attribute][Context->implicit_state->definition_position]) = OP_END;
-    StringOwner.release();
+    DefOp(Definition.elements[Context->implicit_state->definition_position]) = OP_END;
+}
+
+}  // namespace
+
+
+
+void Dump(c50_context *Context, char OpCode, ContValue F, int Fi)
+/*   ----  */
+{
+    Publish(Context, OpCode, F, 0, nullptr, Fi);
+}
+
+
+
+void DumpAttribute(c50_context *Context, Attribute Att, int Fi)
+/*   -------------  */
+{
+    Publish(Context, OP_ATT, 0, Att, nullptr, Fi);
+}
+
+
+
+void DumpString(c50_context *Context, std::string Text, int Fi)
+/*   ----------  */
+{
+    Publish(Context, OP_STR, 0, 0, &Text, Fi);
+}
+
+
+
+void DumpUnknownString(c50_context *Context, int Fi)
+/*   -----------------  */
+{
+    Publish(Context, OP_STR, 0, 0, nullptr, Fi);
 }
 
 
@@ -889,17 +943,14 @@ void Dump(c50_context *Context, char OpCode, ContValue F, String S, int Fi)
 void DumpOp(c50_context *Context, char OpCode, int Fi)
 /*   ------  */
 {
-    Dump(Context, OpCode, 0, Nil, Fi);
+    Dump(Context, OpCode, 0, Fi);
 }
 
 
 
-Boolean UpdateTStack(c50_context *Context, char OpCode, ContValue F, String S,
-		     int Fi)
+Boolean UpdateTStack(c50_context *Context, char OpCode, Attribute Att, int Fi)
 /*      ------------  */
 {
-    (void) F;
-
     int Required = 0;
     switch ( OpCode )
     {
@@ -931,7 +982,7 @@ Boolean UpdateTStack(c50_context *Context, char OpCode, ContValue F, String S,
     {
 	case OP_ATT:
 		Context->implicit_state->type_stack[Context->implicit_state->type_stack_position].Type =
-		    ( Continuous((Attribute) (intptr_t) S) ? 'N' : 'S' );
+		    ( Continuous(Att) ? 'N' : 'S' );
 		break;
 
 	case OP_NUM:
@@ -1069,24 +1120,25 @@ XStackElt &StackPush(std::vector<XStackElt> &XStack, int &XSN)
 #define	D2(x)	(DUNA(XSN-1) || DUNA(XSN-2) ? UNKNOWN : (x))
 
 
-AttValue EvaluateDef(c50_context *Context, Definition D, DataRec Case)
+AttValue EvaluateDef(c50_context *Context, const c50_definition &Definition,
+		     DataRec Case)
 /*       -----------  */
 {
     std::vector<XStackElt> XStack;
     XStack.reserve(MaxExpressionDepth);
     int		XSN=0, DN, bv1, bv2;
     double	cv1, cv2, Mult;
-    String	sv1, sv2;
+    const char	*sv1, *sv2;
     Attribute	Att;
     DefElt	DElt;
     AttValue	ReturnVal;
 
     for ( DN = 0 ; ; DN++)
     {
-	switch ( DefOp((DElt = D[DN])) )
+	switch ( DefOp((DElt = Definition.elements[DN])) )
 	{
 	    case OP_ATT:
-		    Att = (Attribute) (intptr_t) DefSVal(DElt);
+		    Att = DefAVal(DElt);
 
 		    if ( Continuous(Att) )
 		    {
@@ -1096,7 +1148,7 @@ AttValue EvaluateDef(c50_context *Context, Definition D, DataRec Case)
 		    {
 			StackPush(XStack, XSN).sval =
 			    ( Unknown(Case, Att) && ! NotApplic(Context, Case, Att) ? 0 :
-			      Context->schema.attribute_value_names[Att][XDVal(Case, Att)] );
+			      Context->schema.value_name(Att, XDVal(Case, Att)) );
 		    }
 		    break;
 
@@ -1105,7 +1157,8 @@ AttValue EvaluateDef(c50_context *Context, Definition D, DataRec Case)
 		    break;
 
 	    case OP_STR:
-		    StackPush(XStack, XSN).sval = DefSVal(DElt);
+		    StackPush(XStack, XSN).sval =
+			( DefSVal(DElt) < 0 ? nullptr : Definition.strings[DefSVal(DElt)].c_str() );
 		    break;
 
 	    case OP_AND:

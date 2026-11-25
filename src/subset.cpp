@@ -59,10 +59,11 @@ void InitialiseBellNumbers(c50_context *Context)
 
     /*  Table of Bell numbers (used for subset test penalties)  */
 
-    Context->splits.bell_numbers = AllocZero(Context->schema.max_discrete_value+1, double *);
+    Context->splits.bell_numbers = c50_make_vector<std::vector<double>>(Context,
+	static_cast<size_t>(Context->schema.max_discrete_value) + 1);
     ForEach(n, 1, Context->schema.max_discrete_value)
     {
-	Context->splits.bell_numbers[n] = AllocZero(n+1, double);
+	Context->splits.bell_numbers[n] = c50_make_vector<double>(Context, static_cast<size_t>(n) + 1);
 	ForEach(k, 1, n)
 	{
 	    Context->splits.bell_numbers[n][k] = ( k == 1 || k == n ? 1 :
@@ -107,7 +108,7 @@ void EvalSubset(c50_context *Context, SplitWorkspace &Workspace, SplitResult &Re
     if ( ! Workspace.ReasonableSubsets )
     {
 	Verbosity(2,
-	    c50_diagnostic_printf(Context->io.output, "\tAtt %s: poor initial split\n", Context->schema.attribute_names[Att]))
+	    c50_diagnostic_printf(Context->io.output, "\tAtt %s: poor initial split\n", Context->schema.attribute_names[Att].c_str()))
 
 	return;
     }
@@ -122,7 +123,7 @@ void EvalSubset(c50_context *Context, SplitWorkspace &Workspace, SplitResult &Re
     PrevInfo = TotalInfo(Workspace.ValFreq, 0, Context->schema.max_attribute_value[Att]) / Cases;
     BestVal  = PrevGain / PrevInfo;
 
-    Verbosity(2, c50_diagnostic_printf(Context->io.output, "\tAtt %s", Context->schema.attribute_names[Att]))
+    Verbosity(2, c50_diagnostic_printf(Context->io.output, "\tAtt %s", Context->schema.attribute_names[Att].c_str()))
     Verbosity(3, PrintDistribution(Context, Att, 0, Context->schema.max_attribute_value[Att], Workspace.Freq,
 				   Workspace.ValFreq, true))
     Verbosity(2,
@@ -577,7 +578,7 @@ void PrintSubset(c50_context *Context, Attribute Att, Set Ss)
 		c50_diagnostic_printf(Context->io.output, ", ");
 	    }
 
-	    c50_diagnostic_printf(Context->io.output, "%s", Context->schema.attribute_value_names[Att][V1]);
+	    c50_diagnostic_printf(Context->io.output, "%s", Context->schema.attribute_value_names[Att][V1].c_str());
 	}
     }
 }
@@ -606,7 +607,7 @@ void SubsetTest(c50_context *Context, Tree Node, Attribute Att)
     ForEach(S, 1, Node->Forks)
     {
 	Node->Subset[S] = Alloc(Bytes, Byte);
-	CopyBits(Bytes, Context->splits.subsets[Att][S], Node->Subset[S]);
+	CopyBits(Bytes, Context->splits.subsets[Att][S].data(), Node->Subset[S]);
     }
 }
 

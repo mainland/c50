@@ -193,6 +193,382 @@ static bool cites(const std::string &text, const char *input)
     return text.find(std::string("`") + input + "'") != std::string::npos;
 }
 
+/* Costs read for one training must not reach the next training on the same
+   context, and a training without costs must not hide the costs of the next
+   one.  Two classes train with case reweighting, three do not. */
+static void costs_follow_each_training()
+{
+    struct problem {
+        const char *label;
+        std::string names;
+        std::string data;
+        std::string costs;
+    };
+    std::string two_data, three_data;
+    for (int i = 0; i < 24; ++i) {
+        two_data += std::to_string(i) + (i < 9 ? ", low\n" : ", high\n");
+        three_data += std::to_string(i) +
+                      (i < 8 ? ", a\n" : i < 16 ? ", b\n" : ", c\n");
+    }
+    const problem problems[] = {
+        {"two classes", "low, high.\nsignal: continuous.\n", two_data,
+         "low, high: 4\n"},
+        {"three classes", "a, b, c.\nsignal: continuous.\n", three_data,
+         "a, b: 3\nc, a: 5\n"},
+    };
+    for (const auto &item : problems)
+        for (auto kind : {c50::model_kind::tree, c50::model_kind::rules}) {
+            c50::context fresh;
+            const auto plain = c50::model::train(fresh, kind, item.names,
+                                                 item.data);
+            const auto costly = c50::model::train(fresh, kind, item.names,
+                                                  item.data, {}, item.costs);
+            require(plain.costs_data().empty() && costly.costs_data() == item.costs,
+                    item.label);
+
+            c50::context reused;
+            const auto first = c50::model::train(reused, kind, item.names,
+                                                 item.data, {}, item.costs);
+            const auto second = c50::model::train(reused, kind, item.names,
+                                                  item.data);
+            const auto third = c50::model::train(reused, kind, item.names,
+                                                 item.data, {}, item.costs);
+            require(second.costs_data().empty() &&
+                        without_stamp(second.serialized_data()) ==
+                            without_stamp(plain.serialized_data()),
+                    "training without costs after training with costs");
+            require(first.costs_data() == item.costs &&
+                        third.costs_data() == item.costs &&
+                        without_stamp(third.serialized_data()) ==
+                            without_stamp(costly.serialized_data()) &&
+                        without_stamp(first.serialized_data()) ==
+                            without_stamp(costly.serialized_data()),
+                    "training with costs after training without costs");
+        }
+}
+
+/* The tables that subset splits and rules need exist only for a training that
+   asks for them.  A context that trains with them and then without, in either
+   order, must give the models of fresh contexts, and so must a context whose
+   split workers share the attributes of a large training. */
+static void split_tables_follow_each_training()
+{
+    const std::string names =
+        "no, yes.\nsize: continuous.\ncolor: a, b, c, d, e, f.\n"
+        "shape: round, flat, tall.\n";
+    std::string data;
+    for (int row = 0; row < 240; ++row)
+        data += std::to_string((row * 7) % 53) + ", " +
+                std::string(1, static_cast<char>('a' + row % 6)) + ", " +
+                (row % 3 == 0 ? "round" : row % 3 == 1 ? "flat" : "tall") +
+                ((row % 6) % 4 == 1 || (row * 7) % 53 > 40 ? ", yes\n" : ", no\n");
+
+    c50::options plain;
+    c50::options subsets;
+    subsets.subset_splits = true;
+    c50::options winnowed = subsets;
+    winnowed.winnow = true;
+    const c50::options settings[] = {plain, subsets, winnowed};
+    for (auto kind : {c50::model_kind::tree, c50::model_kind::rules}) {
+        std::vector<std::string> expected;
+        for (const auto &setting : settings) {
+            c50::context fresh;
+            expected.push_back(without_stamp(
+                c50::model::train(fresh, kind, names, data, setting)
+                    .serialized_data()));
+        }
+        require(expected[0] != expected[1],
+                "subset splits must change the model for this data");
+        const int orders[][3] = {{0, 1, 2}, {2, 1, 0}, {1, 0, 1}, {1, 2, 0}};
+        for (const auto &order : orders) {
+            c50::context reused;
+            for (int index : order) {
+                const auto model =
+                    c50::model::train(reused, kind, names, data, settings[index]);
+                require(without_stamp(model.serialized_data()) == expected[index],
+                        "training after a training with other split options");
+            }
+        }
+    }
+
+    /* Enough cases that the queue of attributes goes to several workers. */
+    const std::string large_names =
+        "no, yes.\nx: continuous.\ny: continuous.\ncolor: a, b, c, d, e.\n";
+    std::string large;
+    for (unsigned row = 0; row < 10100; ++row)
+        large += std::to_string(row % 97) + ", " +
+                 std::to_string((row * 7) % 101) + ", " +
+                 std::string(1, static_cast<char>('a' + row % 5)) + ", " +
+                 (((row % 97) + (row % 5)) % 3 ? "no\n" : "yes\n");
+    for (auto kind : {c50::model_kind::tree, c50::model_kind::rules}) {
+        c50::context serial;
+        const auto reference = without_stamp(
+            c50::model::train(serial, kind, large_names, large, subsets)
+                .serialized_data());
+        c50::context workers;
+        workers.split_workers(4);
+        for (int pass = 0; pass < 2; ++pass)
+            require(without_stamp(c50::model::train(workers, kind, large_names,
+                                                    large, subsets)
+                                      .serialized_data()) == reference,
+                    "split workers must reproduce the serial model");
+    }
+}
+
+/* The class index that model predicts for each case of data. */
+static std::vector<unsigned> predicted_classes(c50::context &context,
+                                               const c50::model &model,
+                                               const std::string &data)
+{
+    std::vector<unsigned> classes;
+    const auto result = model.predict(context, data);
+    for (std::size_t row = 0; row < result.size(); ++row)
+        classes.push_back(result.class_index(row));
+    return classes;
+}
+
+/* The classifiers of one training must not reach the next on the same context.
+   A tree, a ruleset, boosted ensembles of both, and winnowed ones train in
+   turn, and models load and predict between the trainings, each of which
+   must give what a fresh context gives. */
+static void classifiers_follow_each_training()
+{
+    const std::string names =
+        "no, yes.\nsize: continuous.\ncolor: a, b, c, d, e, f.\n"
+        "shape: round, flat, tall.\n";
+    /* Every eleventh case has the other class, so that no tree fits and
+       boosting has errors to weight. */
+    std::string data;
+    for (int row = 0; row < 240; ++row)
+        data += std::to_string((row * 7) % 53) + ", " +
+                std::string(1, static_cast<char>('a' + row % 6)) + ", " +
+                (row % 3 == 0 ? "round" : row % 3 == 1 ? "flat" : "tall") +
+                (((row % 6) % 4 == 1 || (row * 7) % 53 > 40) != (row % 11 == 0)
+                     ? ", yes\n" : ", no\n");
+
+    c50::options plain;
+    c50::options boosted;
+    boosted.trials = 4;
+    c50::options winnowed;
+    winnowed.winnow = true;
+    c50::options both = boosted;
+    both.winnow = true;
+    const c50::options settings[] = {plain, boosted, winnowed, both};
+
+    struct reference
+    {
+        std::string text;
+        std::vector<unsigned> classes;
+    };
+
+    for (auto kind : {c50::model_kind::tree, c50::model_kind::rules}) {
+        std::vector<reference> expected;
+        for (const auto &setting : settings) {
+            c50::context fresh;
+            const auto model = c50::model::train(fresh, kind, names, data, setting);
+            expected.push_back({without_stamp(model.serialized_data()),
+                                predicted_classes(fresh, model, data)});
+        }
+        require(expected[0].text != expected[1].text,
+                "boosting must change the model for this data");
+        const int orders[][5] = {{0, 1, 2, 3, 0}, {3, 2, 1, 0, 3}, {1, 3, 1, 0, 2}};
+        for (const auto &order : orders) {
+            c50::context reused;
+            for (int index : order) {
+                const auto model =
+                    c50::model::train(reused, kind, names, data, settings[index]);
+                require(without_stamp(model.serialized_data()) == expected[index].text,
+                        "training after a training with other classifiers");
+                require(predicted_classes(reused, model, data) == expected[index].classes,
+                        "predictions after a training with other classifiers");
+
+                /* Loading a model on the context that just trained leaves
+                   the classifier of the next training untouched. */
+                const auto loaded = c50::model::load(reused, kind, names,
+                                                     model.serialized_data());
+                require(predicted_classes(reused, loaded, data) == expected[index].classes,
+                        "loading a model after a training");
+            }
+        }
+    }
+}
+
+/* The data that rule construction and selection hold lives for one training.
+   A noisy problem grows enough candidate rules to outgrow the first capacity
+   of the rule arrays. Rulesets that train with boosting, costs, subsets, and
+   winnowing, in several orders on one context, must give the models and
+   predictions of fresh contexts. */
+static void rule_selection_follows_each_training()
+{
+    const std::string names =
+        "a, b, c.\nx: continuous.\ny: continuous.\n"
+        "color: red, green, blue, cyan, pink, gray, gold.\n"
+        "shape: round, flat, tall, long.\n";
+    std::string data;
+    unsigned state = 12345;
+    const char *const colors[] = {"red", "green", "blue", "cyan", "pink",
+                                  "gray", "gold"};
+    const char *const shapes[] = {"round", "flat", "tall", "long"};
+    for (int row = 0; row < 500; ++row) {
+        state = state * 1103515245u + 12345u;
+        const unsigned bits = state >> 8;
+        const int x = bits % 97;
+        const int y = (bits >> 7) % 89;
+        const int color = (bits >> 14) % 7;
+        const int shape = (bits >> 17) % 4;
+        const unsigned noise = (bits >> 20) % 5;
+        const unsigned label = (x / 25 + color + (y > 40) + noise) % 3;
+        data += std::to_string(x) + ", " + std::to_string(y) + ", " +
+                colors[color] + ", " + shapes[shape] + ", " +
+                std::string(1, static_cast<char>('a' + label)) + "\n";
+    }
+    const std::string costs = "a, b: 3\nc, a: 5\n";
+
+    c50::options plain;
+    c50::options boosted;
+    boosted.trials = 3;
+    c50::options subsets;
+    subsets.subset_splits = true;
+    c50::options winnowed;
+    winnowed.winnow = true;
+    winnowed.trials = 2;
+    const c50::options settings[] = {plain, boosted, subsets, winnowed};
+
+    struct reference
+    {
+        std::string text;
+        std::vector<unsigned> classes;
+    };
+    for (const std::string_view cost_text : {std::string_view(), std::string_view(costs)}) {
+        std::vector<reference> expected;
+        for (const auto &setting : settings) {
+            c50::context fresh;
+            const auto model = c50::model::train(
+                fresh, c50::model_kind::rules, names, data, setting, cost_text);
+            expected.push_back({without_stamp(model.serialized_data()),
+                                predicted_classes(fresh, model, data)});
+        }
+        const int orders[][5] = {{0, 1, 2, 3, 0}, {3, 2, 1, 0, 3}, {1, 1, 2, 0, 3}};
+        for (const auto &order : orders) {
+            c50::context reused;
+            for (int index : order) {
+                const auto model = c50::model::train(
+                    reused, c50::model_kind::rules, names, data,
+                    settings[index], cost_text);
+                require(without_stamp(model.serialized_data()) == expected[index].text,
+                        "rules after a training with other settings");
+                require(predicted_classes(reused, model, data) == expected[index].classes,
+                        "predictions after a training with other settings");
+            }
+        }
+    }
+}
+
+/* What a model predicts for data: for each case, the class, the confidence,
+   and the score of every class. */
+static std::vector<double> prediction_values(const c50::predictions &result)
+{
+    std::vector<double> values;
+    for (std::size_t row = 0; row < result.size(); ++row) {
+        values.push_back(static_cast<double>(result.class_index(row)));
+        values.push_back(result.confidence(row));
+        for (std::size_t index = 0; index < result.class_count(); ++index)
+            values.push_back(result.score(row, index));
+    }
+    return values;
+}
+
+/* The scores, votes, and active rules of one prediction must not reach the
+   next on the same context, whatever model that is.  Problems of two and
+   four classes, each with a tree, a ruleset, and boosted ensembles of both,
+   train, load, and predict in turn on one context, through the model, a
+   loaded copy, and a prepared predictor, and each must give what a fresh
+   context gives. */
+static void prediction_state_follows_each_model()
+{
+    struct problem {
+        std::string names;
+        std::string data;
+        int classes;
+    };
+    std::string two, four;
+    for (int row = 0; row < 200; ++row) {
+        const int size = (row * 7) % 53;
+        const int color = row % 6;
+        two += std::to_string(size) + ", " + std::string(1, 'a' + color) +
+               (((color % 4 == 1 || size > 40) != (row % 11 == 0)) ? ", yes\n"
+                                                                    : ", no\n");
+        const int label = (size / 14 + (row % 13 == 0 ? 1 : 0)) % 4;
+        four += std::to_string(size) + ", " + std::string(1, 'a' + color) +
+                ", " + std::string(1, 'w' + label) + "\n";
+    }
+    const problem problems[] = {
+        {"no, yes.\nsize: continuous.\ncolor: a, b, c, d, e, f.\n", two, 2},
+        {"w, x, y, z.\nsize: continuous.\ncolor: a, b, c, d, e, f.\n", four, 4},
+    };
+    c50::options plain;
+    c50::options boosted;
+    boosted.trials = 4;
+    const c50::options settings[] = {plain, boosted};
+
+    struct item {
+        const problem *shape;
+        c50::model_kind kind;
+        const c50::options *setting;
+        std::vector<double> expected;
+        c50::model model;
+    };
+    std::vector<item> items;
+    for (const auto &shape : problems)
+        for (auto kind : {c50::model_kind::tree, c50::model_kind::rules})
+            for (const auto &setting : settings) {
+                c50::context fresh;
+                auto model = c50::model::train(fresh, kind, shape.names,
+                                               shape.data, setting);
+                auto expected = prediction_values(model.predict(fresh, shape.data));
+                require(expected.size() ==
+                            200 * (2 + static_cast<std::size_t>(shape.classes)),
+                        "prediction size");
+                items.push_back({&shape, kind, &setting, std::move(expected),
+                                 std::move(model)});
+            }
+
+    const std::size_t count = items.size();
+    for (std::size_t start = 0; start < count; ++start) {
+        c50::context reused;
+        /* Visit every model, beginning at start and stepping by a stride
+           that is coprime to the count, so that neighbors differ. */
+        for (std::size_t step = 0; step < count; ++step) {
+            const auto &entry = items[(start + 3 * step) % count];
+            const auto &shape = *entry.shape;
+
+            const auto direct = entry.model.predict(reused, shape.data);
+            require(prediction_values(direct) == entry.expected,
+                    "prediction after a prediction with another model");
+
+            const auto trained = c50::model::train(reused, entry.kind,
+                                                   shape.names, shape.data,
+                                                   *entry.setting);
+            require(prediction_values(trained.predict(reused, shape.data)) ==
+                        entry.expected,
+                    "prediction after a training");
+
+            const auto loaded = c50::model::load(reused, entry.kind,
+                                                 shape.names,
+                                                 entry.model.serialized_data());
+            require(prediction_values(loaded.predict(reused, shape.data)) ==
+                        entry.expected,
+                    "prediction of a loaded model");
+
+            auto predictor = entry.model.prepare_predictor();
+            for (int batch = 0; batch < 2; ++batch)
+                require(prediction_values(predictor.predict(shape.data)) ==
+                            entry.expected,
+                        "prediction of a prepared predictor");
+        }
+    }
+}
+
 /* A diagnostic names the input being read, whatever the context did before. */
 static void diagnostics_name_their_input()
 {
@@ -283,6 +659,11 @@ int main()
     failures += run("stale timestamp base", stale_timestamp_base);
     failures += run("prepared predictor", prepared_predictor_keeps_base);
     failures += run("unused costs", unused_costs);
+    failures += run("costs per training", costs_follow_each_training);
+    failures += run("split tables per training", split_tables_follow_each_training);
+    failures += run("classifiers per training", classifiers_follow_each_training);
+    failures += run("rule selection per training", rule_selection_follows_each_training);
+    failures += run("prediction state per model", prediction_state_follows_each_model);
     failures += run("diagnostics", diagnostics_name_their_input);
     failures += run("dense range", dense_range_message);
 #ifdef C50_FIXED_CLOCK

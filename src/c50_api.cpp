@@ -26,22 +26,6 @@ c50::exception::exception(error_code code, const std::string &message)
     : std::runtime_error(message), code_(code) {}
 c50::error_code c50::exception::code() const noexcept { return code_; }
 
-c50::detail::context_state::~context_state()
-{
-    /* Each operation cleans up after itself, which leaves this a no-op. An
-     * operation that stopped before its cleanup could run, or whose cleanup
-     * failed, leaves its allocations for this call. A destructor must not
-     * throw, so a failure here ends the release and leaks what remains. */
-    try {
-        Cleanup(this);
-    } catch (...) {
-    }
-    c50_clear_prediction_state(this);
-    free(active_rules);
-    free(ignored_values);
-    free(property_value);
-}
-
 namespace c50::core {
 
 std::unique_ptr<c50_context> c50_make_context()
@@ -54,14 +38,11 @@ std::unique_ptr<c50_context> c50_make_context()
     snprintf(context->schema.other_attribute_value_name,
              sizeof(context->schema.other_attribute_value_name),
              "%s", "<other>");
-    context->cases.max_case = -1;
-    context->costs.unit_weights = 1;
     context->options.trials = 1;
     context->options.folds = 10;
     context->options.global_pruning = 1;
     context->options.minimum_cases = 2;
     context->options.confidence_factor = 0.25f;
-    context->splits.sample_fraction = 1;
     context->io.file_stem = "undefined";
     context->io.option_index = 1;
     return context;
@@ -86,14 +67,10 @@ namespace c50::core {
 
 void c50_clear_prediction_state(c50_context *context)
 {
-    free(context->class_sum);
-    free(context->votes);
-    free(context->trial_predictions);
-    free(context->most_specific_rules);
-    context->class_sum = nullptr;
-    context->votes = nullptr;
-    context->trial_predictions = nullptr;
-    context->most_specific_rules = nullptr;
+    c50_release_vector(context->class_sum);
+    c50_release_vector(context->votes);
+    c50_release_vector(context->trial_predictions);
+    c50_release_vector(context->most_specific_rules);
 }
 
 void c50_record_error(c50_context *context, c50::error_code code,

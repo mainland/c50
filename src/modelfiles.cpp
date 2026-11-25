@@ -109,7 +109,7 @@ static double LargestFloatNumber()
 
 static void ValidateNumber(c50_context *Context, int Property)
 {
-    const char *value = Context->property_value + 1;
+    const char *value = Context->property_value.data() + 1;
     char *end;
     double low = 0, high = LargestFloatNumber();
     bool integer = false;
@@ -248,7 +248,7 @@ void WriteFilePrefix(c50_context *Context, const char *Extension)
 	    month / 10, month % 10,
 	    now.tm_mday / 10, now.tm_mday % 10);
 
-    if ( Context->costs.matrix )
+    if ( Context->costs.has_costs() )
     {
 	ModelPrintf(Context, "costs=\"1\"\n");
     }
@@ -282,12 +282,12 @@ void SaveDiscreteNames(c50_context *Context)
     {
 	if ( ! StatBit(Att, DISCRETE) || Context->schema.max_attribute_value[Att] < 2 ) continue;
 
-	AsciiOut(Context, "att=", Context->schema.attribute_names[Att]);
-	AsciiOut(Context, " elts=", Context->schema.attribute_value_names[Att][2]); 	/* skip N/A */
+	AsciiOut(Context, "att=", Context->schema.attribute_names[Att].c_str());
+	AsciiOut(Context, " elts=", Context->schema.attribute_value_names[Att][2].c_str()); 	/* skip N/A */
 
 	ForEach(v, 3, Context->schema.max_attribute_value[Att])
 	{
-	    AsciiOut(Context, ",", Context->schema.attribute_value_names[Att][v]);
+	    AsciiOut(Context, ",", Context->schema.attribute_value_names[Att][v].c_str());
 	}
 	ModelPrintf(Context, "\n");
     }
@@ -320,7 +320,7 @@ void OutTree(c50_context *Context, Tree T)
     Boolean	First;
 
     ModelPrintf(Context, "type=\"%d\"", T->NodeType);
-    AsciiOut(Context, " class=", Context->schema.class_names[T->Leaf]);
+    AsciiOut(Context, " class=", Context->schema.class_name(T->Leaf));
     if ( T->Cases > 0 )
     {
 	ModelPrintf(Context, " freq=\"%g", T->ClassDist[1]);
@@ -333,7 +333,7 @@ void OutTree(c50_context *Context, Tree T)
 
     if ( T->NodeType )
     {
-	AsciiOut(Context, " att=", Context->schema.attribute_names[T->Tested]);
+	AsciiOut(Context, " att=", Context->schema.attribute_names[T->Tested].c_str());
 	ModelPrintf(Context, " forks=\"%d\"", T->Forks);
 
 	switch ( T->NodeType )
@@ -360,12 +360,12 @@ void OutTree(c50_context *Context, Tree T)
 			{
 			    if ( First )
 			    {
-				AsciiOut(Context, " elts=", Context->schema.attribute_value_names[T->Tested][vv]);
+				AsciiOut(Context, " elts=", Context->schema.attribute_value_names[T->Tested][vv].c_str());
 				First = false;
 			    }
 			    else
 			    {
-				AsciiOut(Context, ",", Context->schema.attribute_value_names[T->Tested][vv]);
+				AsciiOut(Context, ",", Context->schema.attribute_value_names[T->Tested][vv].c_str());
 			    }
 			}
 		    }
@@ -409,7 +409,7 @@ void SaveRules(c50_context *Context, CRuleSet RS, const char *Extension)
     CheckFile(Context, Extension);
 
     ModelPrintf(Context, "rules=\"%d\"", RS->SNRules);
-    AsciiOut(Context, " default=", Context->schema.class_names[RS->SDefault]);
+    AsciiOut(Context, " default=", Context->schema.class_name(RS->SDefault));
     ModelPrintf(Context, "\n");
 
     ForEach(ri, 1, RS->SNRules)
@@ -418,7 +418,7 @@ void SaveRules(c50_context *Context, CRuleSet RS, const char *Extension)
 	ModelPrintf(Context, "conds=\"%d\" cover=\"%g\" ok=\"%g\" lift=\"%g\"",
 		     R->Size, R->Cover, R->Correct,
 		     (R->Correct + 1) / ((R->Cover + 2) * R->Prior));
-	AsciiOut(Context, " class=", Context->schema.class_names[R->Rhs]);
+	AsciiOut(Context, " class=", Context->schema.class_name(R->Rhs));
 	ModelPrintf(Context, "\n");
 
 	ForEach(d, 1, R->Size)
@@ -426,12 +426,12 @@ void SaveRules(c50_context *Context, CRuleSet RS, const char *Extension)
 	    C = R->Lhs[d];
 
 	    ModelPrintf(Context, "type=\"%d\"", C->NodeType);
-	    AsciiOut(Context, " att=", Context->schema.attribute_names[C->Tested]);
+	    AsciiOut(Context, " att=", Context->schema.attribute_names[C->Tested].c_str());
 
 	    switch ( C->NodeType )
 	    {
 		case BrDiscr:
-		    AsciiOut(Context, " val=", Context->schema.attribute_value_names[C->Tested][C->TestValue]);
+		    AsciiOut(Context, " val=", Context->schema.attribute_value_names[C->Tested][C->TestValue].c_str());
 		    break;
 
 		case BrThresh:
@@ -455,12 +455,12 @@ void SaveRules(c50_context *Context, CRuleSet RS, const char *Extension)
 			{
 			    if ( First )
 			    {
-				AsciiOut(Context, " elts=", Context->schema.attribute_value_names[C->Tested][v]);
+				AsciiOut(Context, " elts=", Context->schema.attribute_value_names[C->Tested][v].c_str());
 				First = false;
 			    }
 			    else
 			    {
-				AsciiOut(Context, ",", Context->schema.attribute_value_names[C->Tested][v]);
+				AsciiOut(Context, ",", Context->schema.attribute_value_names[C->Tested][v].c_str());
 			    }
 			}
 		    }
@@ -521,8 +521,8 @@ static void ReadHeaderFrom(c50_context *Context, c50_input *Input,
 	    case IDP:
 		/*  Recover year run and set base date for timestamps  */
 
-		if ( strlen(Context->property_value) >= 11 &&
-                     sscanf(Context->property_value + strlen(Context->property_value) - 11,
+		if ( strlen(Context->property_value.data()) >= 11 &&
+                     sscanf(Context->property_value.data() + strlen(Context->property_value.data()) - 11,
 			    "%d-%d-%d\"", &Year, &Month, &Day) == 3 )
 		{
 		    SetTSBase(Context, Year);
@@ -542,7 +542,7 @@ static void ReadHeaderFrom(c50_context *Context, c50_input *Input,
 			missing costs, so that a model never loads and then
 			fails every use  */
 
-		    if ( ! Context->costs.matrix )
+		    if ( ! Context->costs.has_costs() )
 		    {
 			c50_record_error(Context, c50::error_code::invalid_argument,
 					 "the model requires costs, but the costs text defines none");
@@ -560,15 +560,15 @@ static void ReadHeaderFrom(c50_context *Context, c50_input *Input,
 		}
 		break;
 	    case SAMPLEP:
-		sscanf(Context->property_value, "\"%f\"", &Context->options.sample_fraction);
+		sscanf(Context->property_value.data(), "\"%f\"", &Context->options.sample_fraction);
 		break;
 
 	    case INITP:
-		sscanf(Context->property_value, "\"%d\"", &Context->io.random_initial_seed);
+		sscanf(Context->property_value.data(), "\"%d\"", &Context->io.random_initial_seed);
 		break;
 
 	    case ATTP:
-		Unquoted = RemoveQuotes(Context->property_value);
+		Unquoted = RemoveQuotes(Context->property_value.data());
 		Att = Which(Unquoted, Context->schema.attribute_names, 1, Context->schema.max_attribute);
 		if ( ! Att || Exclude(Att) )
 		{
@@ -581,15 +581,15 @@ static void ReadHeaderFrom(c50_context *Context, c50_input *Input,
                     Context->schema.max_attribute_value[Att] != 1)
                     Error(Context, MODELFILE, "invalid dynamic attribute dictionary", "");
 
-		for ( p = Context->property_value ; *p ; )
+		for ( p = Context->property_value.data() ; *p ; )
 		{
 		    p = RemoveQuotes(p);
                     if (Context->schema.max_attribute_value[Att] >=
-                        reinterpret_cast<intptr_t>(Context->schema.attribute_value_names[Att][0]))
+                        Context->schema.dynamic_value_bound[Att])
                         Error(Context, MODELFILE, "too many dynamic attribute values", p);
 		    v = Context->schema.max_attribute_value[Att] + 1;
 		    EnsureDynamicValueSpace(Context, Att, v);
-		    Context->schema.attribute_value_names[Att][v] = Pstrdup(Context, p);
+		    Context->schema.attribute_value_names[Att][v] = c50_make_string(Context, p);
 		    Context->schema.max_attribute_value[Att] = v;
 
 		    for ( p += strlen(p) ; *p != '"' ; p++ )
@@ -598,12 +598,12 @@ static void ReadHeaderFrom(c50_context *Context, c50_input *Input,
 		    if ( *p == ',' ) p++;
 		}
 		Context->schema.attribute_value_names[Att][Context->schema.max_attribute_value[Att]+1] =
-		    Context->schema.other_attribute_value_name;
+		    c50_make_string(Context, Context->schema.other_attribute_value_name);
 		Context->schema.max_discrete_value = Max(Context->schema.max_discrete_value, Context->schema.max_attribute_value[Att]+1);
 		break;
 
 	    case ENTRIESP:
-		sscanf(Context->property_value, "\"%d\"", &Context->options.trials);
+		sscanf(Context->property_value.data(), "\"%d\"", &Context->options.trials);
 		Context->model_entry = 0;
 		return;
             default:
@@ -626,9 +626,10 @@ void ReadHeaderMemory(c50_context *Context, c50_input *Input,
 Tree InTree(c50_context *Context, c50_input *Input)
 /*   ------  */
 {
-    Tree T=Nil;
+    c50_tree_slot Read;
 
-    return InTreeAt(Context, Input, &T);
+    if ( ! InTreeAt(Context, Input, Read.get()) ) return Nil;
+    return Read.take().release();
 }
 
 
@@ -675,17 +676,17 @@ static Tree InTreeAtDepth(c50_context *Context, c50_input *Input, Tree *Slot,
 		return Nil;
 
 	    case TYPEP:
-		sscanf(Context->property_value, "\"%d\"", &X); T->NodeType = X;
+		sscanf(Context->property_value.data(), "\"%d\"", &X); T->NodeType = X;
 		break;
 
 	    case CLASSP:
-		Unquoted = RemoveQuotes(Context->property_value);
-		T->Leaf = Which(Unquoted, Context->schema.class_names, 1, Context->schema.max_class);
+		Unquoted = RemoveQuotes(Context->property_value.data());
+		T->Leaf = Context->schema.find_class(Unquoted);
 		if ( ! T->Leaf ) Error(Context, MODELFILE, E_MFCLASS, Unquoted);
 		break;
 
 	    case ATTP:
-		Unquoted = RemoveQuotes(Context->property_value);
+		Unquoted = RemoveQuotes(Context->property_value.data());
 		T->Tested = Which(Unquoted, Context->schema.attribute_names, 1, Context->schema.max_attribute);
 		if ( ! T->Tested || Exclude(T->Tested) )
 		{
@@ -694,29 +695,29 @@ static Tree InTreeAtDepth(c50_context *Context, c50_input *Input, Tree *Slot,
 		break;
 
 	    case CUTP:
-		sscanf(Context->property_value, "\"%lf\"", &XD);	T->Cut = XD;
+		sscanf(Context->property_value.data(), "\"%lf\"", &XD);	T->Cut = XD;
 		T->Lower = T->Mid = T->Upper = T->Cut;
 		break;
 
 	    case LOWP:
-		sscanf(Context->property_value, "\"%lf\"", &XD);	T->Lower = XD;
+		sscanf(Context->property_value.data(), "\"%lf\"", &XD);	T->Lower = XD;
 		break;
 
 	    case MIDP:
-		sscanf(Context->property_value, "\"%lf\"", &XD);	T->Mid = XD;
+		sscanf(Context->property_value.data(), "\"%lf\"", &XD);	T->Mid = XD;
 		break;
 
 	    case HIGHP:
-		sscanf(Context->property_value, "\"%lf\"", &XD);	T->Upper = XD;
+		sscanf(Context->property_value.data(), "\"%lf\"", &XD);	T->Upper = XD;
 		break;
 
 	    case FORKSP:
-		sscanf(Context->property_value, "\"%d\"", &T->Forks);
+		sscanf(Context->property_value.data(), "\"%d\"", &T->Forks);
 		break;
 
 	    case FREQP:
 		T->ClassDist = Alloc(Context->schema.max_class+1, CaseCount);
-                p = Context->property_value + 1;
+                p = Context->property_value.data() + 1;
                 ForEach(c, 1, Context->schema.max_class)
                 {
                     char *end;
@@ -810,12 +811,12 @@ CRuleSet InRulesAt(c50_context *Context, c50_input *Input, CRuleSet *Slot)
 		return Nil;
 
 	    case RULESP:
-		sscanf(Context->property_value, "\"%d\"", &RuleCount);
+		sscanf(Context->property_value.data(), "\"%d\"", &RuleCount);
 		break;
 
 	    case DEFAULTP:
-		Unquoted = RemoveQuotes(Context->property_value);
-		RS->SDefault = Which(Unquoted, Context->schema.class_names, 1, Context->schema.max_class);
+		Unquoted = RemoveQuotes(Context->property_value.data());
+		RS->SDefault = Context->schema.find_class(Unquoted);
 		if ( ! RS->SDefault ) Error(Context, MODELFILE, E_MFCLASS, Unquoted);
 		break;
 	}
@@ -879,24 +880,24 @@ CRule InRuleAt(c50_context *Context, c50_input *Input, CRule *Slot)
 		return Nil;
 
 	    case CONDSP:
-		sscanf(Context->property_value, "\"%d\"", &ConditionCount);
+		sscanf(Context->property_value.data(), "\"%d\"", &ConditionCount);
 		break;
 
 	    case COVERP:
-		sscanf(Context->property_value, "\"%f\"", &R->Cover);
+		sscanf(Context->property_value.data(), "\"%f\"", &R->Cover);
 		break;
 
 	    case OKP:
-		sscanf(Context->property_value, "\"%f\"", &R->Correct);
+		sscanf(Context->property_value.data(), "\"%f\"", &R->Correct);
 		break;
 
 	    case LIFTP:
-		sscanf(Context->property_value, "\"%f\"", &Lift);
+		sscanf(Context->property_value.data(), "\"%f\"", &Lift);
 		break;
 
 	    case CLASSP:
-		Unquoted = RemoveQuotes(Context->property_value);
-		R->Rhs = Which(Unquoted, Context->schema.class_names, 1, Context->schema.max_class);
+		Unquoted = RemoveQuotes(Context->property_value.data());
+		R->Rhs = Context->schema.find_class(Unquoted);
 		if ( ! R->Rhs ) Error(Context, MODELFILE, E_MFCLASS, Unquoted);
 		break;
 	}
@@ -961,11 +962,11 @@ Condition InConditionAt(c50_context *Context, c50_input *Input,
 		return Nil;
 
 	    case TYPEP:
-		sscanf(Context->property_value, "\"%d\"", &X); C->NodeType = X;
+		sscanf(Context->property_value.data(), "\"%d\"", &X); C->NodeType = X;
 		break;
 
 	    case ATTP:
-		Unquoted = RemoveQuotes(Context->property_value);
+		Unquoted = RemoveQuotes(Context->property_value.data());
 		C->Tested = Which(Unquoted, Context->schema.attribute_names, 1, Context->schema.max_attribute);
 		if ( ! C->Tested || Exclude(C->Tested) )
 		{
@@ -974,12 +975,12 @@ Condition InConditionAt(c50_context *Context, c50_input *Input,
 		break;
 
 	    case CUTP:
-		sscanf(Context->property_value, "\"%lf\"", &XD);	C->Cut = XD;
+		sscanf(Context->property_value.data(), "\"%lf\"", &XD);	C->Cut = XD;
 		break;
 
 	    case RESULTP:
-                if (strcmp(Context->property_value, "\"<\"") &&
-                    strcmp(Context->property_value, "\">\""))
+                if (strcmp(Context->property_value.data(), "\"<\"") &&
+                    strcmp(Context->property_value.data(), "\">\""))
                     Error(Context, MODELFILE, "invalid threshold outcome", "");
 		C->TestValue = ( Context->property_value[1] == '<' ? 2 : 3 );
 		break;
@@ -989,13 +990,13 @@ Condition InConditionAt(c50_context *Context, c50_input *Input,
                     Error(Context, MODELFILE, "condition value precedes attribute", "");
 		if ( Continuous(C->Tested) )
 		{
-                    if (strcmp(Context->property_value, "\"N/A\""))
+                    if (strcmp(Context->property_value.data(), "\"N/A\""))
                         Error(Context, MODELFILE, "invalid not-applicable value", "");
 		    C->TestValue = 1;
 		}
 		else
 		{
-		    Unquoted = RemoveQuotes(Context->property_value);
+		    Unquoted = RemoveQuotes(Context->property_value.data());
 		    C->TestValue = Which(Unquoted,
 					 Context->schema.attribute_value_names[C->Tested],
 					 1, Context->schema.max_attribute_value[C->Tested]);
@@ -1051,11 +1052,11 @@ int ReadProp(c50_context *Context, c50_input *Input, char *Delim)
     char	*p;
     Boolean	Quote=false;
 
-    if ( ! Context->property_value )
+    if ( Context->property_value.empty() )
     {
 	Context->property_value_size = 10000;
-	Context->property_value =
-	    Alloc(Context->property_value_size + 3, char);
+	Context->property_value = c50_make_vector<char>(
+	    Context, (size_t) Context->property_value_size + 3);
     }
 
     Context->property_name.clear();
@@ -1071,7 +1072,7 @@ int ReadProp(c50_context *Context, c50_input *Input, char *Delim)
 	Context->property_name.push_back(static_cast<char>(c));
     }
 
-    for ( p = Context->property_value ;
+    for ( p = Context->property_value.data() ;
 	  ((c = c50_input_getc(Input)) != ' ' && c != '\n') || Quote ; )
     {
 	if ( c == EOF )
@@ -1082,14 +1083,15 @@ int ReadProp(c50_context *Context, c50_input *Input, char *Delim)
 	    return 0;
 	}
 
-	if ( p - Context->property_value >= INT_MAX - 10003 )
+	if ( p - Context->property_value.data() >= INT_MAX - 10003 )
             throw std::bad_alloc();
-	if ( (i = p - Context->property_value) >= Context->property_value_size )
+	if ( (i = p - Context->property_value.data()) >= Context->property_value_size )
 	{
             const int capacity = Context->property_value_size + 10000;
-            Realloc(Context->property_value, capacity + 3, char);
+            c50_resize_vector(Context, Context->property_value,
+                              (size_t) capacity + 3);
             Context->property_value_size = capacity;
-	    p = Context->property_value + i;
+	    p = Context->property_value.data() + i;
 	}
 
 	*p++ = c;
@@ -1113,7 +1115,7 @@ int ReadProp(c50_context *Context, c50_input *Input, char *Delim)
 
     // All scalar properties are quoted. Only elts permits a quoted list.
     // Validate before the legacy unquoting helpers modify this buffer.
-    for (const char *value = Context->property_value; ; )
+    for (const char *value = Context->property_value.data(); ; )
     {
         if (*value++ != '"')
             Error(Context, MODELFILE, "expected quoted property", Context->property_name.c_str());
@@ -1167,7 +1169,7 @@ Set MakeSubset(c50_context *Context, Attribute Att)
     S = AllocZero(Bytes, Byte);
     std::unique_ptr<Byte, decltype(&free)> owner(S, &free);
 
-    for ( p = Context->property_value ; *p ; )
+    for ( p = Context->property_value.data() ; *p ; )
     {
 	p = RemoveQuotes(p);
 	b = Which(p, Context->schema.attribute_value_names[Att], 1, Context->schema.max_attribute_value[Att]);

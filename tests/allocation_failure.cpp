@@ -1,6 +1,7 @@
 /* Copyright 2026 Geoffrey Mainland. */
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include <c50/c50.hpp>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -15,19 +16,14 @@
    program state. When it inlines the library's allocations into a test, it may
    move or drop the stores that arm a failure. Volatile control state keeps the
    wrapper's reads and the test's writes visible. */
-static volatile std::size_t fail_at, calls;
+static volatile std::size_t fail_at;
+static std::atomic<std::size_t> calls;
 static volatile bool armed;
 extern "C" void *__real_calloc(std::size_t, std::size_t);
 extern "C" void *__real_malloc(std::size_t);
 extern "C" void *__real_realloc(void *, std::size_t);
 extern "C" char *__real_strdup(const char *);
-static bool fail()
-{
-    if (!armed) return false;
-    const std::size_t count = calls + 1;
-    calls = count;
-    return count == fail_at;
-}
+static bool fail() { return armed && ++calls == fail_at; }
 extern "C" void *__wrap_calloc(std::size_t n, std::size_t size)
 { return fail() ? nullptr : __real_calloc(n, size); }
 extern "C" void *__wrap_malloc(std::size_t size)
@@ -60,7 +56,7 @@ template<class F> static void exercise(const char *label, c50::context &context,
     armed = true;
     operation();
     armed = false;
-    const auto total = calls;
+    const auto total = calls.load();
     for (std::size_t index = 1; index <= total; ++index) {
         context = c50::context();
         calls = 0;
@@ -88,7 +84,7 @@ static void exercise_predictor(const c50::model &model, const std::string &cases
     armed = true;
     predictor.predict(cases);
     armed = false;
-    const auto total = calls;
+    const auto total = calls.load();
     for (std::size_t index = 1; index <= total; ++index) {
         predictor = model.prepare_predictor();
         predictor.predict(cases);
@@ -194,6 +190,20 @@ int main(int argc, char **argv)
         exercise("dense attribute usage", context, [&] {
             dense_model.attribute_usage(context, dense);
         });
+        // More cases than one record array step and one block hold, so that
+        // failures fall while the records grow and while a block is added.
+        std::string many_cases;
+        for (unsigned row = 0; row < 8300; ++row)
+            many_cases += row % 2 ? "1, yes\n" : "0, no\n";
+        auto many_model = c50::model::load(context, c50::model_kind::tree, names, tree);
+        exercise("read many cases", context, [&] { many_model.predict(context, many_cases); });
+        // Labels fill more than one step of the ignored-value text.
+        const std::string label_names = "no, yes.\nid: label.\nx: continuous.\n";
+        std::string labelled_cases;
+        for (unsigned row = 0; row < 4000; ++row)
+            labelled_cases += "case" + std::to_string(row) + ", 1, yes\n";
+        auto label_model = c50::model::load(context, c50::model_kind::tree, label_names, tree);
+        exercise("read labels", context, [&] { label_model.predict(context, labelled_cases); });
         exercise("inspect tree", context, [&] { dense_model.inspect(context); });
         exercise("implicit boolean", context, [&] {
             c50::model::train(context, c50::model_kind::tree,
@@ -245,6 +255,127 @@ int main(int argc, char **argv)
                 "y: 1, 2.\ny: continuous.\nx: continuous.\n",
                 "entries=\"1\"\ntype=\"0\" class=\"y <= 1\" freq=\"1,0,0\"\n");
         });
+        const std::string class_attribute_names = "k.\nx: continuous.\nk: lo, mid, hi.\n";
+        const std::string class_attribute_data =
+            "1, lo\n2, lo\n3, mid\n4, mid\n5, hi\n6, hi\n";
+        exercise("class attribute", context, [&] {
+            c50::model::train(context, c50::model_kind::tree,
+                              class_attribute_names, class_attribute_data);
+        });
+        const std::string segment_names = "y: 1, 2.\ny: continuous.\nx: continuous.\n";
+        const std::string segment_data =
+            "1, 0.5\n2, 0.7\n3, 1.5\n4, 1.6\n5, 2.5\n6, 2.9\n";
+        exercise("segmented class", context, [&] {
+            c50::model::train(context, c50::model_kind::tree,
+                              segment_names, segment_data);
+        });
+        const std::string dynamic_names = "no, yes.\ncolor: discrete 4.\n";
+        const std::string dynamic_data =
+            "red, no\nred, no\nblue, yes\nblue, yes\ngreen, no\ngreen, no\n";
+        for (auto kind : {c50::model_kind::tree, c50::model_kind::rules}) {
+            exercise("dynamic values", context, [&] {
+                c50::model::train(context, kind, dynamic_names, dynamic_data);
+            });
+            const auto saved =
+                c50::model::train(context, kind, dynamic_names, dynamic_data).serialized_data();
+            exercise("load dynamic values", context, [&] {
+                c50::model::load(context, kind, dynamic_names, saved);
+            });
+        }
+        c50::options winnowed;
+        winnowed.winnow = true;
+        for (auto kind : {c50::model_kind::tree, c50::model_kind::rules})
+            exercise(kind == c50::model_kind::tree ? "winnowed tree" : "winnowed rules", context, [&] {
+                c50::model::train(context, kind, boost_names, boost_data, winnowed);
+            });
+        c50::options boosted_subsets = boosted;
+        boosted_subsets.subset_splits = true;
+        exercise("boosted subset tree", context, [&] {
+            c50::model::train(context, c50::model_kind::tree,
+                              category_names, category_data, boosted_subsets);
+        });
+        c50::options sampled;
+        sampled.sample_fraction = 0.5;
+        sampled.random_seed = 7;
+        for (auto kind : {c50::model_kind::tree, c50::model_kind::rules})
+            exercise(kind == c50::model_kind::tree ? "sampled tree" : "sampled rules", context, [&] {
+                c50::model::train(context, kind, boost_names, boost_data, sampled);
+            });
+        const std::string costs = "B, A: 3\n";
+        for (auto kind : {c50::model_kind::tree, c50::model_kind::rules}) {
+            const char *label = kind == c50::model_kind::tree ? "costs tree" : "costs rules";
+            exercise(label, context, [&] {
+                c50::model::train(context, kind, boost_names, boost_data, {}, costs);
+            });
+            auto costly = c50::model::train(context, kind, boost_names, boost_data, {}, costs);
+            const auto text = costly.serialized_data();
+            exercise("load with costs", context, [&] {
+                c50::model::load(context, kind, boost_names, text, costs);
+            });
+            exercise("predict with costs", context, [&] { costly.predict(context, boost_data); });
+        }
+        /* Three classes train without case reweighting, so rule construction
+           builds normalized costs from the matrix. */
+        const std::string three_names = "a, b, c.\nx: continuous.\n";
+        std::string three_data;
+        for (int i = 0; i < 18; ++i)
+            three_data += std::to_string(i) +
+                          (i < 6 ? ", a\n" : i < 12 ? ", b\n" : ", c\n");
+        const std::string three_costs = "a, b: 3\nc, a: 5\n";
+        for (auto kind : {c50::model_kind::tree, c50::model_kind::rules}) {
+            const char *label = kind == c50::model_kind::tree ? "three-class costs tree"
+                                                              : "three-class costs rules";
+            exercise(label, context, [&] {
+                c50::model::train(context, kind, three_names, three_data, {}, three_costs);
+            });
+            auto costly = c50::model::train(context, kind, three_names, three_data,
+                                            {}, three_costs);
+            exercise("three-class predict with costs", context,
+                     [&] { costly.predict(context, three_data); });
+        }
+        /* Winnowing builds its own trial trees and then discards attributes,
+           and subset splits add the Bell numbers and the subset tables. */
+        c50::options winnowed_subsets = winnowed;
+        winnowed_subsets.subset_splits = true;
+        for (auto kind : {c50::model_kind::tree, c50::model_kind::rules})
+            exercise(kind == c50::model_kind::tree ? "winnowed subset tree"
+                                                   : "winnowed subset rules",
+                     context, [&] {
+                c50::model::train(context, kind, category_names, category_data,
+                                  winnowed_subsets);
+            });
+        /* Winnowing with boosting grows a winnowing tree and then a classifier
+           for each trial. */
+        c50::options winnowed_boosted = boosted;
+        winnowed_boosted.winnow = true;
+        for (auto kind : {c50::model_kind::tree, c50::model_kind::rules})
+            exercise(kind == c50::model_kind::tree ? "winnowed boosted tree"
+                                                   : "winnowed boosted rules",
+                     context, [&] {
+                c50::model::train(context, kind, boost_names, boost_data,
+                                  winnowed_boosted);
+            });
+        /* Enough cases and attributes that the queue of attributes goes to
+           more than one worker, with discrete and continuous attributes and
+           subset splits, so that the workers fill their rows of the subset
+           tables. */
+        const std::string worker_names =
+            "no, yes.\nx: continuous.\ny: continuous.\ncolor: a, b, c, d, e.\n";
+        std::string worker_data;
+        for (unsigned row = 0; row < 10100; ++row)
+            worker_data += std::to_string(row % 97) + ", " +
+                           std::to_string((row * 7) % 101) + ", " +
+                           std::string(1, static_cast<char>('a' + row % 5)) + ", " +
+                           (((row % 97) + (row % 5)) % 3 ? "no\n" : "yes\n");
+        c50::options threaded;
+        threaded.subset_splits = true;
+        for (auto kind : {c50::model_kind::tree, c50::model_kind::rules})
+            exercise(kind == c50::model_kind::tree ? "threaded subset tree"
+                                                   : "threaded subset rules",
+                     context, [&] {
+                context.split_workers(2);
+                c50::model::train(context, kind, worker_names, worker_data, threaded);
+            });
         auto model = c50::model::load(context, c50::model_kind::tree, names, tree);
         exercise("predict", context, [&] { model.predict(context, data); });
     } catch (const std::exception &error) {

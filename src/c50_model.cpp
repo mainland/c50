@@ -29,13 +29,6 @@ using c50_dense_dataset = c50::dense_dataset;
 using owned_model = std::unique_ptr<c50_model>;
 using owned_predictions = std::unique_ptr<c50_predictions>;
 
-std::size_t c50_prediction_score_count(std::size_t rows, std::size_t columns)
-{
-    if (rows && columns > std::vector<double>().max_size() / rows)
-        throw std::bad_alloc();
-    return rows * columns;
-}
-
 }  // namespace c50::core
 
 struct c50::detail::model_data
@@ -193,18 +186,24 @@ static bool ParseModel(c50_context *Context, const c50_model *model)
     Context->trees.max_tree = Context->options.trials - 1;
     if ( Context->options.rules )
     {
-        Context->rules.sets = AllocZero(Context->options.trials + 1, CRuleSet);
+        Context->rules.sets = c50_make_vector<c50_ruleset_owner>(
+            Context, Context->options.trials + 1);
         ForEach(Context->trees.trial, 0, Context->options.trials - 1)
         {
-            InRulesAt(Context, &model_input, &Context->rules.sets[Context->trees.trial]);
+            c50_ruleset_slot Read;
+            InRulesAt(Context, &model_input, Read.get());
+            Context->rules.sets[Context->trees.trial] = Read.take();
         }
     }
     else
     {
-        Context->trees.pruned = AllocZero(Context->options.trials + 1, Tree);
+        Context->trees.pruned = c50_make_vector<c50_tree_owner>(
+            Context, Context->options.trials + 1);
         ForEach(Context->trees.trial, 0, Context->options.trials - 1)
         {
-            InTreeAt(Context, &model_input, &Context->trees.pruned[Context->trees.trial]);
+            c50_tree_slot Read;
+            InTreeAt(Context, &model_input, Read.get());
+            Context->trees.pruned[Context->trees.trial] = Read.take();
             if (Context->trees.pruned[Context->trees.trial]->Cases < Epsilon)
             {
                 c50_record_error(Context, c50::error_code::parse_error,
@@ -214,7 +213,7 @@ static bool ParseModel(c50_context *Context, const c50_model *model)
         }
     }
     RequireInputEnd(Context, &model_input);
-    return Context->costs.matrix != NULL;
+    return Context->costs.has_costs();
 }
 
 static void InspectModel(c50_context *Context, void *user_data)
@@ -345,7 +344,7 @@ static void ValidateDenseSchema(c50_context *Context,
     }
     ForEach(Att, 1, Context->schema.max_attribute)
     {
-        if ( Context->schema.attribute_definitions[Att] )
+        if ( Context->schema.attribute_definitions[Att].defined() )
         {
             DenseError(Context, c50::error_code::unsupported,
                        "dense data does not support implicit attributes");
@@ -391,8 +390,8 @@ static void LoadDenseData(c50_context *Context,
     ValidateDenseSchema(Context, dataset, Train);
     Context->cases.max_case = -1;
     Context->max_label = 0;
-    Context->cases.records =
-        Alloc(dataset->row_count ? dataset->row_count : 1, DataRec);
+    Context->cases.records = c50_make_vector<DataRec>(
+        Context, dataset->row_count ? dataset->row_count : 1);
 
     if ( Train && Context->options.sample_fraction )
     {
@@ -503,7 +502,6 @@ static void TrainModel(c50_context *Context, void *user_data)
     size_t serialized_size;
 
     Context->io.output = NULL;
-    Context->progress.update_file = NULL;
     Context->io.file_stem = "memory";
     Context->io.attribute_exclusions = 0;
     Context->io.random_initial_seed = (int) state->options.random_seed;
@@ -548,10 +546,10 @@ static void TrainModel(c50_context *Context, void *user_data)
     Context->io.file_name = "names";
     GetNames(Context, &names_input);
 
-    Context->cases.some_missing =
-        AllocZero(Context->schema.max_attribute + 1, Boolean);
-    Context->cases.some_not_applicable =
-        AllocZero(Context->schema.max_attribute + 1, Boolean);
+    Context->cases.some_missing = c50_make_vector<unsigned char>(
+        Context, Context->schema.max_attribute + 1);
+    Context->cases.some_not_applicable = c50_make_vector<unsigned char>(
+        Context, Context->schema.max_attribute + 1);
 
     if ( state->dense_dataset )
     {
@@ -582,8 +580,8 @@ static void TrainModel(c50_context *Context, void *user_data)
     InitialiseTreeData(Context);
     if ( Context->options.rules )
     {
-        Context->rules.sets =
-            AllocZero(Context->options.trials + 1, CRuleSet);
+        Context->rules.sets = c50_make_vector<c50_ruleset_owner>(
+            Context, Context->options.trials + 1);
     }
     if ( Context->options.winnow )
     {
@@ -604,7 +602,7 @@ static void TrainModel(c50_context *Context, void *user_data)
     state->model->names_data.assign(state->names_data, state->names_size);
     state->model->model_data.assign(reinterpret_cast<char *>(buffer.get()),
                                     serialized_size);
-    if (Context->costs.matrix && state->costs_size)
+    if (Context->costs.has_costs() && state->costs_size)
         state->model->costs_data.assign(state->costs_data, state->costs_size);
 
 }
@@ -613,7 +611,6 @@ static void CleanupTraining(c50_context *Context, void *user_data)
 {
     (void) user_data;
 
-    Context->progress.update_file = NULL;
     Cleanup(Context);
     c50_clear_prediction_state(Context);
     Context->io.output = NULL;
@@ -635,14 +632,16 @@ static void PredictParsedModel(c50_context *Context, void *user_data)
        must not discard cases supplied to the prediction API. */
     Context->options.sample_fraction = 0;
 
-    Context->cases.some_missing = AllocZero(Context->schema.max_attribute + 1, Boolean);
-    Context->cases.some_not_applicable = AllocZero(Context->schema.max_attribute + 1, Boolean);
-    if ( Context->options.rules ) Context->most_specific_rules = Alloc(Context->schema.max_class + 1, CRule);
+    Context->cases.some_missing = c50_make_vector<unsigned char>(
+        Context, Context->schema.max_attribute + 1);
+    Context->cases.some_not_applicable = c50_make_vector<unsigned char>(
+        Context, Context->schema.max_attribute + 1);
+    if ( Context->options.rules ) Context->most_specific_rules = c50_make_vector<CRule>(Context, static_cast<size_t>(Context->schema.max_class) + 1);
     Context->default_class =
         ( Context->options.rules ? Context->rules.sets[0]->SDefault : Context->trees.pruned[0]->Leaf );
-    Context->class_sum = AllocZero(Context->schema.max_class + 1, float);
-    Context->votes = AllocZero(Context->schema.max_class + 1, float);
-    Context->trial_predictions = AllocZero(Context->options.trials, ClassNo);
+    Context->class_sum = c50_make_vector<float>(Context, static_cast<size_t>(Context->schema.max_class) + 1);
+    Context->votes = c50_make_vector<float>(Context, static_cast<size_t>(Context->schema.max_class) + 1);
+    Context->trial_predictions = c50_make_vector<ClassNo>(Context, static_cast<size_t>(Context->options.trials));
 
     if ( state->dense_dataset )
     {
@@ -662,11 +661,11 @@ static void PredictParsedModel(c50_context *Context, void *user_data)
            Classification marks each attribute it tests, and Cleanup releases
            the marks. */
         std::vector<CaseNo> usage(Context->schema.max_attribute + 1);
-        Context->splits.tested_attributes =
-            AllocZero(Context->schema.max_attribute + 1, Byte);
+        Context->splits.tested_attributes = c50_make_vector<unsigned char>(
+            Context, static_cast<size_t>(Context->schema.max_attribute) + 1);
         ForEach(row, 0, Context->cases.max_case)
         {
-            memset(Context->splits.tested_attributes, 0,
+            memset(Context->splits.tested_attributes.data(), 0,
                    Context->schema.max_attribute + 1);
             Classify(Context, Context->cases.records[row]);
             RecordAttUsage(Context, Context->cases.records[row], usage.data());
@@ -678,11 +677,12 @@ static void PredictParsedModel(c50_context *Context, void *user_data)
     state->predictions = std::make_unique<c50_predictions>();
     predictions = state->predictions.get();
     ForEach(class_number, 1, Context->schema.max_class)
-        predictions->class_names.emplace_back(Context->schema.class_names[class_number]);
+        predictions->class_names.emplace_back(Context->schema.class_name(class_number));
 
     const size_t row_count = Context->cases.max_case + 1;
     const size_t class_count = predictions->class_names.size();
-    const size_t score_count = c50_prediction_score_count(row_count, class_count);
+    const size_t score_count = c50_flat_table_size<double>(
+        Context, row_count, class_count);
     predictions->class_indices.resize(row_count);
     predictions->confidences.resize(row_count);
     predictions->scores.resize(score_count);
@@ -711,10 +711,8 @@ static void PredictModel(c50_context *Context, void *user_data)
 static void CleanupPredictionBatch(c50_context *Context, void *)
 {
     FreeData(Context);
-    free(Context->cases.some_missing);
-    free(Context->cases.some_not_applicable);
-    Context->cases.some_missing = nullptr;
-    Context->cases.some_not_applicable = nullptr;
+    c50_release_vector(Context->cases.some_missing);
+    c50_release_vector(Context->cases.some_not_applicable);
     c50_clear_prediction_state(Context);
 }
 

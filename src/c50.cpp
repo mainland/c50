@@ -317,7 +317,7 @@ void Run(c50_context *Context, void *UserData)
 
     if ( Context->schema.class_attribute )
     {
-	c50_diagnostic_printf(Context->io.output, T_ClassVar, Context->schema.attribute_names[Context->schema.class_attribute]);
+	c50_diagnostic_printf(Context->io.output, T_ClassVar, Context->schema.attribute_names[Context->schema.class_attribute].c_str());
     }
 
     NotifyStage(Context, READDATA);
@@ -325,8 +325,8 @@ void Run(c50_context *Context, void *UserData)
 
     /*  Allocate space for Context->cases.some_missing[] and Context->cases.some_not_applicable[] */
 
-    Context->cases.some_missing = AllocZero(Context->schema.max_attribute+1, Boolean);
-    Context->cases.some_not_applicable   = AllocZero(Context->schema.max_attribute+1, Boolean);
+    Context->cases.some_missing = c50_make_vector<unsigned char>(Context, Context->schema.max_attribute+1);
+    Context->cases.some_not_applicable = c50_make_vector<unsigned char>(Context, Context->schema.max_attribute+1);
 
     /*  Read data file  */
 
@@ -352,7 +352,7 @@ void Run(c50_context *Context, void *UserData)
     if ( ! Context->options.ignore_costs && (F = c50_file(GetFile(Context, ".costs", "r"))) )
     {
 	GetMCosts(Context, std::move(F));
-	if ( Context->costs.matrix )
+	if ( Context->costs.has_costs() )
 	{
 	    c50_diagnostic_printf(Context->io.output, T_ReadCosts, Context->io.file_stem);
 	}
@@ -370,7 +370,7 @@ void Run(c50_context *Context, void *UserData)
 		 Att != Context->schema.case_weight_attribute &&
 		 ( StatBit(Att, SKIP) > 0 ) == ( Context->io.attribute_exclusions == -1 ) )
 	    {
-		c50_diagnostic_printf(Context->io.output, "    %s\n", Context->schema.attribute_names[Att]);
+		c50_diagnostic_printf(Context->io.output, "    %s\n", Context->schema.attribute_names[Att].c_str());
 	    }
 	}
     }
@@ -385,7 +385,7 @@ void Run(c50_context *Context, void *UserData)
     InitialiseTreeData(Context);
     if ( Context->options.rules )
     {
-	Context->rules.sets = AllocZero(Context->options.trials+1, CRuleSet);
+	Context->rules.sets = c50_make_vector<c50_ruleset_owner>(Context, Context->options.trials+1);
     }
 
     if ( Context->options.winnow )

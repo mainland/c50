@@ -68,7 +68,7 @@ void EvalDiscreteAtt(c50_context *Context, SplitWorkspace &Workspace, SplitResul
 
     if ( ReasonableSubsets < 2 )
     {
-	Verbosity(2, c50_diagnostic_printf(Context->io.output, "\tAtt %s: poor split\n", Context->schema.attribute_names[Att]))
+	Verbosity(2, c50_diagnostic_printf(Context->io.output, "\tAtt %s: poor split\n", Context->schema.attribute_names[Att].c_str()))
 	return;
     }
 
@@ -81,7 +81,7 @@ void EvalDiscreteAtt(c50_context *Context, SplitWorkspace &Workspace, SplitResul
 
     Verbosity(2,
     {
-	c50_diagnostic_printf(Context->io.output, "\tAtt %s", Context->schema.attribute_names[Att]);
+	c50_diagnostic_printf(Context->io.output, "\tAtt %s", Context->schema.attribute_names[Att].c_str());
 	Verbosity(3,
 	    PrintDistribution(Context, Att, 0, Context->schema.max_attribute_value[Att], Workspace.Freq, Workspace.ValFreq,
 			      true))
@@ -115,7 +115,7 @@ void EvalOrderedAtt(c50_context *Context, SplitWorkspace &Workspace, SplitResult
     BaseInfo = ( ! Workspace.ValFreq[0] ? Context->splits.base_information :
 		     DiscrKnownBaseInfo(Context, Workspace, KnownCases, Context->schema.max_attribute_value[Att]) );
 
-    Verbosity(2, c50_diagnostic_printf(Context->io.output, "\tAtt %s", Context->schema.attribute_names[Att]))
+    Verbosity(2, c50_diagnostic_printf(Context->io.output, "\tAtt %s", Context->schema.attribute_names[Att].c_str()))
     Verbosity(3, PrintDistribution(Context, Att, 0, Context->schema.max_attribute_value[Att], Workspace.Freq,
 				   Workspace.ValFreq, true))
 
@@ -164,7 +164,7 @@ void EvalOrderedAtt(c50_context *Context, SplitWorkspace &Workspace, SplitResult
 
 	    Verbosity(3,
 	    {   c50_diagnostic_printf(Context->io.output, "\t\tFrom %s (gain %.3f)",
-			Context->schema.attribute_value_names[Att][v], ThisGain);
+			Context->schema.attribute_value_names[Att][v].c_str(), ThisGain);
 		PrintDistribution(Context, Att, 0, 3, Workspace.Freq, Workspace.ValFreq, false);
 	    })
 	}

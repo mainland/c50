@@ -18,8 +18,8 @@ namespace {
 // text to copy.
 const char *value_name(c50_context *Context, Attribute attribute, int value)
 {
-    const char *name = Context->schema.attribute_value_names[attribute][value];
-    if (!name)
+    const char *name = Context->schema.value_name(attribute, value);
+    if (name == nullptr)
         throw c50::exception(c50::error_code::internal_error,
                              "attribute value has no name");
     return name;
@@ -140,14 +140,14 @@ c50::model_inspection c50_build_inspection(c50_context *Context)
     c50::model_inspection result;
     result.kind = Context->options.rules ? c50::model_kind::rules : c50::model_kind::tree;
     for (int index = 1; index <= Context->schema.max_class; ++index)
-        result.class_names.emplace_back(Context->schema.class_names[index]);
+        result.class_names.emplace_back(Context->schema.class_name(index));
     for (int index = 1; index <= Context->schema.max_attribute; ++index)
         result.feature_names.emplace_back(Context->schema.attribute_names[index]);
     for (int trial = 0; trial < Context->options.trials; ++trial) {
         if (Context->options.rules)
-            result.rulesets.push_back(inspect_rules(Context, Context->rules.sets[trial]));
+            result.rulesets.push_back(inspect_rules(Context, Context->rules.sets[trial].get()));
         else
-            result.trees.push_back(inspect_tree(Context, Context->trees.pruned[trial]));
+            result.trees.push_back(inspect_tree(Context, Context->trees.pruned[trial].get()));
     }
     return result;
 }

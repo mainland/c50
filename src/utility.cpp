@@ -229,6 +229,15 @@ void *Pcalloc(c50_context *Context, size_t Number, size_t Size)
 
 
 
+[[noreturn]] void c50_report_no_memory(c50_context *Context)
+{
+    Error(Context, NOMEM, "", "");
+    /*  Error throws std::bad_alloc for NOMEM.  */
+    throw std::bad_alloc();
+}
+
+
+
 void *PreallocArray(c50_context *Context, void *Present, size_t Number,
                       size_t Size)
 {
@@ -263,54 +272,33 @@ void FreeVector(void **V, int First, int Last)
 /*									 */
 /*************************************************************************/
 
-typedef struct _datablockrec	*DataBlock;
-
-typedef	struct _datablockrec
-	{
-	  DataRec	Head;		/* first address */
-	  int		Allocated;	/* number of cases in this block */
-	  DataBlock	Prev;		/* previous data block */
-	}
-	DataBlockRec;
-
 DataRec NewCase(c50_context *Context)
 /*      -------  */
 {
-    DataBlock	Prev;
-
-    if ( ! Context->cases.memory_blocks ||
-	 Context->cases.memory_blocks->Allocated == Context->cases.block_size )
+    if ( Context->cases.memory_blocks.empty() ||
+	 Context->cases.memory_blocks.back().allocated ==
+	     Context->cases.block_size )
     {
-	Context->cases.block_size =
+	const int BlockSize =
 	    Min(8192, 262144 / (Context->schema.max_attribute+2) + 1);
 
-	Prev = Context->cases.memory_blocks;
-	Context->cases.memory_blocks = AllocZero(1, DataBlockRec);
-        Context->cases.memory_blocks->Prev = Prev;
-	Context->cases.memory_blocks->Head =
-	    Alloc(static_cast<size_t>(Context->cases.block_size) *
-	          static_cast<size_t>(Context->schema.max_attribute + 2), AttValue);
+	/*  Build the block aside, so that a failure leaves the store as it was  */
+
+	c50_case_block Block;
+	Block.storage = c50_make_vector<AttValue>(Context,
+	    static_cast<size_t>(BlockSize) *
+	    static_cast<size_t>(Context->schema.max_attribute + 2));
+	c50_allocate_or_report(Context, [&] {
+	    Context->cases.memory_blocks.push_back(std::move(Block));
+	    return 0;
+	});
+	Context->cases.block_size = BlockSize;
     }
 
-    return Context->cases.memory_blocks->Head +
-	(Context->cases.memory_blocks->Allocated++) *
-	(Context->schema.max_attribute+2) + 1;
-}
+    c50_case_block &Last = Context->cases.memory_blocks.back();
 
-
-
-void FreeCases(c50_context *Context)
-/*   ---------  */
-{
-    DataBlock	Prev;
-
-    while ( Context->cases.memory_blocks )
-    {
-	Prev = Context->cases.memory_blocks->Prev;
-	Free(Context->cases.memory_blocks->Head);
-	Free(Context->cases.memory_blocks);
-	Context->cases.memory_blocks = Prev;
-    }
+    return Last.storage.data() +
+	(Last.allocated++) * (Context->schema.max_attribute+2) + 1;
 }
 
 
@@ -319,7 +307,7 @@ void FreeLastCase(c50_context *Context, DataRec Case)
 /*   ------------  */
 {
     (void) Case;
-    Context->cases.memory_blocks->Allocated--;
+    Context->cases.memory_blocks.back().allocated--;
 }
 
 
@@ -516,7 +504,7 @@ void ErrorContext(c50_context *Context, int ErrNo, const char *S1,
 	    break;
 
 	case TOOMANYVALS:
-	    AppendFormatted(Buffer, E_TOOMANYVALS(S1, (int) (intptr_t) S2));
+	    AppendFormatted(Buffer, E_TOOMANYVALS(S1, atoi(S2)));
 	    break;
 
 	case BADDISCRETE:
@@ -568,24 +556,24 @@ void ErrorContext(c50_context *Context, int ErrNo, const char *S1,
 	    break;
 
 	case BADDEF1:
-	    AppendFormatted(Buffer, E_BADDEF1(Context->schema.attribute_names[Context->schema.max_attribute], S1, S2));
+	    AppendFormatted(Buffer, E_BADDEF1(Context->schema.attribute_names[Context->schema.max_attribute].c_str(), S1, S2));
 	    break;
 
 	case BADDEF2:
-	    AppendFormatted(Buffer, E_BADDEF2(Context->schema.attribute_names[Context->schema.max_attribute], S1, S2));
+	    AppendFormatted(Buffer, E_BADDEF2(Context->schema.attribute_names[Context->schema.max_attribute].c_str(), S1, S2));
 	    break;
 
 	case SAMEATT:
-	    AppendFormatted(Buffer, E_SAMEATT(Context->schema.attribute_names[Context->schema.max_attribute], S1));
+	    AppendFormatted(Buffer, E_SAMEATT(Context->schema.attribute_names[Context->schema.max_attribute].c_str(), S1));
 	    WarningOnly = true;
 	    break;
 
 	case BADDEF3:
-	    AppendFormatted(Buffer, E_BADDEF3, Context->schema.attribute_names[Context->schema.max_attribute]);
+	    AppendFormatted(Buffer, E_BADDEF3, Context->schema.attribute_names[Context->schema.max_attribute].c_str());
 	    break;
 
 	case BADDEF4:
-	    AppendFormatted(Buffer, E_BADDEF4, Context->schema.attribute_names[Context->schema.max_attribute]);
+	    AppendFormatted(Buffer, E_BADDEF4, Context->schema.attribute_names[Context->schema.max_attribute].c_str());
 	    WarningOnly = true;
 	    break;
 
@@ -674,7 +662,7 @@ const char *CaseLabel(c50_context *Context, CaseNo N)
     const char *p;
 
     if ( Context->schema.label_attribute &&
-	 (p = Context->ignored_values +
+	 (p = Context->ignored_values.data() +
 	      SVal(Context->cases.records[N], Context->schema.label_attribute)) )
 	;
     else
@@ -1011,7 +999,7 @@ void Check(c50_context *Context, float Val, float Low, float High)
 
 /*************************************************************************/
 /*									 */
-/*	Deallocate all dynamic storage					 */
+/*	End an operation: close its files and reset its phases		 */
 /*									 */
 /*************************************************************************/
 
@@ -1019,103 +1007,40 @@ void Check(c50_context *Context, float Val, float Low, float High)
 void Cleanup(c50_context *Context)
 /*   -------  */
 {
-    int		t, r;
-
     NotifyStage(Context, CLEANUP);
 
-    CheckClose(Context->progress.update_file);					Context->progress.update_file = Nil;
+    /*  Close the files in the order that they were opened.  Cleanup ignores
+	a close error.  The command-line program checks the status of the
+	classifier output when it closes it after saving the model.  */
+
+    Context->progress.update_file.reset();
     if ( Context->classifier_output_active )
     {
 	c50_output_close(&Context->classifier_output);
 	Context->classifier_output_active = false;
     }
 
-    /*  Boost voting (construct.c)  */
+    /*  Reset each phase to the state of a new context.  Its owners release
+	their storage, so the order does not matter.  Options, the buffers
+	that operations reuse (property_value, active_rules, line_buffer),
+	and the values that each operation sets before it reads them stay.  */
 
-    FreeUnlessNil(Context->training.boost_vote_block);				Context->training.boost_vote_block = Nil;
-    FreeUnlessNil(Context->training.wrong_predictions);
-    Context->training.wrong_predictions = Nil;
-
-    /*  Stuff from attribute winnowing  */
-
-    FreeUnlessNil(Context->cases.saved_records);				Context->cases.saved_records = Nil;
-    FreeUnlessNil(Context->training.attribute_importance);
-    Context->training.attribute_importance = Nil;
-    FreeUnlessNil(Context->training.split_attributes);
-    Context->training.split_attributes = Nil;
-    FreeUnlessNil(Context->training.used_attributes);
-    Context->training.used_attributes = Nil;
-
-    if ( Context->options.rules )
-    {
-	FreeFormRuleData(Context);
-	FreeSiftRuleData(Context);
-    }
-
-    /*  May have interrupted a winnowing tree  */
-
-    if ( Context->options.winnow && Context->trees.winnow )
-    {
-	FreeTree(Context->trees.winnow);				Context->trees.winnow = Nil;
-    }
-
-    FreeUnlessNil(Context->cross_validation.blocked_cases);
-    Context->cross_validation.blocked_cases = Nil;
-
-    FreeData(Context);
-
-    FreeVector((void **) Context->costs.normalized_matrix, 0, Context->schema.max_class);
-    Context->costs.normalized_matrix = Nil;
-
-    if ( Context->costs.matrix )
-    {
-	FreeVector((void **) Context->costs.matrix, 1, Context->schema.max_class);	Context->costs.matrix = Nil;
-	FreeUnlessNil(Context->costs.weight_multipliers);			Context->costs.weight_multipliers = Nil;
-    }
-
-    ForEach(t, 0, Context->trees.max_tree)
-    {
-	FreeClassifier(Context, t);
-    }
-
-    if ( Context->options.rules )
-    {
-	/*  May be incomplete ruleset in Context->rules.rules[]  */
-
-	if ( Context->rules.rules )
-	{
-	    ForEach(r, 1, Context->rules.count)
-	    {
-		FreeRule(Context->rules.rules[r]);
-	    }
-	    Free(Context->rules.rules);					Context->rules.rules = Nil;
-	}						
-
-	FreeUnlessNil(Context->rules.sets);				Context->rules.sets = Nil;
-	FreeUnlessNil(Context->rule_build.log_case_count);			Context->rule_build.log_case_count = Nil;
-	FreeUnlessNil(Context->rule_build.log_factorial);				Context->rule_build.log_factorial = Nil;
-    }
-
-    FreeVector((void **) Context->pruning.possible_values, 1, Context->schema.max_attribute);
-    Context->pruning.possible_values = Nil;
-
-    FreeTreeData(Context);
-
-    FreeUnlessNil(Context->evaluation.utility_errors);				Context->evaluation.utility_errors = Nil;
-    FreeUnlessNil(Context->evaluation.utility_bands);				Context->evaluation.utility_bands = Nil;
-    FreeUnlessNil(Context->evaluation.utility_costs);				Context->evaluation.utility_costs = Nil;
-
-    FreeUnlessNil(Context->cases.some_missing);				Context->cases.some_missing = Nil;
-    FreeUnlessNil(Context->cases.some_not_applicable);				Context->cases.some_not_applicable = Nil;
-
-    FreeNames(Context);
-
-    FreeUnlessNil(Context->trees.printed_subtrees);
-    Context->trees.printed_subtrees = Nil;
-    Context->trees.printed_subtree_capacity = 0;
-    Context->cases.max_case = -1;
-
-    NotifyStage(Context, 0);
+    Context->schema.clear_names();
+    Context->cases = c50_case_state();
+    c50_release_vector(Context->ignored_values);
+    Context->ignored_values_offset = 0;
+    Context->trees = c50_tree_state();
+    Context->rules = c50_rule_state();
+    Context->costs = c50_cost_state();
+    Context->training = c50_training_state();
+    Context->evaluation = c50_evaluation_state();
+    Context->splits = c50_split_state();
+    Context->rule_build = c50_rule_build_state();
+    Context->rule_tree = c50_rule_tree_state();
+    Context->rule_selection = c50_rule_selection_state();
+    Context->pruning = c50_pruning_state();
+    Context->cross_validation = c50_cross_validation_state();
+    Context->progress = c50_progress_state();
 }
 
 

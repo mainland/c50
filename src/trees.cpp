@@ -141,17 +141,10 @@ void Show(c50_context *Context, Tree T, int Sh)
 
 	if ( Sh && Sh * TabSize + MaxLine(Context, T) > Width )
 	{
-	    if ( ++Context->trees.printed_subtree_count >= Context->trees.printed_subtree_capacity )
+	    if ( (size_t) ++Context->trees.printed_subtree_count >= Context->trees.printed_subtrees.size() )
 	    {
-		Context->trees.printed_subtree_capacity += 100;
-		if ( Context->trees.printed_subtrees )
-		{
-		    Realloc(Context->trees.printed_subtrees, Context->trees.printed_subtree_capacity, Tree);
-		}
-		else
-		{
-		    Context->trees.printed_subtrees = Alloc(Context->trees.printed_subtree_capacity, Tree);
-		}
+		c50_resize_vector(Context, Context->trees.printed_subtrees,
+				  Context->trees.printed_subtrees.size() + 100);
 	    }
 
 	    Context->trees.printed_subtrees[Context->trees.printed_subtree_count] = T;
@@ -195,7 +188,7 @@ void Show(c50_context *Context, Tree T, int Sh)
     }
     else
     {
-	c50_diagnostic_printf(Context->io.output, " %s (%.8g", Context->schema.class_names[T->Leaf], P1(T->Cases));
+	c50_diagnostic_printf(Context->io.output, " %s (%.8g", Context->schema.class_name(T->Leaf), P1(T->Cases));
 	if ( T->Cases >= MinLeaf )
 	{
 	    if ( (Errors = T->Cases - T->ClassDist[T->Leaf]) >= 0.05 )
@@ -234,7 +227,7 @@ void ShowBranch(c50_context *Context, int Sh, Tree T, DiscrValue v,
 
 	    Indent(Context, Sh, BrNo);
 
-	    c50_diagnostic_printf(Context->io.output, "%s = %s:", Context->schema.attribute_names[Att], Context->schema.attribute_value_names[Att][v]);
+	    c50_diagnostic_printf(Context->io.output, "%s = %s:", Context->schema.attribute_names[Att].c_str(), Context->schema.attribute_value_names[Att][v].c_str());
 
 	    break;
 
@@ -242,7 +235,7 @@ void ShowBranch(c50_context *Context, int Sh, Tree T, DiscrValue v,
 
 	    Indent(Context, Sh, BrNo);
 
-	    c50_diagnostic_printf(Context->io.output, "%s", Context->schema.attribute_names[Att]);
+	    c50_diagnostic_printf(Context->io.output, "%s", Context->schema.attribute_names[Att].c_str());
 
 	    if ( v == 1 )
 	    {
@@ -283,7 +276,7 @@ void ShowBranch(c50_context *Context, int Sh, Tree T, DiscrValue v,
 
 	    if ( Values == 1 )
 	    {
-		c50_diagnostic_printf(Context->io.output, "%s = %s:", Context->schema.attribute_names[Att], Context->schema.attribute_value_names[Att][Last]);
+		c50_diagnostic_printf(Context->io.output, "%s = %s:", Context->schema.attribute_names[Att].c_str(), Context->schema.attribute_value_names[Att][Last].c_str());
 		break;
 	    }
 
@@ -294,14 +287,14 @@ void ShowBranch(c50_context *Context, int Sh, Tree T, DiscrValue v,
 		for ( Pv = 1 ; ! In(Pv, T->Subset[v]) ; Pv++ )
 		    ;
 
-		c50_diagnostic_printf(Context->io.output, "%s %s [%s-%s]:", Context->schema.attribute_names[Att], T_InRange,
-			Context->schema.attribute_value_names[Att][Pv], Context->schema.attribute_value_names[Att][Last]);
+		c50_diagnostic_printf(Context->io.output, "%s %s [%s-%s]:", Context->schema.attribute_names[Att].c_str(), T_InRange,
+			Context->schema.attribute_value_names[Att][Pv].c_str(), Context->schema.attribute_value_names[Att][Last].c_str());
 		break;
 	    }
 
-	    c50_diagnostic_printf(Context->io.output, "%s %s {", Context->schema.attribute_names[Att], T_ElementOf);
+	    c50_diagnostic_printf(Context->io.output, "%s %s {", Context->schema.attribute_names[Att].c_str(), T_ElementOf);
 	    FirstValue = true;
-	    Skip = CharWidth(Context->schema.attribute_names[Att]) + CharWidth(T_ElementOf) + 3;
+	    Skip = CharWidth(Context->schema.attribute_names[Att].c_str()) + CharWidth(T_ElementOf) + 3;
 	    TextWidth = Skip + Sh * TabSize;
 
 	    ForEach(Pv, 1, Last)
@@ -317,7 +310,7 @@ void ShowBranch(c50_context *Context, int Sh, Tree T, DiscrValue v,
 		    else
 		    {
 			Extra = 2				/* for ": " */
-				+ CharWidth(Context->schema.class_names[T->Branch[v]->Leaf])
+				+ CharWidth(Context->schema.class_name(T->Branch[v]->Leaf))
 				+ 3				/* for " ()" */
 				+ Digits(T->Cases)
 				+ ( T->Errors < 0.05 ?  0 :
@@ -326,7 +319,7 @@ void ShowBranch(c50_context *Context, int Sh, Tree T, DiscrValue v,
 		    }
 
 		    if ( ! FirstValue &&
-			 TextWidth + CharWidth(Context->schema.attribute_value_names[Att][Pv]) +
+			 TextWidth + CharWidth(Context->schema.attribute_value_names[Att][Pv].c_str()) +
 			     Extra + 1 > Width )
 		    {
 			Indent(Context, Sh, 0);
@@ -340,8 +333,8 @@ void ShowBranch(c50_context *Context, int Sh, Tree T, DiscrValue v,
 		    }
 
 		    c50_diagnostic_printf(Context->io.output, "%s%c",
-				Context->schema.attribute_value_names[Att][Pv], Pv == Last ? '}' : ',');
-		    TextWidth += CharWidth(Context->schema.attribute_value_names[Att][Pv]) + 1;
+				Context->schema.attribute_value_names[Att][Pv].c_str(), Pv == Last ? '}' : ',');
+		    TextWidth += CharWidth(Context->schema.attribute_value_names[Att][Pv].c_str()) + 1;
 		    FirstValue = false;
 		}
 	    }
@@ -436,24 +429,24 @@ int MaxLine(c50_context *Context, Tree T)
 			    break;
 
 			case 2:
-			    Ll = CharWidth(Context->schema.attribute_value_names[Att][2]);
+			    Ll = CharWidth(Context->schema.attribute_value_names[Att][2].c_str());
 			    if ( vv != 2 )
 			    {
-				Ll += CharWidth(Context->schema.attribute_value_names[Att][vv])+1;
+				Ll += CharWidth(Context->schema.attribute_value_names[Att][vv].c_str())+1;
 			    }
 			    break;
 
 			case 3:
-			    Ll = CharWidth(Context->schema.attribute_value_names[Att][Context->schema.max_attribute_value[Att]]);
+			    Ll = CharWidth(Context->schema.attribute_value_names[Att][Context->schema.max_attribute_value[Att]].c_str());
 			    if ( vv != Context->schema.max_attribute_value[Att] - 1 )
 			    {
-				Ll += CharWidth(Context->schema.attribute_value_names[Att][vv+1])+1;
+				Ll += CharWidth(Context->schema.attribute_value_names[Att][vv+1].c_str())+1;
 			    }
 		    }
 		}
 		else
 		{
-		    Ll = CharWidth(Context->schema.attribute_value_names[Att][v]) + 1;
+		    Ll = CharWidth(Context->schema.attribute_value_names[Att][v].c_str()) + 1;
 		}
 		break;
 
@@ -463,7 +456,7 @@ int MaxLine(c50_context *Context, Tree T)
 		{
 		    if ( In(vv,T->Subset[v]) )
 		    {
-			One = CharWidth(Context->schema.attribute_value_names[Att][vv]) + 6;
+			One = CharWidth(Context->schema.attribute_value_names[Att][vv].c_str()) + 6;
 			if ( One > Ll ) Ll = One;
 		    }
 		}
@@ -474,13 +467,13 @@ int MaxLine(c50_context *Context, Tree T)
 	if ( ! T->Branch[v]->NodeType &&
 	     ( v > 1 || T->Branch[v]->Cases > 0.01 ) )
 	{
-	    Ll += CharWidth(Context->schema.class_names[T->Branch[v]->Leaf]) + 6;
+	    Ll += CharWidth(Context->schema.class_name(T->Branch[v]->Leaf)) + 6;
 	}
 
 	if ( Ll > MaxLl ) MaxLl = Ll;
     }
 
-    return CharWidth(Context->schema.attribute_names[Att]) + 4 + MaxLl;
+    return CharWidth(Context->schema.attribute_names[Att].c_str()) + 4 + MaxLl;
 }
 
 
@@ -551,7 +544,7 @@ Tree Leaf(c50_context *Context, double *Freq, ClassNo NodeClass,
     ClassNo	c;
 
     Node = AllocZero(1, TreeRec);
-    std::unique_ptr<TreeRec, decltype(&FreeTree)> owner(Node, &FreeTree);
+    c50_tree_owner owner(Node);
 
     Node->ClassDist = AllocZero(Context->schema.max_class+1, CaseCount);
     if ( Freq )
@@ -728,7 +721,7 @@ Tree CopyTree(c50_context *Context, Tree T)
     New->ClassDist = Nil;
     New->Subset = Nil;
     New->Branch = Nil;
-    std::unique_ptr<TreeRec, decltype(&FreeTree)> owner(New, &FreeTree);
+    c50_tree_owner owner(New);
 
     New->ClassDist = Alloc(Context->schema.max_class+1, CaseCount);
     memcpy(New->ClassDist, T->ClassDist, (Context->schema.max_class + 1) * sizeof(CaseCount));

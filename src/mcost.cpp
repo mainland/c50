@@ -60,13 +60,13 @@ void GetMCostsInput(c50_context *Context, c50_input *Cf)
 
     while ( ReadNameInput(Context, Cf, Name, 1000, ':') )
     {
-	if ( ! (Pred = Which(Name, Context->schema.class_names, 1, Context->schema.max_class)) )
+	if ( ! (Pred = Context->schema.find_class(Name)) )
 	{
 	    Error(Context, BADCOSTCLASS, Name, "");
 	}
 
 	if ( ! ReadNameInput(Context, Cf, Name, 1000, ':') ||
-	     ! (Real = Which(Name, Context->schema.class_names, 1, Context->schema.max_class)) )
+	     ! (Real = Context->schema.find_class(Name)) )
 	{
 	    Error(Context, BADCOSTCLASS, Name, "");
 	}
@@ -89,14 +89,14 @@ void GetMCostsInput(c50_context *Context, c50_input *Cf)
 	{
 	    /*  Have a non-trivial cost entry  */
 
-	    if ( ! Context->costs.matrix )
+	    if ( ! Context->costs.has_costs() )
 	    {
 		/*  Set up cost matrices  */
 
-		Context->costs.matrix = Alloc(Context->schema.max_class+1, float *);
+		Context->costs.matrix = c50_make_table<float>(Context,
+		    Context->schema.max_class+1, Context->schema.max_class+1);
 		ForEach(p, 1, Context->schema.max_class)
 		{
-		    Context->costs.matrix[p] = Alloc(Context->schema.max_class+1, float);
 		    ForEach(r, 1, Context->schema.max_class)
 		    {
 			Context->costs.matrix[p][r] = ( p == r ? 0.0 : 1.0 );
@@ -110,7 +110,7 @@ void GetMCostsInput(c50_context *Context, c50_input *Cf)
     // Each possible actual class must have a positive, representable total
     // error cost. Otherwise binary reweighting or prediction confidence can
     // divide by zero. Individual multiclass zero entries remain valid.
-    if (Context->costs.matrix)
+    if (Context->costs.has_costs())
     {
         ForEach(r, 1, Context->schema.max_class)
         {
@@ -125,14 +125,14 @@ void GetMCostsInput(c50_context *Context, c50_input *Cf)
     /*  Don't need weights etc. for predict or interpret, or
 	if not using cost weighting  */
 
-    if ( ! (Context->costs.weighted = Context->schema.max_class == 2 && Context->cases.max_case >= 0 && Context->costs.matrix) )
+    if ( ! (Context->costs.weighted = Context->schema.max_class == 2 && Context->cases.max_case >= 0 && Context->costs.has_costs()) )
     {
 	return;
     }
 
     /*  Determine class frequency distribution  */
 
-    Context->training.class_frequencies = AllocZero(Context->schema.max_class+1, double);
+    Context->training.class_frequencies = c50_make_vector<double>(Context, static_cast<size_t>(Context->schema.max_class) + 1);
 
     if ( Context->schema.case_weight_attribute )
     {
@@ -152,7 +152,7 @@ void GetMCostsInput(c50_context *Context, c50_input *Cf)
 
     /*  Find normalised weight multipliers  */
 
-    Context->costs.weight_multipliers = Alloc(3, float);
+    Context->costs.weight_multipliers = c50_make_vector<float>(Context, 3);
 
     Sum = (Context->training.class_frequencies[1] * Context->costs.matrix[2][1] + Context->training.class_frequencies[2] * Context->costs.matrix[1][2]) /
 	  (Context->training.class_frequencies[1] + Context->training.class_frequencies[2]);
@@ -172,7 +172,7 @@ void GetMCostsInput(c50_context *Context, c50_input *Cf)
 
     Context->options.minimum_cases *= Min(Context->costs.weight_multipliers[1], Context->costs.weight_multipliers[2]);
 
-    Free(Context->training.class_frequencies);					Context->training.class_frequencies = Nil;
+    c50_release_vector(Context->training.class_frequencies);
 }
 
 

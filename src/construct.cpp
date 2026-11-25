@@ -78,24 +78,24 @@ void ConstructClassifiers(c50_context *Context)
 
     /*  Clean up after possible interrupt  */
 
-    FreeUnlessNil(Context->training.wrong_predictions);
-
-    Context->training.wrong_predictions = Alloc(Context->cases.max_case+1, ClassNo);
+    Context->training.wrong_predictions =
+	c50_make_vector<int>(Context, Context->cases.max_case+1);
 
     if ( Context->options.trials > 1 )
     {
 	/*  Context->training.boost_vote_block contains each case's class votes  */
 
-	Context->training.boost_vote_block = AllocZero(static_cast<size_t>(Context->cases.max_case + 1) *
-	              static_cast<size_t>(Context->schema.max_class + 1), float);
+	Context->training.boost_vote_block = c50_make_flat_table<float>(
+	    Context, static_cast<size_t>(Context->cases.max_case + 1),
+	    static_cast<size_t>(Context->schema.max_class) + 1);
     }
 
     /*  Preserve original case order  */
 
-    Context->cases.saved_records = Alloc(Context->cases.max_case+1, DataRec);
+    Context->cases.saved_records = c50_make_vector<DataRec>(Context, Context->cases.max_case+1);
     if ( Context->cases.max_case >= 0 )
     {
-	memcpy(Context->cases.saved_records, Context->cases.records,
+	memcpy(Context->cases.saved_records.data(), Context->cases.records.data(),
 	       (Context->cases.max_case+1) * sizeof(DataRec));
     }
 
@@ -136,17 +136,20 @@ void ConstructClassifiers(c50_context *Context)
 	/*  Update count here in case tree construction is interrupted  */
 
 	Context->trees.max_tree = Context->trees.trial;
-	Context->trees.raw[Context->trees.max_tree] = Context->trees.pruned[Context->trees.max_tree] = Nil;
-	if ( Context->options.rules ) Context->rules.sets[Context->trees.max_tree] = Nil;
+	Context->trees.raw[Context->trees.max_tree].reset();
+	Context->trees.pruned[Context->trees.max_tree].reset();
+	if ( Context->options.rules ) Context->rules.sets[Context->trees.max_tree].reset();
 
-	memset(Context->splits.tested_attributes, 0, Context->schema.max_attribute+1);		/* reset tested attributes */
+	memset(Context->splits.tested_attributes.data(), 0, Context->schema.max_attribute+1);		/* reset tested attributes */
 
-	FormTree(Context, Bp, Context->cases.max_case, 0, &Context->trees.raw[Context->trees.trial]);
+	c50_tree_slot Grown;
+	FormTree(Context, Bp, Context->cases.max_case, 0, Grown.get());
+	Context->trees.raw[Context->trees.trial] = Grown.take();
 
 	/*  Prune the raw tree to minimise expected misclassification cost  */
 
 	Verbosity(1, if ( ! Context->options.rules )
-	    PrintTree(Context, Context->trees.raw[Context->trees.trial], "Before pruning:"))
+	    PrintTree(Context, Context->trees.raw[Context->trees.trial].get(), "Before pruning:"))
 
 	NotifyStage(Context, SIMPLIFYTREE);
 	Progress(Context, -(Context->cases.max_case+1));
@@ -156,63 +159,62 @@ void ConstructClassifiers(c50_context *Context)
 
 	if ( Context->options.verbosity && ! Context->options.rules )
 	{
-	    Context->trees.pruned[Context->trees.trial] = CopyTree(Context, Context->trees.raw[Context->trees.trial]);
-	    if ( Context->costs.matrix )
+	    Context->trees.pruned[Context->trees.trial].reset(CopyTree(Context, Context->trees.raw[Context->trees.trial].get()));
+	    if ( Context->costs.has_costs() )
 	    {
-		RestoreDistribs(Context, Context->trees.raw[Context->trees.trial]);
+		RestoreDistribs(Context, Context->trees.raw[Context->trees.trial].get());
 	    }
 	}
 	else
 	{
-	    Context->trees.pruned[Context->trees.trial] = Context->trees.raw[Context->trees.trial];
-	    Context->trees.raw[Context->trees.trial] = Nil;
+	    Context->trees.pruned[Context->trees.trial] = std::move(Context->trees.raw[Context->trees.trial]);
 	}
 
 	if ( Context->cases.max_case >= 0 )
 	{
-	    memcpy(Context->cases.records, Context->cases.saved_records,
+	    memcpy(Context->cases.records.data(), Context->cases.saved_records.data(),
 		   (Context->cases.max_case+1) * sizeof(DataRec)); /* restore */
 	}
 
-	Prune(Context, Context->trees.pruned[Context->trees.trial]);
+	Prune(Context, Context->trees.pruned[Context->trees.trial].get());
 
-	AdjustAllThresholds(Context, Context->trees.pruned[Context->trees.trial]);
+	AdjustAllThresholds(Context, Context->trees.pruned[Context->trees.trial].get());
 
 	/*  Record tree parameters for later  */
 
 	if ( ! Context->trees.trial )
 	{
-	    BaseLeaves = ( Context->options.rules || Context->options.subset_splits ? TreeSize(Context->trees.pruned[0]) :
+	    BaseLeaves = ( Context->options.rules || Context->options.subset_splits ? TreeSize(Context->trees.pruned[0].get()) :
 					     ExpandedLeafCount(Context,
-						       Context->trees.pruned[0]) );
+						       Context->trees.pruned[0].get()) );
 	}
 	NoStructure = ! Context->trees.pruned[Context->trees.trial]->NodeType;
 
 	if ( Context->options.probabilistic_thresholds )
 	{
-	    SoftenThresh(Context, Context->trees.pruned[Context->trees.trial]);
+	    SoftenThresh(Context, Context->trees.pruned[Context->trees.trial].get());
 	}
 
 	if ( Context->cases.max_case >= 0 )
 	{
-	    memcpy(Context->cases.records, Context->cases.saved_records,
+	    memcpy(Context->cases.records.data(), Context->cases.saved_records.data(),
 		   (Context->cases.max_case+1) * sizeof(DataRec)); /* restore */
 	}
 
 	if ( Context->options.rules )
 	{
-	    Context->rules.sets[Context->trees.trial] = FormRules(Context, Context->trees.pruned[Context->trees.trial]);
+	    Context->rules.sets[Context->trees.trial].reset(FormRules(Context, Context->trees.pruned[Context->trees.trial].get()));
 	    NoStructure |= ! Context->rules.sets[Context->trees.trial]->SNRules;
 
-	    PrintRules(Context, Context->rules.sets[Context->trees.trial], T_Rules);
+	    PrintRules(Context, Context->rules.sets[Context->trees.trial].get(), T_Rules);
 	    c50_diagnostic_printf(Context->io.output, "\n" T_Default_class ": %s\n",
-			Context->schema.class_names[Context->rules.sets[Context->trees.trial]->SDefault]);
+			Context->schema.class_name(Context->rules.sets[Context->trees.trial]->SDefault));
 
-	    FreeTree(Context->trees.pruned[Context->trees.trial]);			Context->trees.pruned[Context->trees.trial] = Nil;
+	    Context->trees.pruned[Context->trees.trial].reset();
 	}
 	else
 	{
-	    PrintTree(Context, Context->trees.pruned[Context->trees.trial], T_Tree);
+	    PrintTree(Context, Context->trees.pruned[Context->trees.trial].get(), T_Tree);
 	}
 
 	if ( Context->trees.trial == Context->options.trials-1 ) continue;
@@ -235,15 +237,15 @@ void ConstructClassifiers(c50_context *Context)
 		continue;
 	    }
 
-	    Pred = ( Context->options.rules ? RuleClassify(Context, Context->cases.records[i], Context->rules.sets[Context->trees.trial]) :
-		     TreeClassify(Context, Context->cases.records[i], Context->trees.pruned[Context->trees.trial]) );
+	    Pred = ( Context->options.rules ? RuleClassify(Context, Context->cases.records[i], Context->rules.sets[Context->trees.trial].get()) :
+		     TreeClassify(Context, Context->cases.records[i], Context->trees.pruned[Context->trees.trial].get()) );
 
 	    Real = Class(Context->cases.records[i]);
 
 	    /*  Update boosting votes for this case.  (Note that cases
 		must have been reset to their original order.)  */
 
-	    BVote = Context->training.boost_vote_block + FlatIndex(i, Context->schema.max_class+1, 0);
+	    BVote = Context->training.boost_vote_block.data() + FlatIndex(i, Context->schema.max_class+1, 0);
 	    BVote[Pred] += Context->confidence;
 
 	    Best = BVote[0];
@@ -359,7 +361,7 @@ void ConstructClassifiers(c50_context *Context)
 	Context->costs.unit_weights = false;
     }
 
-    FreeUnlessNil(Context->cases.saved_records);				Context->cases.saved_records = Nil;
+    c50_release_vector(Context->cases.saved_records);
 
     /*  Decide whether boosting should be abandoned  */
 
@@ -377,14 +379,14 @@ void ConstructClassifiers(c50_context *Context)
 	{
 	    ForEach(Context->trees.trial, 0, Context->options.trials-1)
 	    {
-		SaveTree(Context, Context->trees.pruned[Context->trees.trial], ".tree");
+		SaveTree(Context, Context->trees.pruned[Context->trees.trial].get(), ".tree");
 	    }
 	}
 	else
 	{
 	    ForEach(Context->trees.trial, 0, Context->options.trials-1)
 	    {
-		SaveRules(Context, Context->rules.sets[Context->trees.trial], ".rules");
+		SaveRules(Context, Context->rules.sets[Context->trees.trial].get(), ".rules");
 	    }
 	}
 
@@ -400,8 +402,8 @@ void ConstructClassifiers(c50_context *Context)
 	}
     }
 
-    Free(Context->training.wrong_predictions);					Context->training.wrong_predictions = Nil;
-    FreeUnlessNil(Context->training.boost_vote_block);				Context->training.boost_vote_block = Nil;
+    c50_release_vector(Context->training.wrong_predictions);
+    c50_release_vector(Context->training.boost_vote_block);
 }
 
 
@@ -507,7 +509,8 @@ void EvaluateSingle(c50_context *Context, int Flags)
 {
     ClassNo	RealClass, PredClass;
     int		x, u, SaveUtility=0;
-    CaseNo	*ConfusionMat=Nil, *Usage=Nil, i, RawErrs=0, Errs=0;
+    std::vector<CaseNo> ConfusionMat, Usage;
+    CaseNo	i, RawErrs=0, Errs=0;
     double	ECost=0, Tests;
     Boolean	CMInfo, UsageInfo;
     [[maybe_unused]] const char *const StdR[] = { "   Before Pruning   ",
@@ -530,13 +533,13 @@ void EvaluateSingle(c50_context *Context, int Flags)
 
     if ( CMInfo )
     {
-	ConfusionMat = AllocZero(static_cast<size_t>(Context->schema.max_class + 1) *
-	                          static_cast<size_t>(Context->schema.max_class + 1), CaseNo);
+	const size_t Classes = static_cast<size_t>(Context->schema.max_class) + 1;
+	ConfusionMat = c50_make_flat_table<CaseNo>(Context, Classes, Classes);
     }
 
     if ( UsageInfo )
     {
-	Usage = AllocZero(Context->schema.max_attribute+1, CaseNo);
+	Usage = c50_make_vector<CaseNo>(Context, Context->schema.max_attribute+1);
     }
 
     Tests = Max(Context->cases.max_case+1, 1);	/* in case no useful test data! */
@@ -547,11 +550,11 @@ void EvaluateSingle(c50_context *Context, int Flags)
 
 	Context->options.utility_bands = Min(Context->options.utility_bands, Context->rules.sets[0]->SNRules);
 
-	Context->evaluation.utility_errors  = AllocZero(Context->options.utility_bands, int);
-	Context->evaluation.utility_bands = Alloc(Context->options.utility_bands, int);
-	if ( Context->costs.matrix )
+	Context->evaluation.utility_errors = c50_make_vector<int>(Context, Context->options.utility_bands);
+	Context->evaluation.utility_bands = c50_make_vector<int>(Context, Context->options.utility_bands);
+	if ( Context->costs.has_costs() )
 	{
-	    Context->evaluation.utility_costs = AllocZero(Context->options.utility_bands, double);
+	    Context->evaluation.utility_costs = c50_make_vector<double>(Context, Context->options.utility_bands);
 	}
 
 	ForEach(u, 1, Context->options.utility_bands-1)
@@ -566,12 +569,12 @@ void EvaluateSingle(c50_context *Context, int Flags)
 	c50_diagnostic_putc('\t', Context->io.output);
 	if ( Context->options.rules )
 	{
-	    c50_diagnostic_printf(Context->io.output, "%s", ( Context->costs.matrix ? ExtraC[x] : Extra[x] ));
+	    c50_diagnostic_printf(Context->io.output, "%s", ( Context->costs.has_costs() ? ExtraC[x] : Extra[x] ));
 	}
 	else
 	{
 	    Verbosity(1, c50_diagnostic_printf(Context->io.output, "%s", StdR[x]))
-	    c50_diagnostic_printf(Context->io.output, "%s", ( Context->costs.matrix ? StdPC[x] : StdP[x] ));
+	    c50_diagnostic_printf(Context->io.output, "%s", ( Context->costs.has_costs() ? StdPC[x] : StdP[x] ));
 	}
 	c50_diagnostic_putc('\n', Context->io.output);
     }
@@ -582,29 +585,29 @@ void EvaluateSingle(c50_context *Context, int Flags)
 	RealClass = Class(Context->cases.records[i]);
 	assert(RealClass > 0 && RealClass <= Context->schema.max_class);
 
-	memset(Context->splits.tested_attributes, 0, Context->schema.max_attribute+1);	/* for usage */
+	memset(Context->splits.tested_attributes.data(), 0, Context->schema.max_attribute+1);	/* for usage */
 
 	if ( Context->options.rules )
 	{
-	    PredClass = RuleClassify(Context, Context->cases.records[i], Context->rules.sets[0]);
+	    PredClass = RuleClassify(Context, Context->cases.records[i], Context->rules.sets[0].get());
 	}
 	else
 	{
 	    Verbosity(1,
-		PredClass = TreeClassify(Context, Context->cases.records[i], Context->trees.raw[0]);
+		PredClass = TreeClassify(Context, Context->cases.records[i], Context->trees.raw[0].get());
 		if ( PredClass != RealClass )
 		{
 		    RawErrs++;
 		})
 
-	    PredClass = TreeClassify(Context, Context->cases.records[i], Context->trees.pruned[0]);
+	    PredClass = TreeClassify(Context, Context->cases.records[i], Context->trees.pruned[0].get());
 	}
 	assert(PredClass > 0 && PredClass <= Context->schema.max_class);
 
 	if ( PredClass != RealClass )
 	{
 	    Errs++;
-	    if ( Context->costs.matrix ) ECost += Context->costs.matrix[PredClass][RealClass];
+	    if ( Context->costs.has_costs() ) ECost += Context->costs.matrix[PredClass][RealClass];
 	}
 
 	if ( CMInfo )
@@ -614,7 +617,7 @@ void EvaluateSingle(c50_context *Context, int Flags)
 
 	if ( UsageInfo )
 	{
-	    RecordAttUsage(Context, Context->cases.records[i], Usage);
+	    RecordAttUsage(Context, Context->cases.records[i], Usage.data());
 	}
     }
 
@@ -632,16 +635,16 @@ void EvaluateSingle(c50_context *Context, int Flags)
 	Verbosity(1,
 	{
 	    c50_diagnostic_printf(Context->io.output, "  %4d %4d(%4.1f%%)  ",
-		   TreeSize(Context->trees.raw[0]), RawErrs, CountPercent(RawErrs, Tests));
+		   TreeSize(Context->trees.raw[0].get()), RawErrs, CountPercent(RawErrs, Tests));
 	})
 
 	/*  Results for pruned tree  */
 
 	c50_diagnostic_printf(Context->io.output, "  %4d %4d(%4.1f%%)",
-	       TreeSize(Context->trees.pruned[0]), Errs, CountPercent(Errs, Tests));
+	       TreeSize(Context->trees.pruned[0].get()), Errs, CountPercent(Errs, Tests));
     }
 
-    if ( Context->costs.matrix )
+    if ( Context->costs.has_costs() )
     {
 	c50_diagnostic_printf(Context->io.output, "%7.2f", ECost / Tests);
     }
@@ -650,32 +653,30 @@ void EvaluateSingle(c50_context *Context, int Flags)
 
     if ( CMInfo )
     {
-	PrintConfusionMatrix(Context, ConfusionMat);
-	Free(ConfusionMat);
+	PrintConfusionMatrix(Context, ConfusionMat.data());
     }
 
     if ( UsageInfo )
     {
-	PrintUsageInfo(Context, Usage);
-	Free(Usage);
+	PrintUsageInfo(Context, Usage.data());
     }
 
-    if ( Context->evaluation.utility_errors )
+    if ( ! Context->evaluation.utility_errors.empty() )
     {
 	if ( ! Context->options.cross_validation )
 	{
 	    c50_diagnostic_printf(Context->io.output, "\n" T_Rule_utility_summary ":\n\n"
 			"\t" F_Rules "\t      " F_Errors "%s\n"
 			"\t" F_URules "\t      " F_UErrors "%s\n",
-			    ( Context->costs.matrix ? "   " F_Cost : "" ),
-			    ( Context->costs.matrix ? "   " F_UCost : "" ));
+			    ( Context->costs.has_costs() ? "   " F_Cost : "" ),
+			    ( Context->costs.has_costs() ? "   " F_UCost : "" ));
 
 	    ForEach(u, 1, Context->options.utility_bands-1)
 	    {
 		c50_diagnostic_printf(Context->io.output, "\t%s%d\t %4d(%4.1f%%)",
 			    ( Context->evaluation.utility_bands[u] == 1 ? "" : "1-" ), Context->evaluation.utility_bands[u],
 			    Context->evaluation.utility_errors[u], CountPercent(Context->evaluation.utility_errors[u], Tests));
-		if ( Context->costs.matrix )
+		if ( Context->costs.has_costs() )
 		{
 		    c50_diagnostic_printf(Context->io.output, "%7.2f", Context->evaluation.utility_costs[u] / Tests);
 		}
@@ -683,9 +684,9 @@ void EvaluateSingle(c50_context *Context, int Flags)
 	    }
 	}
 
-	Free(Context->evaluation.utility_errors);					Context->evaluation.utility_errors = Nil;
-	FreeUnlessNil(Context->evaluation.utility_costs);			Context->evaluation.utility_costs = Nil;
-	Free(Context->evaluation.utility_bands);					Context->evaluation.utility_bands = Nil;
+	c50_release_vector(Context->evaluation.utility_errors);
+	c50_release_vector(Context->evaluation.utility_costs);
+	c50_release_vector(Context->evaluation.utility_bands);
 
 	Context->options.utility_bands = SaveUtility;
     }
@@ -698,8 +699,10 @@ void EvaluateBoost(c50_context *Context, int Flags)
 {
     ClassNo	RealClass, PredClass;
     int		t;
-    CaseNo	*ConfusionMat=Nil, *Usage=Nil, i, *Errs, BoostErrs=0;
-    double	*ECost, BoostECost=0, Tests;
+    std::vector<CaseNo> ConfusionMat, Usage, Errs;
+    CaseNo	i, BoostErrs=0;
+    std::vector<double> ECost;
+    double	BoostECost=0, Tests;
     Boolean	CMInfo, UsageInfo;
     const char *const Multi[] = { F_Trial, F_UTrial, "" };
     const char *const StdP[] = { "  " F_DecisionTree16 "  ",
@@ -718,18 +721,18 @@ void EvaluateBoost(c50_context *Context, int Flags)
 
     if ( CMInfo )
     {
-	ConfusionMat = AllocZero(static_cast<size_t>(Context->schema.max_class + 1) *
-	                          static_cast<size_t>(Context->schema.max_class + 1), CaseNo);
+	const size_t Classes = static_cast<size_t>(Context->schema.max_class) + 1;
+	ConfusionMat = c50_make_flat_table<CaseNo>(Context, Classes, Classes);
     }
 
     if ( UsageInfo )
     {
-	Usage = AllocZero(Context->schema.max_attribute+1, CaseNo);
+	Usage = c50_make_vector<CaseNo>(Context, Context->schema.max_attribute+1);
     }
 
     Tests = Max(Context->cases.max_case+1, 1);	/* in case no useful test data! */
-    Errs = AllocZero(Context->options.trials, CaseNo);
-    ECost = AllocZero(Context->options.trials, double);
+    Errs = c50_make_vector<CaseNo>(Context, Context->options.trials);
+    ECost = c50_make_vector<double>(Context, Context->options.trials);
 
     c50_diagnostic_printf(Context->io.output, "\n");
     ForEach(t, 0, 2)
@@ -737,11 +740,11 @@ void EvaluateBoost(c50_context *Context, int Flags)
 	c50_diagnostic_printf(Context->io.output, "%s\t", Multi[t]);
 	if ( Context->options.rules )
 	{
-	    c50_diagnostic_printf(Context->io.output, "%s", ( Context->costs.matrix ? ExtraC[t] : Extra[t] ));
+	    c50_diagnostic_printf(Context->io.output, "%s", ( Context->costs.has_costs() ? ExtraC[t] : Extra[t] ));
 	}
 	else
 	{
-	    c50_diagnostic_printf(Context->io.output, "%s", ( Context->costs.matrix ? StdPC[t] : StdP[t] ));
+	    c50_diagnostic_printf(Context->io.output, "%s", ( Context->costs.has_costs() ? StdPC[t] : StdP[t] ));
 	}
 	c50_diagnostic_putc('\n', Context->io.output);
     }
@@ -756,13 +759,13 @@ void EvaluateBoost(c50_context *Context, int Flags)
     {
 	RealClass = Class(Context->cases.records[i]);
 
-	memset(Context->splits.tested_attributes, 0, Context->schema.max_attribute+1);	/* for usage */
+	memset(Context->splits.tested_attributes.data(), 0, Context->schema.max_attribute+1);	/* for usage */
 
 	PredClass = BoostClassify(Context, Context->cases.records[i], Context->options.trials-1);
 	if ( PredClass != RealClass )
 	{
 	    BoostErrs++;
-	    if ( Context->costs.matrix ) BoostECost += Context->costs.matrix[PredClass][RealClass];
+	    if ( Context->costs.has_costs() ) BoostECost += Context->costs.matrix[PredClass][RealClass];
 	}
 
 	if ( CMInfo )
@@ -772,7 +775,7 @@ void EvaluateBoost(c50_context *Context, int Flags)
 
 	if ( UsageInfo )
 	{
-	    RecordAttUsage(Context, Context->cases.records[i], Usage);
+	    RecordAttUsage(Context, Context->cases.records[i], Usage.data());
 	}
 
 	/*  Keep track of results for each trial  */
@@ -782,7 +785,7 @@ void EvaluateBoost(c50_context *Context, int Flags)
 	    if ( Context->trial_predictions[t] != RealClass )
 	    {
 		Errs[t]++;
-		if ( Context->costs.matrix ) ECost[t] += Context->costs.matrix[Context->trial_predictions[t]][RealClass];
+		if ( Context->costs.has_costs() ) ECost[t] += Context->costs.matrix[Context->trial_predictions[t]][RealClass];
 	    }
 	}
     }
@@ -801,10 +804,10 @@ void EvaluateBoost(c50_context *Context, int Flags)
 	else
 	{
 	    c50_diagnostic_printf(Context->io.output, "  %4d %4d(%4.1f%%)",
-		   TreeSize(Context->trees.pruned[t]), Errs[t], CountPercent(Errs[t], Tests));
+		   TreeSize(Context->trees.pruned[t].get()), Errs[t], CountPercent(Errs[t], Tests));
 	}
 
-	if ( Context->costs.matrix )
+	if ( Context->costs.has_costs() )
 	{
 	    c50_diagnostic_printf(Context->io.output, "%7.2f", ECost[t] / Tests);
 	}
@@ -825,7 +828,7 @@ void EvaluateBoost(c50_context *Context, int Flags)
 		BoostErrs, CountPercent(BoostErrs, Tests));
     }
 
-    if ( Context->costs.matrix )
+    if ( Context->costs.has_costs() )
     {
 	c50_diagnostic_printf(Context->io.output, "%7.2f", BoostECost / Tests);
     }
@@ -834,18 +837,13 @@ void EvaluateBoost(c50_context *Context, int Flags)
 
     if ( CMInfo )
     {
-	PrintConfusionMatrix(Context, ConfusionMat);
-	Free(ConfusionMat);
+	PrintConfusionMatrix(Context, ConfusionMat.data());
     }
 
     if ( UsageInfo )
     {
-	PrintUsageInfo(Context, Usage);
-	Free(Usage);
+	PrintUsageInfo(Context, Usage.data());
     }
-
-    Free(Errs);
-    Free(ECost);
 }
 
 
@@ -871,7 +869,8 @@ void RecordAttUsage(c50_context *Context, DataRec Case, int *Usage)
 	{
 	    Usage[Att]++;
 
-	    if ( Context->schema.attribute_definitions[Att] )
+	    if ( Context->schema.attribute_definitions[Att].defined() &&
+		 ! Context->schema.attribute_definition_uses[Att].empty() )
 	    {
 		ForEach(i, 1, Context->schema.attribute_definition_uses[Att][0])
 		{

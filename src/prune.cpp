@@ -80,7 +80,7 @@ void Prune(c50_context *Context, Tree T)
 
     EstimateErrs(Context, T, 0, Context->cases.max_case, 0, Options);
 
-    if ( Context->costs.matrix )
+    if ( Context->costs.has_costs() )
     {
 	/*  Remove any effects of Context->costs.weight_multipliers and reset leaf classes  */
 
@@ -105,22 +105,25 @@ void Prune(c50_context *Context, Tree T)
     /*  Remove impossible values from subsets and ordered splits.
 	First record possible values for discrete attributes  */
 
-    Context->pruning.possible_values = AllocZero(Context->schema.max_attribute+1, Set);
+    Context->pruning.possible_values.clear();
+    c50_resize_vector(Context, Context->pruning.possible_values,
+		      Context->schema.max_attribute+1);
     ForEach(Att, 1, Context->schema.max_attribute)
     {
 	if ( Ordered(Att) || ( Discrete(Att) && Context->options.subset_splits ) )
 	{
-	    Context->pruning.possible_values[Att] = AllocZero((Context->schema.max_attribute_value[Att]>>3)+1, Byte);
+	    Context->pruning.possible_values[Att] =
+		c50_make_vector<Byte>(Context, (Context->schema.max_attribute_value[Att]>>3)+1);
 	    ForEach(i, 1, Context->schema.max_attribute_value[Att])
 	    {
-		SetBit(i, Context->pruning.possible_values[Att]);
+		SetBit(i, Context->pruning.possible_values[Att].data());
 	    }
 	}
     }
 
     CheckSubsets(Context, T, true);
 
-    FreeVector((void **) Context->pruning.possible_values, 1, Context->schema.max_attribute);	Context->pruning.possible_values = Nil;
+    c50_release_vector(Context->pruning.possible_values);
 
     /*  For multibranch splits, merge non-occurring values.  For trees
 	(first boosting trial only), also merge leaves of same class  */
@@ -222,7 +225,7 @@ void EstimateErrs(c50_context *Context, Tree T, CaseNo Fp, CaseNo Lp,
 	    {
 		LocalVerbosity(3,
 		    Intab(Sh);
-		    c50_diagnostic_printf(Context->io.output, "%s (%.2f:%.2f/%.2f)\n", Context->schema.class_names[T->Leaf],
+		    c50_diagnostic_printf(Context->io.output, "%s (%.2f:%.2f/%.2f)\n", Context->schema.class_name(T->Leaf),
 			    T->Cases, LeafErrs, T->Errors))
 	    }
 	}
@@ -372,7 +375,7 @@ void EstimateErrs(c50_context *Context, Tree T, CaseNo Fp, CaseNo Lp,
     LocalVerbosity(2,
 	Intab(Sh);
 	c50_diagnostic_printf(Context->io.output, "%s:  [%d%%  N=%.2f  tree=%.2f  leaf=%.2f+%.2f",
-		Context->schema.attribute_names[T->Tested],
+		Context->schema.attribute_names[T->Tested].c_str(),
 		(int) ((TreeErrs * 100) / (T->Cases + 0.001)),
 		T->Cases, TreeErrs, LeafErrs, ExtraLeafErrs);
 	if ( BestBr )
@@ -397,7 +400,7 @@ void EstimateErrs(c50_context *Context, Tree T, CaseNo Fp, CaseNo Lp,
     {
 	LocalVerbosity(2,
 	    Intab(Sh);
-	    c50_diagnostic_printf(Context->io.output, "Replaced with leaf %s\n", Context->schema.class_names[T->Leaf]))
+	    c50_diagnostic_printf(Context->io.output, "Replaced with leaf %s\n", Context->schema.class_name(T->Leaf)))
 
 	UnSprout(T);
 	T->Errors = LeafErrs + ExtraLeafErrs;
@@ -492,7 +495,7 @@ void GlobalPrune(c50_context *Context, Tree T)
 	BaseErrs = T->Errors;
     }
 
-    Context->pruning.minimum_cost_subtrees = Alloc(T->Leaves, Tree);
+    Context->pruning.minimum_cost_subtrees = c50_make_vector<Tree>(Context, T->Leaves);
 
     /*  Additional error limit set at 1SE  */
 
@@ -544,7 +547,7 @@ void GlobalPrune(c50_context *Context, Tree T)
 	Verbosity(2, c50_diagnostic_printf(Context->io.output, "\tremaining=%.1f\n", Context->pruning.maximum_extra_errors))
     }
 
-    Free(Context->pruning.minimum_cost_subtrees);
+    c50_release_vector(Context->pruning.minimum_cost_subtrees);
 }
 
 
@@ -671,7 +674,6 @@ void InsertParents(c50_context *Context, Tree T, Tree P)
 void CheckSubsets(c50_context *Context, Tree T, Boolean PruneDefaults)
 /*   ------------  */
 {
-    Set		HoldValues;
     int		v, vv, x, Bytes, b, First, Any=0;
     Attribute	A;
     Tree	LeafBr;
@@ -682,7 +684,7 @@ void CheckSubsets(c50_context *Context, Tree T, Boolean PruneDefaults)
 	A = T->Tested;
 
 	Bytes = (Context->schema.max_attribute_value[A]>>3) + 1;
-	HoldValues = Alloc(Bytes, Byte);
+	std::vector<Byte> HoldValues = c50_make_vector<Byte>(Context, Bytes);
 
 	/*  For non-ordered attributes the last (default) branch contains
 	    all values that do not appear in the data.  See whether this
@@ -706,7 +708,7 @@ void CheckSubsets(c50_context *Context, Tree T, Boolean PruneDefaults)
 
 	/*  Process each subtree, leaving only values in branch subset  */
 
-	CopyBits(Bytes, Context->pruning.possible_values[A], HoldValues);
+	CopyBits(Bytes, Context->pruning.possible_values[A].data(), HoldValues.data());
 
 	ForEach(v, 1, T->Forks)
 	{
@@ -716,21 +718,19 @@ void CheckSubsets(c50_context *Context, Tree T, Boolean PruneDefaults)
 	    {
 		ForEach(vv, 1, Context->schema.max_attribute_value[A])
 		{
-		    if ( In(vv, T->Subset[v]) && ! In(vv, HoldValues) )
+		    if ( In(vv, T->Subset[v]) && ! In(vv, HoldValues.data()) )
 		    {
 			ResetBit(vv, T->Subset[v]);
 		    }
 		}
 	    }
 
-	    CopyBits(Bytes, T->Subset[v], Context->pruning.possible_values[A]);
+	    CopyBits(Bytes, T->Subset[v], Context->pruning.possible_values[A].data());
 
 	    CheckSubsets(Context, T->Branch[v], PruneDefaults);
 	}
 
-	CopyBits(Bytes, HoldValues, Context->pruning.possible_values[A]);
-
-	Free(HoldValues);
+	CopyBits(Bytes, HoldValues.data(), Context->pruning.possible_values[A].data());
 
 	/*  See whether branches other than N/A can be merged.
 	    This cannot be done for ordered attributes since the

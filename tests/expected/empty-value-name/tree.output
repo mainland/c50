@@ -1,0 +1,48 @@
+
+C5.0 [Release 2.07 GPL Edition] <timestamp>
+-------------------------------
+
+    Options:
+	Application `empty-value-name'
+
+Class specified by attribute `y'
+
+*** line 1 of `empty-value-name.data': missing name or value before `,'
+
+*** line 2 of `empty-value-name.data': missing name or value before `,'
+
+*** line 3 of `empty-value-name.data': missing name or value before `,'
+
+*** line 4 of `empty-value-name.data': missing name or value before `,'
+
+*** line 5 of `empty-value-name.data': missing name or value before `,'
+
+Read 25 cases (3 attributes) from empty-value-name.data
+
+Decision tree:
+
+a = : p (5)
+a in {x,z}: q (20)
+
+
+Evaluation on training data (25 cases):
+
+	    Decision Tree
+	  ----------------
+	  Size      Errors
+
+	     2    0( 0.0%)   <<
+
+
+	   (a)   (b)    <-classified as
+	  ----  ----
+	     5          (a): class p
+	          20    (b): class q
+
+
+	Attribute usage:
+
+	    100%  a
+
+
+Time: <elapsed> secs

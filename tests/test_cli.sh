@@ -1014,6 +1014,13 @@ run_case soft-threshold-sampled-case tree tree -p -m 1 -S 50 -I 6
 run_case soft-threshold-boosting tree tree -p -t 5 -m 1
 run_case implicit implicit tree
 run_case implicit-unknown tree tree
+# An empty data field is a value of a "discrete N" attribute, as in Release
+# 2.07. A definition compares its name with the empty string and with the
+# unknown literal. A value that no case has taken has no name at all.
+run_case empty-value-definition tree tree
+run_case empty-value-unknown tree tree
+run_case empty-value-name tree tree
+run_case unset-value tree tree
 run_case implicit-literals tree tree
 run_case implicit-log tree tree
 run_case implicit-divide tree tree

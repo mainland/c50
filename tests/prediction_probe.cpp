@@ -52,8 +52,8 @@ static void predict(c50_context *Context, void *arguments)
     GetNames(Context, &NamesInput);
     NamesFile.reset();
 
-    Context->cases.some_missing = AllocZero(Context->schema.max_attribute+1, Boolean);
-    Context->cases.some_not_applicable = AllocZero(Context->schema.max_attribute+1, Boolean);
+    Context->cases.some_missing = c50_make_vector<unsigned char>(Context, Context->schema.max_attribute+1);
+    Context->cases.some_not_applicable = c50_make_vector<unsigned char>(Context, Context->schema.max_attribute+1);
 
     /*  The model reads from memory, as the library does.  The costs file
 	is optional because a model that does not declare costs ignores it.  */
@@ -70,29 +70,37 @@ static void predict(c50_context *Context, void *arguments)
 
     if ( Context->options.rules )
     {
-        Context->rules.sets = AllocZero(Context->options.trials+1, CRuleSet);
+        Context->rules.sets = c50_make_vector<c50_ruleset_owner>(
+            Context, Context->options.trials+1);
         ForEach(Context->trees.trial, 0, Context->options.trials-1)
         {
-            InRulesAt(Context, &ModelInput,
-                      &Context->rules.sets[Context->trees.trial]);
+            c50_ruleset_slot Read;
+            InRulesAt(Context, &ModelInput, Read.get());
+            Context->rules.sets[Context->trees.trial] = Read.take();
         }
-        Context->most_specific_rules = Alloc(Context->schema.max_class+1, CRule);
+        Context->most_specific_rules = c50_make_vector<CRule>(
+            Context, static_cast<size_t>(Context->schema.max_class) + 1);
     }
     else
     {
-        Context->trees.pruned = AllocZero(Context->options.trials+1, Tree);
+        Context->trees.pruned = c50_make_vector<c50_tree_owner>(
+            Context, Context->options.trials+1);
         ForEach(Context->trees.trial, 0, Context->options.trials-1)
         {
-            InTreeAt(Context, &ModelInput,
-                     &Context->trees.pruned[Context->trees.trial]);
+            c50_tree_slot Read;
+            InTreeAt(Context, &ModelInput, Read.get());
+            Context->trees.pruned[Context->trees.trial] = Read.take();
         }
     }
 
     Context->default_class =
         ( Context->options.rules ? Context->rules.sets[0]->SDefault : Context->trees.pruned[0]->Leaf );
-    Context->class_sum = AllocZero(Context->schema.max_class+1, float);
-    Context->votes = AllocZero(Context->schema.max_class+1, float);
-    Context->trial_predictions = AllocZero(Context->options.trials, ClassNo);
+    Context->class_sum = c50_make_vector<float>(
+        Context, static_cast<size_t>(Context->schema.max_class) + 1);
+    Context->votes = c50_make_vector<float>(
+        Context, static_cast<size_t>(Context->schema.max_class) + 1);
+    Context->trial_predictions = c50_make_vector<ClassNo>(
+        Context, static_cast<size_t>(Context->options.trials));
 
     if ( ! (F = GetFile(Context, ".test", "r")) ) Error(Context, NOFILE, "", "");
     GetData(Context, c50_file(F), false, false);
@@ -100,7 +108,7 @@ static void predict(c50_context *Context, void *arguments)
     printf("case,actual,predicted,confidence");
     ForEach(c, 1, Context->schema.max_class)
     {
-        printf(",score(%s)", Context->schema.class_names[c]);
+        printf(",score(%s)", Context->schema.class_name(c));
     }
     putchar('\n');
 
@@ -108,8 +116,8 @@ static void predict(c50_context *Context, void *arguments)
     {
         Actual = Class(Context->cases.records[i]);
         Predicted = Classify(Context, Context->cases.records[i]);
-        printf("%d,%s,%s,%.7g", i+1, Context->schema.class_names[Actual],
-               Context->schema.class_names[Predicted], Context->confidence);
+        printf("%d,%s,%s,%.7g", i+1, Context->schema.class_name(Actual),
+               Context->schema.class_name(Predicted), Context->confidence);
         ForEach(c, 1, Context->schema.max_class)
         {
             printf(",%.7g", Context->class_sum[c]);

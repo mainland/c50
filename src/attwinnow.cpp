@@ -59,7 +59,7 @@ void WinnowAtts(c50_context *Context)
     Attribute	Att, Removed=0, Best;
     CaseNo	i, Bp, Ep;
     float	Base;
-    Boolean	First=true, *Upper;
+    Boolean	First=true;
     ClassNo	c;
     Context->attributes_winnowed = false;
 
@@ -78,7 +78,7 @@ void WinnowAtts(c50_context *Context)
 
     /*  Save original case order  */
 
-    Context->cases.saved_records = Alloc(Context->cases.max_case+1, DataRec);
+    Context->cases.saved_records = c50_make_vector<DataRec>(Context, Context->cases.max_case+1);
     ForEach(i, 0, Context->cases.max_case)
     {
 	Context->cases.saved_records[i] = Context->cases.records[i];
@@ -86,7 +86,7 @@ void WinnowAtts(c50_context *Context)
 
     /*  Split the cases into two halves with equal class frequencies  */
 
-    Upper = AllocZero(Context->schema.max_class+1, Boolean);
+    std::vector<Boolean> Upper = c50_make_vector<Boolean>(Context, static_cast<size_t>(Context->schema.max_class) + 1);
 
     Bp = 0;
     Ep = Context->cases.max_case;
@@ -106,14 +106,12 @@ void WinnowAtts(c50_context *Context)
 	Upper[c] = ! Upper[c];
     }
 
-    Free(Upper);
-
     /*  Use first 50% of the cases for building a winnowing tree
 	and remaining 50% for measuring attribute importance  */
 
-    Context->training.attribute_importance = AllocZero(Context->schema.max_attribute+1, float);
-    Context->training.split_attributes  = AllocZero(Context->schema.max_attribute+1, Boolean);
-    Context->training.used_attributes   = AllocZero(Context->schema.max_attribute+1, Boolean);
+    Context->training.attribute_importance = c50_make_vector<float>(Context, static_cast<size_t>(Context->schema.max_attribute) + 1);
+    Context->training.split_attributes  = c50_make_vector<Boolean>(Context, static_cast<size_t>(Context->schema.max_attribute) + 1);
+    Context->training.used_attributes   = c50_make_vector<Boolean>(Context, static_cast<size_t>(Context->schema.max_attribute) + 1);
 
     Base = TrialTreeCost(Context, true);
 
@@ -138,7 +136,7 @@ void WinnowAtts(c50_context *Context)
 	    {
 		Context->training.attribute_importance[Att] = 1;
 		Context->schema.special_status[Att] ^= SKIP;
-		Verbosity(1, c50_diagnostic_printf(Context->io.output, "  re-including %s\n", Context->schema.attribute_names[Att]))
+		Verbosity(1, c50_diagnostic_printf(Context->io.output, "  re-including %s\n", Context->schema.attribute_names[Att].c_str()))
 	    }
 	}
 
@@ -194,17 +192,17 @@ void WinnowAtts(c50_context *Context)
 		{
 		    c50_diagnostic_printf(Context->io.output, "%7d%%  %s\n",
 			    (int) (Percentage + 0.5),
-			    Context->schema.attribute_names[Best]);
+			    Context->schema.attribute_names[Best].c_str());
 		}
 		else
 		{
 		    c50_diagnostic_printf(Context->io.output, "%7s%%  %s\n", "inf",
-			    Context->schema.attribute_names[Best]);
+			    Context->schema.attribute_names[Best].c_str());
 		}
 	    }
 	    else
 	    {
-		c50_diagnostic_printf(Context->io.output, "     <1%%  %s\n", Context->schema.attribute_names[Best]);
+		c50_diagnostic_printf(Context->io.output, "     <1%%  %s\n", Context->schema.attribute_names[Best].c_str());
 	    }
 	    Context->training.attribute_importance[Best] = 0;
 	}
@@ -219,7 +217,7 @@ void WinnowAtts(c50_context *Context)
 	Context->splits.discrete_attribute_count = 0;
 	ForEach(Att, 1, Context->schema.max_attribute)
 	{
-	    if ( Context->splits.discrete_frequencies[Att] && ! Skip(Att) )
+	    if ( ! Context->splits.discrete_frequencies[Att].empty() && ! Skip(Att) )
 	    {
 		Context->splits.discrete_attributes[Context->splits.discrete_attribute_count++] = Att;
 	    }
@@ -233,10 +231,10 @@ void WinnowAtts(c50_context *Context)
 	Context->cases.records[i] = Context->cases.saved_records[i];
     }
 
-    FreeUnlessNil(Context->cases.saved_records);				Context->cases.saved_records = Nil;
-    FreeUnlessNil(Context->training.attribute_importance);				Context->training.attribute_importance = Nil;
-    FreeUnlessNil(Context->training.split_attributes);				Context->training.split_attributes = Nil;
-    FreeUnlessNil(Context->training.used_attributes);				Context->training.used_attributes = Nil;
+    c50_release_vector(Context->cases.saved_records);
+    c50_release_vector(Context->training.attribute_importance);
+    c50_release_vector(Context->training.split_attributes);
+    c50_release_vector(Context->training.used_attributes);
 
     Context->progress.stage = 0;
 }
@@ -277,30 +275,32 @@ float TrialTreeCost(c50_context *Context, Boolean FirstTime)
     Context->options.verbosity = 0;
     Context->cases.max_case   = Cut;
 
-    memset(Context->splits.tested_attributes, 0, Context->schema.max_attribute+1);		/* reset tested attributes */
+    memset(Context->splits.tested_attributes.data(), 0, Context->schema.max_attribute+1);		/* reset tested attributes */
 
     SetMinGainThresh(Context);
-    FormTree(Context, 0, Cut, 0, &Context->trees.winnow);
+    c50_tree_slot Grown;
+    FormTree(Context, 0, Cut, 0, Grown.get());
+    Context->trees.winnow = Grown.take();
 
     if ( FirstTime )
     {
 	/*  Find attributes used in unpruned tree  */
 
-	ScanTree(Context->trees.winnow, Context->training.split_attributes);
+	ScanTree(Context->trees.winnow.get(), Context->training.split_attributes.data());
     }
 
-    Prune(Context, Context->trees.winnow);
+    Prune(Context, Context->trees.winnow.get());
 
     Context->options.verbosity = SaveVERBOSITY;
     Context->cases.max_case   = SaveMaxCase;
     Context->options.minimum_cases  = SaveMINITEMS;
 
     Verbosity(2,
-	PrintTree(Context, Context->trees.winnow, "Winnowing tree:");
+	PrintTree(Context, Context->trees.winnow.get(), "Winnowing tree:");
 	c50_diagnostic_printf(Context->io.output, "\n  training error cost %g\n",
-		ErrCost(Context, Context->trees.winnow, 0, Cut)))
+		ErrCost(Context, Context->trees.winnow.get(), 0, Cut)))
 
-    Base = ErrCost(Context, Context->trees.winnow, Cut+1, Context->cases.max_case);
+    Base = ErrCost(Context, Context->trees.winnow.get(), Cut+1, Context->cases.max_case);
 
     Verbosity(1,
 	c50_diagnostic_printf(Context->io.output, "  initial error cost %g\n", Base))
@@ -309,7 +309,7 @@ float TrialTreeCost(c50_context *Context, Boolean FirstTime)
     {
 	/*  Check each attribute used in pruned tree  */
 
-	ScanTree(Context->trees.winnow, Context->training.used_attributes);
+	ScanTree(Context->trees.winnow.get(), Context->training.used_attributes.data());
 
 	ForEach(Att, 1, Context->schema.max_attribute)
 	{
@@ -319,7 +319,7 @@ float TrialTreeCost(c50_context *Context, Boolean FirstTime)
 		Verbosity(1,
 		    if ( Att != Context->schema.class_attribute && ! Skip(Att) )
 		    {
-			c50_diagnostic_printf(Context->io.output, "  %s not used\n", Context->schema.attribute_names[Att]);
+			c50_diagnostic_printf(Context->io.output, "  %s not used\n", Context->schema.attribute_names[Att].c_str());
 		    })
 
 		if ( Context->training.split_attributes[Att] )
@@ -334,7 +334,7 @@ float TrialTreeCost(c50_context *Context, Boolean FirstTime)
 
 	    Context->schema.special_status[Att] ^= SKIP;
 
-	    Cost = ErrCost(Context, Context->trees.winnow, Cut+1, Context->cases.max_case);
+	    Cost = ErrCost(Context, Context->trees.winnow.get(), Cut+1, Context->cases.max_case);
 
 	    Context->training.attribute_importance[Att] =
 		( Cost < Base ? -1 :
@@ -342,17 +342,14 @@ float TrialTreeCost(c50_context *Context, Boolean FirstTime)
 		  Cost > 0 ? std::numeric_limits<float>::infinity() : 1 );
 	    Verbosity(1,
 		c50_diagnostic_printf(Context->io.output, "  error cost without %s = %g%s\n",
-			    Context->schema.attribute_names[Att], Cost,
+			    Context->schema.attribute_names[Att].c_str(), Cost,
 			    ( Cost < Base ? " - excluded" : "" )))
 
 	    Context->schema.special_status[Att] ^= SKIP;
 	}
     }
 
-    if ( Context->trees.winnow )
-    {
-	FreeTree(Context->trees.winnow);				Context->trees.winnow = Nil;
-    }
+    Context->trees.winnow.reset();
 
     return Base;
 }
@@ -373,7 +370,7 @@ float ErrCost(c50_context *Context, Tree T, CaseNo Fp, CaseNo Lp)
     float	ErrCost=0;
     ClassNo	Pred;
 
-    if ( Context->costs.matrix )
+    if ( Context->costs.has_costs() )
     {
 	ForEach(i, Fp, Lp)
 	{
