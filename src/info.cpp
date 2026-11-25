@@ -126,7 +126,7 @@ void PrintDistribution(c50_context *Context, Attribute Att,
     c50_diagnostic_printf(Context->io.output, "\n\t\t\t ");
     ForEach(c, 1, Context->schema.max_class)
     {
-	c50_diagnostic_printf(Context->io.output, "%7.6s", Context->schema.class_names[c]);
+	c50_diagnostic_printf(Context->io.output, "%7.6s", Context->schema.class_name(c));
     }
     c50_diagnostic_printf(Context->io.output, "\n");
 
@@ -135,7 +135,7 @@ void PrintDistribution(c50_context *Context, Attribute Att,
 	if ( ShowNames )
 	{
 	    Val = ( ! v ? "unknown" :
-		    Context->schema.max_attribute_value[Att] ? Context->schema.attribute_value_names[Att][v] :
+		    Context->schema.max_attribute_value[Att] ? Context->schema.attribute_value_names[Att][v].c_str() :
 		    v == 1 ? "N/A" :
 		    v == 2 ? "below" : "above" );
 	    c50_diagnostic_printf(Context->io.output, "\t\t[%-7.7s:", Val);

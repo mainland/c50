@@ -61,7 +61,7 @@ ClassNo TreeClassify(c50_context *Context, DataRec Case, Tree DecisionTree)
 
     FindLeaf(Context, Case, DecisionTree, Nil, 1.0);
 
-    return SelectClass(Context, 1, (Boolean)(Context->costs.matrix != Nil));
+    return SelectClass(Context, 1, (Boolean)(Context->costs.has_costs()));
 }
 
 
@@ -90,7 +90,7 @@ void FindLeaf(c50_context *Context, DataRec Case, Tree T, Tree PT,
 	return;
     }
 
-    if ( T->NodeType && Context->splits.tested_attributes )
+    if ( T->NodeType && ! Context->splits.tested_attributes.empty() )
     {
 	Context->splits.tested_attributes[T->Tested] = true;	/* for usage */
     }
@@ -267,7 +267,7 @@ ClassNo RuleClassify(c50_context *Context, DataRec Case, CRuleSet RS)
 
     /*  Must sort rules if using utility bands  */
 
-    if ( Context->evaluation.utility_bands )
+    if ( ! Context->evaluation.utility_bands.empty() )
     {
 	SortActive(Context);
     }
@@ -279,14 +279,14 @@ ClassNo RuleClassify(c50_context *Context, DataRec Case, CRuleSet RS)
 	r = Context->active_rules[a];
 	R = RS->SRule[r];
 
-	if ( Context->splits.tested_attributes )
+	if ( ! Context->splits.tested_attributes.empty() )
 	{
 	    ForEach(d, 1, R->Size)
 	    {
 		Context->splits.tested_attributes[R->Lhs[d]->Tested] = true;	/* for usage */
 	    }
 	}
-	if ( Context->evaluation.utility_bands )
+	if ( ! Context->evaluation.utility_bands.empty() )
 	{
 	    CheckUtilityBand(Context, &u, r, Class(Case), RS->SDefault);
 	}
@@ -307,7 +307,7 @@ ClassNo RuleClassify(c50_context *Context, DataRec Case, CRuleSet RS)
 
     /*  Flush any remaining utility bands  */
 
-    if ( Context->evaluation.utility_bands )
+    if ( ! Context->evaluation.utility_bands.empty() )
     {
 	CheckUtilityBand(Context, &u, RS->SNRules+1, Class(Case),
 			 RS->SDefault);
@@ -433,10 +433,9 @@ Boolean Matches(c50_context *Context, CRule R, DataRec Case)
 void CheckActiveSpace(c50_context *Context, int N)
 /*   ----------------  */
 {
-    if ( Context->active_rule_capacity <= N )
+    if ( Context->active_rules.size() <= (size_t) N )
     {
-        Realloc(Context->active_rules, N + 1, RuleNo);
-        Context->active_rule_capacity = N + 1;
+        c50_resize_vector(Context, Context->active_rules, (size_t) N + 1);
     }
 }
 
@@ -538,7 +537,7 @@ void CheckUtilityBand(c50_context *Context, int *u, RuleNo r,
 	if ( c != Actual )
 	{
 	    Context->evaluation.utility_errors[*u]++;
-	    if ( Context->costs.matrix ) Context->evaluation.utility_costs[*u] += Context->costs.matrix[c][Actual];
+	    if ( Context->costs.has_costs() ) Context->evaluation.utility_costs[*u] += Context->costs.matrix[c][Actual];
 	}
 
 	(*u)++;
@@ -576,8 +575,8 @@ ClassNo BoostClassify(c50_context *Context, DataRec Case, int MaxTrial)
 
     ForEach(t, 0, MaxTrial)
     {
-	Best = ( Context->options.rules ? RuleClassify(Context, Case, Context->rules.sets[t]) :
-		 TreeClassify(Context, Case, Context->trees.pruned[t]) );
+	Best = ( Context->options.rules ? RuleClassify(Context, Case, Context->rules.sets[t].get()) :
+		 TreeClassify(Context, Case, Context->trees.pruned[t].get()) );
 
 	Context->votes[Best] += Context->confidence;
 	Total += Context->confidence;
@@ -662,8 +661,8 @@ ClassNo Classify(c50_context *Context, DataRec Case)
 {
 
     return ( Context->options.trials > 1 ? BoostClassify(Context, Case, Context->options.trials-1) :
-	     Context->options.rules ?	  RuleClassify(Context, Case, Context->rules.sets[0]) :
-		  TreeClassify(Context, Case, Context->trees.pruned[0]) );
+	     Context->options.rules ?	  RuleClassify(Context, Case, Context->rules.sets[0].get()) :
+		  TreeClassify(Context, Case, Context->trees.pruned[0].get()) );
 }
 
 
@@ -699,21 +698,21 @@ float Interpolate(Tree T, ContValue Val)
 void FreeClassifier(c50_context *Context, int trial)
 /*   --------------  */
 {
-    if ( Context->trees.raw )
+    const size_t Slot = static_cast<size_t>(trial);
+
+    if ( Slot < Context->trees.raw.size() )
     {
-	FreeTree(Context->trees.raw[trial]);
-	Context->trees.raw[trial] = Nil;
+	Context->trees.raw[Slot].reset();
     }
 
-    if ( Context->trees.pruned )
+    if ( Slot < Context->trees.pruned.size() )
     {
-	FreeTree(Context->trees.pruned[trial]);
-	Context->trees.pruned[trial] = Nil;
+	Context->trees.pruned[Slot].reset();
     }
 
-    if ( Context->options.rules && Context->rules.sets && Context->rules.sets[trial] )
+    if ( Slot < Context->rules.sets.size() )
     {
-	FreeRules(Context->rules.sets[trial]);			Context->rules.sets[trial] = Nil;
+	Context->rules.sets[Slot].reset();
     }
 }
 

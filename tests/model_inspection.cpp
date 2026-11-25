@@ -190,6 +190,35 @@ void ensembles(const std::string &fixtures)
                 require(before.score(row, label) == after.score(row, label), "unchanged ensemble scores");
     }
 }
+
+// A "discrete N" attribute takes an empty data field as a value of its own.
+// The command-line program writes it as an empty name, and inspection reports
+// it as a value.
+void empty_value_name(const std::string &fixtures)
+{
+    const auto schema = read_file(fixtures + "/empty-value-name/empty-value-name.names");
+    const auto tree = read_file(fixtures + "/../expected/empty-value-name/tree.tree");
+    c50::context context;
+    auto model = c50::model::load(context, c50::model_kind::tree, schema, tree);
+    auto snapshot = model.inspect(context);
+    const auto &root = snapshot.trees.at(0).nodes.at(0);
+    require(root.branches.size() == 3 &&
+            root.branches[1].condition.values == std::vector<std::string>{""} &&
+            root.branches[2].condition.values == std::vector<std::string>{"x", "z"},
+            "an empty value name is a name");
+}
+
+// A "discrete N" attribute that has no value of its own yet sends an unseen
+// value to a slot that holds no name, which differs from an empty name.
+void unset_value_slot(const std::string &fixtures)
+{
+    const auto schema = read_file(fixtures + "/unset-value/unset-value.names");
+    const auto tree = read_file(fixtures + "/../expected/unset-value/tree.tree");
+    c50::context context;
+    auto model = c50::model::load(context, c50::model_kind::tree, schema, tree);
+    auto predictions = model.predict(context, "x, 25, ?\n");
+    require(predictions.class_index(0) == 0, "an unseen value has no name");
+}
 } // namespace
 
 int main(int argc, char **argv)
@@ -201,6 +230,8 @@ int main(int argc, char **argv)
         rules_contract();
         require(argc == 2, "expected fixture directory");
         ensembles(argv[1]);
+        empty_value_name(argv[1]);
+        unset_value_slot(argv[1]);
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
         return 1;

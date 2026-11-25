@@ -50,20 +50,17 @@ namespace {
 struct RuleTreeDepthExceeded {};
 constexpr int MaxRuleTreeDepth = 512;
 
+/* Resets the rule tree state on every exit, so that its borrowed conditions do
+ * not outlive the rules that own them. */
 struct RuleTreeScratch {
     c50_rule_tree_state &state;
     ~RuleTreeScratch()
     {
-        free(state.tests);
-        free(state.tests_used);
-        free(state.test_occurrences);
-        free(state.rule_conditions_satisfied);
-        state.tests = nullptr;
+        c50_release_vector(state.tests);
+        c50_release_vector(state.tests_used);
+        c50_release_vector(state.test_occurrences);
+        c50_release_vector(state.rule_conditions_satisfied);
         state.test_count = 0;
-        state.test_capacity = 0;
-        state.test_occurrences = nullptr;
-        state.rule_conditions_satisfied = nullptr;
-        state.tests_used = nullptr;
     }
 };
 }
@@ -81,7 +78,7 @@ void ConstructRuleTree(c50_context *Context, CRuleSet RS)
     int		r, c;
     RuleTreeScratch Scratch{Context->rule_tree};
 
-    Context->rule_tree.tests = Alloc((Context->rule_tree.test_capacity = 1000), Condition);
+    Context->rule_tree.tests = c50_make_vector<Condition>(Context, 1000);
     Context->rule_tree.test_count = 0;
 
     std::unique_ptr<RuleNo[], decltype(&free)> All(Alloc(RS->SNRules, RuleNo), &free);
@@ -95,10 +92,13 @@ void ConstructRuleTree(c50_context *Context, CRuleSet RS)
 	}
     }
 
-    Context->rule_tree.test_occurrences = Alloc(Context->rule_tree.test_count, int);
-    Context->rule_tree.tests_used  = AllocZero(Context->rule_tree.test_count, Boolean);
+    Context->rule_tree.test_occurrences = c50_make_vector<int>(
+        Context, static_cast<size_t>(Context->rule_tree.test_count));
+    Context->rule_tree.tests_used = c50_make_vector<Boolean>(
+        Context, static_cast<size_t>(Context->rule_tree.test_count));
 
-    Context->rule_tree.rule_conditions_satisfied = AllocZero(RS->SNRules+1, int);
+    Context->rule_tree.rule_conditions_satisfied = c50_make_vector<int>(
+        Context, static_cast<size_t>(RS->SNRules) + 1);
 
     try
     {
@@ -164,9 +164,10 @@ void SetTestIndex(c50_context *Context, Condition C)
 
     /*  New test -- make sure have enough space  */
 
-    if ( Context->rule_tree.test_count >= Context->rule_tree.test_capacity )
+    if ( (size_t) Context->rule_tree.test_count >= Context->rule_tree.tests.size() )
     {
-	Realloc(Context->rule_tree.tests, (Context->rule_tree.test_capacity += 1000), Condition);
+	c50_resize_vector(Context, Context->rule_tree.tests,
+			  Context->rule_tree.tests.size() + 1000);
     }
 
     Context->rule_tree.tests[Context->rule_tree.test_count] = C;

@@ -1,0 +1,5 @@
+y.
+a: discrete 5.
+d := a = ?.
+b: continuous.
+y: p, q.

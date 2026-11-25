@@ -72,6 +72,95 @@ static int check_failed_read_closes_file(c50_context *context)
 }
 #endif
 
+/* Read data from text into context, as the file reader does. */
+static void read_cases(c50_context *context, const std::string &text,
+                       Boolean train)
+{
+    c50_input input;
+
+    c50_input_init_memory(&input, text.data(), text.size());
+    GetDataInput(context, &input, train, false);
+}
+
+/* Cases keep their layout: the weight sits just before the record, new
+   storage is zero, and a discarded case gives its slot to the next one.
+   Cases read later are appended, and more cases than one block holds fill
+   a second block without moving the first. Freeing the data empties the
+   context and the next read starts afresh. Names have the attributes
+   label, signal, and weight, so that records are four values wide. */
+static int check_case_storage(c50_context *context)
+{
+    FreeData(context);
+    if ( context->cases.max_case != -1 || ! context->cases.records.empty() ||
+         ! context->cases.memory_blocks.empty() ||
+         ! context->ignored_values.empty() ) return 1;
+
+    /*  Storage is zero before a case is filled in  */
+
+    DataRec fresh = NewCase(context);
+    const int width = context->schema.max_attribute + 2;
+    for ( int i = -1; i < width - 1; i++ )
+    {
+        if ( fresh[i]._discr_val != 0 || fresh[i]._cont_val != 0 ) return 1;
+    }
+    DataRec second = NewCase(context);
+    if ( second != fresh + width ) return 1;
+    FreeLastCase(context, second);
+    if ( NewCase(context) != second ) return 1;
+    FreeLastCase(context, second);
+    FreeLastCase(context, fresh);
+    if ( NewCase(context) != fresh ) return 1;
+    FreeLastCase(context, fresh);
+
+    /*  A case of unknown class is discarded, and the weight slot before a
+	record is its own  */
+
+    read_cases(context,
+               "a, 1, 3, low\nb, 2, 5, ?\nc, 3, 7, high\n", true);
+    if ( context->cases.max_case != 1 ) return 1;
+    if ( Weight(context->cases.records[0]) != 0 ||
+         Weight(context->cases.records[1]) != 0 ) return 1;
+    Weight(context->cases.records[1]) = 7;
+    if ( CVal(context->cases.records[0], 3) != 3 ||
+         Class(context->cases.records[0]) != 1 ) return 1;
+    if ( CVal(context->cases.records[1], 2) != 3 ||
+         Class(context->cases.records[1]) != 2 ) return 1;
+    if ( context->cases.records[1] !=
+         context->cases.records[0] + width ) return 1;
+    if ( strcmp(CaseLabel(context, 1), "c") ) return 1;
+    DataRec first = context->cases.records[0];
+
+    /*  Later cases are appended  */
+
+    read_cases(context, "d, 4, 9, low\n", false);
+    if ( context->cases.max_case != 2 || context->cases.records[0] != first ||
+         Weight(context->cases.records[1]) != 7 ||
+         strcmp(CaseLabel(context, 2), "d") ) return 1;
+
+    /*  Training data replace the cases, in more than one block  */
+
+    std::string many;
+    for ( int i = 0; i < 8300; i++ )
+    {
+        many += "x, " + std::to_string(i) + ", 1, low\n";
+    }
+    read_cases(context, many, true);
+    if ( context->cases.max_case != 8299 ||
+         context->cases.memory_blocks.size() != 2 ) return 1;
+    for ( int i = 0; i < 8300; i++ )
+    {
+        if ( CVal(context->cases.records[i], 2) != i ||
+             Weight(context->cases.records[i]) != 0 ) return 1;
+    }
+    if ( context->cases.memory_blocks[0].allocated !=
+         context->cases.block_size ) return 1;
+
+    FreeData(context);
+    return context->cases.max_case != -1 ||
+           ! context->cases.records.empty() ||
+           ! context->cases.memory_blocks.empty();
+}
+
 int main(int argc, char *argv[])
 {
     /* The descriptor check is its own test, so that CTest can report it as
@@ -135,6 +224,15 @@ int main(int argc, char *argv[])
     context->error.reset();
     Error(context, UNKNOWNATT, "missing", Nil);
     if ( context->error_message.find("line 2147483648 of ") != 0 ) return 1;
+
+    /*  The line check above leaves a partly read line, which the data reader
+	would take as the start of its input. Discard it, as the names reader
+	does before it reads.  */
+
+    context->line_buffer.clear();
+    context->line_buffer_position = 0;
+    context->error.reset();
+    if ( check_case_storage(context) ) return 1;
 
     Cleanup(context);
 

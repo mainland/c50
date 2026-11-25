@@ -1,0 +1,54 @@
+
+C5.0 [Release 2.07 GPL Edition] <timestamp>
+-------------------------------
+
+    Options:
+	Application `unset-value'
+
+Class specified by attribute `y'
+
+Read 20 cases (4 attributes) from unset-value.data
+
+Decision tree:
+
+d = t: p (10)
+d = f: q (10)
+
+
+Evaluation on training data (20 cases):
+
+	    Decision Tree
+	  ----------------
+	  Size      Errors
+
+	     2    0( 0.0%)   <<
+
+
+	   (a)   (b)    <-classified as
+	  ----  ----
+	    10          (a): class p
+	          10    (b): class q
+
+
+	Attribute usage:
+
+	    100%  b
+	    100%  d
+
+
+Evaluation on test data (1 cases):
+
+	    Decision Tree
+	  ----------------
+	  Size      Errors
+
+	     2    0( 0.0%)   <<
+
+
+	   (a)   (b)    <-classified as
+	  ----  ----
+	     1          (a): class p
+	                (b): class q
+
+
+Time: <elapsed> secs

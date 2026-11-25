@@ -2,17 +2,14 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "c50_api_internal.h"
 #include <cstdlib>
-#include <limits>
-#include <new>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
-#include <vector>
 
 using namespace c50::core;
 
-/* Copying a context or one of its state records would copy raw owning
- * pointers and free them twice. */
+/* Copying a context or one of its state records would duplicate what it owns.
+ * */
 static_assert(!std::is_copy_constructible_v<c50_context>);
 static_assert(!std::is_copy_assignable_v<c50_context>);
 static_assert(!std::is_copy_constructible_v<c50_schema_state>);
@@ -45,37 +42,65 @@ static void parser_error(c50_context *context, void *)
  * when it stops before its cleanup runs. */
 static void leave_allocations(c50_context *context, void *)
 {
-    context->training.boost_vote_block =
-        static_cast<float *>(malloc(16 * sizeof(float)));
-    context->cases.some_missing =
-        static_cast<unsigned char *>(malloc(16));
-    context->evaluation.utility_errors =
-        static_cast<int *>(malloc(16 * sizeof(int)));
-    context->class_sum = static_cast<float *>(malloc(16 * sizeof(float)));
-    context->ignored_values = static_cast<char *>(malloc(16));
+    context->training.boost_vote_block.resize(16);
+    context->cases.some_missing.resize(16);
+    context->evaluation.utility_errors.resize(16);
+    context->cross_validation.results.resize(4);
+    context->pruning.minimum_cost_subtrees.resize(16);
+    context->class_sum.resize(16);
+    context->ignored_values.resize(16);
 }
-static bool score_dimensions_are_checked()
+/* Cleanup ends an operation with each phase in the state of a new context, and
+ * keeps the options, which the next operation sets or inherits. */
+static void cleanup_resets_phases()
 {
-    const auto size_limit = std::numeric_limits<std::size_t>::max();
-    const auto capacity = std::vector<double>().max_size();
-    if (c50_prediction_score_count(3, 4) != 12 ||
-        c50_prediction_score_count(0, size_limit) != 0 ||
-        c50_prediction_score_count(size_limit, 0) != 0 ||
-        c50_prediction_score_count(capacity, 1) != capacity)
-        return false;
-    for (auto columns : {capacity / 2 + 1, size_limit / 2 + 1}) {
-        try {
-            c50_prediction_score_count(2, columns);
-        } catch (const std::bad_alloc &) {
-            continue;
-        }
-        return false;
-    }
-    return true;
+    auto context = c50_make_context();
+    context->options.trials = 7;
+    context->options.rules = 1;
+    context->progress.update_file.reset(tmpfile());
+    context->trees.trial = 3;
+    context->trees.max_tree = 5;
+    context->trees.printed_subtree_count = 4;
+    context->trees.printed_subtrees.resize(100);
+    context->rules.count = 9;
+    context->costs.unit_weights = 0;
+    context->costs.weighted = 1;
+    context->cases.max_case = 20;
+    context->splits.sample_fraction = 0.5f;
+    context->splits.waiting_count = 2;
+    context->progress.stage = 4;
+    context->rule_tree.tests.resize(1000);
+    context->rule_tree.test_count = 2;
+    context->pruning.minimum_cost_subtree_count = 6;
+    context->ignored_values.resize(16);
+    context->ignored_values_offset = 8;
+    Cleanup(context.get());
+    const auto fresh_owner = c50_make_context();
+    const c50_context &fresh = *fresh_owner;
+    const bool reset =
+        !context->progress.update_file &&
+        context->trees.trial == 0 && context->trees.max_tree == 0 &&
+        context->trees.printed_subtree_count == 0 &&
+        context->trees.printed_subtrees.empty() &&
+        context->rules.count == 0 &&
+        context->costs.unit_weights == fresh.costs.unit_weights &&
+        context->costs.weighted == 0 &&
+        context->cases.max_case == fresh.cases.max_case &&
+        context->splits.sample_fraction == fresh.splits.sample_fraction &&
+        context->splits.waiting_count == 0 &&
+        context->progress.stage == 0 &&
+        context->rule_tree.tests.empty() && context->rule_tree.test_count == 0 &&
+        context->pruning.minimum_cost_subtree_count == 0 &&
+        context->ignored_values.empty() && context->ignored_values_offset == 0;
+    if (!reset) throw std::logic_error("Cleanup left phase state");
+    if (context->options.trials != 7 || !context->options.rules)
+        throw std::logic_error("Cleanup reset the options");
+    Cleanup(context.get());
 }
+
 int main()
 {
-    if (!score_dimensions_are_checked()) return 1;
+    cleanup_resets_phases();
     {
         /* The destructor releases what no cleanup freed. A leak checker
          * reports a failure here. */

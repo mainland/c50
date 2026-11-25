@@ -56,7 +56,8 @@ void NotifyStage(c50_context *Context, int Stage)
     Context->progress.stage = Stage;
     if ( Stage == 1 )
     {
-	if ( ! (Context->progress.update_file = GetFile(Context, ".tmp", "w")) )
+	Context->progress.update_file.reset(GetFile(Context, ".tmp", "w"));
+	if ( ! Context->progress.update_file )
 	{
 	    Error(Context, NOFILE, "", E_ForWrite);
 	}
@@ -125,18 +126,19 @@ void Progress(c50_context *Context, float Delta)
     {
 	Context->progress.twentieth = p;
 assert(p >= 0 && p <= 20);
-	c50_diagnostic_printf(Context->progress.update_file, "%s", message);
+	FILE *update_file = Context->progress.update_file.get();
+	c50_diagnostic_printf(update_file, "%s", message);
 	if ( tell )
 	{
-	    c50_diagnostic_printf(Context->progress.update_file, "  %s%s  (%d %s)",
+	    c50_diagnostic_printf(update_file, "  %s%s  (%d %s)",
 			&done[20 - Context->progress.twentieth],
 			&todo[Context->progress.twentieth],
 			(int) (Context->progress.current+0.5),
 			( Context->progress.stage == SIFTRULES ?
 			    "refinements" : "cases covered" ));
 	}
-	c50_diagnostic_printf(Context->progress.update_file, "\n");
-	if (Context->progress.update_file) fflush(Context->progress.update_file);
+	c50_diagnostic_printf(update_file, "\n");
+	if (update_file) fflush(update_file);
     }
 }
 
