@@ -616,8 +616,9 @@ count to the number of cases. `xval` counts the completed hold-out evaluations
 and adds their case counts for its summary. If the learner's fold output is
 incomplete, `xval` keeps the detail files and the `.xsum` file and exits with
 status 1.
-If the effective fold count varies across repetitions, `xval` exits with status
-1 before writing the summary and keeps the detail files and `.xsum` file.
+If the case count or effective fold count varies across repetitions, `xval`
+exits with status 1 before writing the summary and keeps the detail files and
+the `.xsum` file.
 `xval` reports rule counts when `-u` selects rules.
 
 `xval -h` prints help and exits with status 0. An unrecognized option prints a
