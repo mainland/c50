@@ -39,7 +39,7 @@ while ( $i <= $#argv )
 
     switch ( "$opt" )
     case "F=*":
-	set folds = `echo $opt | sed s/F=//`
+	set folds = "$opt:s/F=//"
 	breaksw
     case "R=*":
 	set repeats = `echo $opt | sed s/R=//`
@@ -65,6 +65,7 @@ while ( $i <= $#argv )
     case "-I":
 	@ i++
 	set opts = ( $opts ${opt}$argv[$i] )
+	if ( "$opt" == "-u" ) set rules = 1
 	breaksw
     case "-b":
     case "-p":
@@ -73,23 +74,23 @@ while ( $i <= $#argv )
     case "-g":
     case "-s":
     case "-w":
-    case "-u*":
     case "-m*":
     case "-c*":
     case "-S*":
     case "-I*":
 	set opts = ( $opts $opt )
 	breaksw
+    case "-u*":
     case "-r":
 	set opts = ( $opts $opt )
 	set rules = 1
 	breaksw
     case "-X":
 	@ i++
-	set folds = $argv[$i]
+	set folds = "$argv[$i]"
 	breaksw
     case "-X*":
-	set folds = `echo $opt | sed s/-X//`
+	set folds = "$opt:s/-X//"
 	breaksw
     default:
 	echo "unrecognised or inappropriate option" $opt
@@ -138,25 +139,23 @@ while ( $r < $repeats )
 
     set outf = "$filestem.o$r$label"
     set detail_paths = ( $detail_paths:q "$outf" )
-    c5.0 -f "$filestem" $opts -X $folds -I $r > "$outf"
+    c5.0 -f "$filestem" $opts -X "$folds" -I $r > "$outf"
     grep '<<[[:space:]]*$' < "$outf" >> "$summary"
 
     @ r++
 end
 
 
-#	Find the number of cases in the training and test files
+#	Count the hold-out evaluations and their cases.
 
-set junk = `grep ^Read < "$outf"`
-@ examples = $junk[2]
-if ( -e "$filestem.test" ) then
-    @ examples += $junk[9]
-endif
+set counts = ( `awk '/^Evaluation on hold-out data \([1-9][0-9]* cases\):$/ { cases += substr($5, 2); ++folds } END { print int(cases), int(folds) }' < "$outf"` )
+set examples = $counts[1]
+set effective_folds = $counts[2]
 
 
-#	Remove the temporary file and summarize results
+#	Summarize results, then remove temporary files.
 
-report $examples $folds $repeats $rules < "$summary" > "$filestem.res$label"
+report $examples $effective_folds $repeats $rules < "$summary" > "$filestem.res$label"
 if ( $status != 0 ) then
     echo "xval: report failed, keeping $filestem.xsum"
     exit 1

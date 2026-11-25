@@ -100,6 +100,45 @@ cmp -s "$stem.res+split" "$stem.res+attached" &&
     cmp -s saved-trial.res trial.res && cmp -s saved-trial.o0 trial.o0 ||
     fail 'xval did not preserve the spaced filestem through file operations'
 
+# Renaming the attribute leaves the fold measurements unchanged.
+run_xval good -f basic F=2 +reference ||
+    fail 'xval could not summarize the reference folds'
+sed 's/^signal:/Read 2 cases signal:/' basic.names > branch-label.names
+cp basic.data branch-label.data
+run_xval good -f branch-label F=2 ||
+    fail 'xval could not summarize folds with a read-count attribute name'
+cmp -s basic.res+reference branch-label.res ||
+    fail 'xval counted printed tree branches as cases'
+
+# The default ten requested folds reduce to the number of cases on small
+# datasets. Report both repetitions in each summary.
+cp basic.names small.names
+for cases in 2 3 4 5 6 7 8 9; do
+    head -n "$cases" basic.data > small.data
+    run_xval good -f small R=2 ||
+        fail "xval failed after reducing the fold count to $cases"
+    test "$(grep -Ec '^[[:space:]]+[12][[:space:]]' small.res)" -eq 2 ||
+        fail "xval did not report both repetitions for $cases cases"
+done
+
+# Cross-validation pools the data and test files before choosing the folds.
+head -n 4 basic.data > small.data
+tail -n 2 basic.data > small.test
+run_xval good -f small ||
+    fail 'xval could not summarize the combined data and test files'
+test "$(grep -Ec '^[[:space:]]+[1-6][[:space:]]' small.res)" -eq 6 ||
+    fail 'xval did not report all six folds from the combined files'
+
+# Utility selection implies rules for either argument form.
+run_xval good -f basic F=2 -u 3 ||
+    fail 'xval failed with a separate utility argument'
+grep -q 'Fold[[:space:]]*Rules' basic.res ||
+    fail 'xval mislabeled rules with a separate utility argument'
+run_xval good -f basic F=2 -u3 ||
+    fail 'xval failed with an attached utility argument'
+grep -q 'Fold[[:space:]]*Rules' basic.res ||
+    fail 'xval mislabeled rules with an attached utility argument'
+
 # A report that fails is a failure of xval, which keeps the fold results.
 set +e
 run_xval bad -f basic F=2 R=2
