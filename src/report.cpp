@@ -35,12 +35,12 @@
 /*************************************************************************/
 
 #include <ctype.h>
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 
 #include <array>
 #include <charconv>
+#include <cmath>
 #include <iostream>
 #include <new>
 #include <stdexcept>
@@ -49,10 +49,12 @@
 #include <string_view>
 #include <vector>
 
+#include "c50_xval_stats.h"
+
+using c50::core::cross_validation_standard_error;
 using Metrics = std::array<float, 3>;
 
 void PrintSummary(const std::vector<Metrics> &Val, const char *Title);
-float	SE(float sum, float sumsq, int no);
 
 int Boost=0, Composite=0, Costs=0, Rules;
 
@@ -401,27 +403,18 @@ void PrintSummary(const std::vector<Metrics> &Val, const char *Title)
     }
     else
     {
-	printf("%8.1f", SE(Sum[SIZE], SumSq[SIZE], No));
+	printf("%8.1f",
+               cross_validation_standard_error(Sum[SIZE], SumSq[SIZE], No));
     }
 
-    printf("     %4.1f%%  ", SE(Sum[ERRP], SumSq[ERRP], No));
+    printf("     %4.1f%%  ",
+           cross_validation_standard_error(Sum[ERRP], SumSq[ERRP], No));
 
     if ( Costs )
     {
-	printf("%5.2f  ", SE(Sum[COST], SumSq[COST], No));
+	printf("%5.2f  ",
+               cross_validation_standard_error(Sum[COST], SumSq[COST], No));
     }
 
     printf("\n");
-}
-
-
-
-float SE(float sum, float sumsq, int no)
-/*    --  */
-{
-    float mean;
-
-    mean = sum / no;
-
-    return sqrt( (double) (((sumsq - no * mean * mean) / (no - 1)) / no) );
 }
