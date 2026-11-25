@@ -30,11 +30,13 @@ trap 'rm -rf "$test_dir"' EXIT HUP INT TERM
 
 # The script finds c5.0 and report on the search path. Give it one directory
 # per combination of real and controlled programs.
-mkdir "$test_dir/good" "$test_dir/bad" "$test_dir/learner-fails" "$test_dir/work"
+mkdir "$test_dir/good" "$test_dir/bad" "$test_dir/learner-fails" \
+    "$test_dir/missing-heading" "$test_dir/work"
 for variant in good bad; do
     ln -s "$c50_binary" "$test_dir/$variant/c5.0"
 done
 ln -s "$report_binary" "$test_dir/good/report"
+ln -s "$report_binary" "$test_dir/missing-heading/report"
 printf '#!/bin/sh\nexit 1\n' > "$test_dir/bad/report"
 cat > "$test_dir/learner-fails/c5.0" <<'EOF'
 #!/bin/sh
@@ -50,8 +52,12 @@ cat > "$test_dir/learner-fails/report" <<'EOF'
 touch report-called
 exec "$REPORT_BINARY" "$@"
 EOF
+cat > "$test_dir/missing-heading/c5.0" <<'EOF'
+#!/bin/sh
+"$C50_BINARY" "$@" | sed '/^Evaluation on hold-out data /d'
+EOF
 chmod +x "$test_dir/bad/report" "$test_dir/learner-fails/c5.0" \
-    "$test_dir/learner-fails/report"
+    "$test_dir/learner-fails/report" "$test_dir/missing-heading/c5.0"
 
 cp "$script_dir/fixtures/basic/basic.names" "$test_dir/work/"
 cp "$script_dir/fixtures/basic/basic.data" "$test_dir/work/"
@@ -116,7 +122,7 @@ cmp -s "$stem.res+split" "$stem.res+attached" &&
     cmp -s saved-trial.res trial.res && cmp -s saved-trial.o0 trial.o0 ||
     fail 'xval did not preserve the spaced filestem through file operations'
 
-# Renaming the attribute leaves the fold measurements unchanged.
+# Renaming the attribute or class leaves the fold measurements unchanged.
 run_xval good -f basic F=2 +reference ||
     fail 'xval could not summarize the reference folds'
 sed 's/^signal:/Read 2 cases signal:/' basic.names > branch-label.names
@@ -125,6 +131,22 @@ run_xval good -f branch-label F=2 ||
     fail 'xval could not summarize folds with a read-count attribute name'
 cmp -s basic.res+reference branch-label.res ||
     fail 'xval counted printed tree branches as cases'
+
+sed 's/^low, high\./low, high <<./' basic.names > class-label.names
+sed 's/,high$/,high <</' basic.data > class-label.data
+run_xval good -f class-label F=2 ||
+    fail 'xval could not summarize folds with a class name ending in <<'
+cmp -s basic.res+reference class-label.res ||
+    fail 'xval included a confusion-matrix line in the fold results'
+
+# Keep the earlier summary if the learner prints rows without hold-out headings.
+cp basic.res+reference saved-reference.res
+parse_exit_code=0
+run_xval missing-heading -f basic F=2 +reference || parse_exit_code=$?
+test "$parse_exit_code" -eq 1 &&
+    cmp -s saved-reference.res basic.res+reference &&
+    test -f basic.xsum && test -s basic.o0+reference ||
+    fail 'xval published a summary from incomplete fold evaluations'
 
 # The default ten requested folds reduce to the number of cases on small
 # datasets. Report both repetitions in each summary.

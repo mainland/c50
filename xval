@@ -131,6 +131,42 @@ end
 set summary = "$filestem.xsum"
 cp -- /dev/null "$summary"
 
+# Count only completed hold-out evaluations in numbered fold sections.
+# The learner also prints user-supplied names outside these evaluations.
+set fold_parser = '\
+    function invalid() {\
+        state = "invalid"\
+        exit 1\
+    }\
+    BEGIN { state = "between" }\
+    /^\[ Fold [1-9][0-9]* \]$/ {\
+        if (state != "between" || $3 != folds + 1) invalid()\
+        ++folds\
+        state = "fold"\
+        next\
+    }\
+    /^Evaluation on hold-out data \([1-9][0-9]* cases\):$/ {\
+        if (state != "fold") invalid()\
+        cases += substr($5, 2)\
+        state = "evaluation"\
+        next\
+    }\
+    state == "evaluation" && /<<[[:space:]]*$/ {\
+        rows[folds] = $0\
+        state = "between"\
+        next\
+    }\
+    /^\[ Summary \]$/ {\
+        if (state != "between" || folds < 2) invalid()\
+        state = "done"\
+    }\
+    END {\
+        if (state != "done") exit 1\
+        summary = ENVIRON["C50_XVAL_SUMMARY"]\
+        for (fold = 1; fold <= folds; ++fold) print rows[fold] >> summary\
+        if (close(summary) != 0) exit 1\
+        printf "%d %d\n", cases, folds\
+    }'
 
 #	Repeat cross-validations, incrementing the random seed
 
@@ -147,10 +183,13 @@ while ( $r < $repeats )
         echo "xval: c5.0 exited with status $learner_status, keeping $outf"
         exit $learner_status
     endif
-    grep '<<[[:space:]]*$' < "$outf" >> "$summary"
+    set counts = ( `env C50_XVAL_SUMMARY="$summary" awk $fold_parser:q < "$outf"` )
+    if ( $#counts != 2 ) then
+        echo "xval: could not collect fold results, keeping $summary and $outf"
+        exit 1
+    endif
 
-    # Count the hold-out evaluations and their cases. Report uses one case count and fold count for all repetitions.
-    set counts = ( `awk '/^Evaluation on hold-out data \([1-9][0-9]* cases\):$/ { cases += substr($5, 2); ++folds } END { print int(cases), int(folds) }' < "$outf"` )
+    # Report uses one case count and fold count for all repetitions.
     set run_cases = $counts[1]
     set run_folds = $counts[2]
     if ( $r == 0 ) then

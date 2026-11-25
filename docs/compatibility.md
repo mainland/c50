@@ -590,7 +590,9 @@ Detail files retained under a different label are kept.
 
 When there are fewer cases than requested folds, the learner reduces the fold
 count to the number of cases. `xval` counts the completed hold-out evaluations
-and adds their case counts for its summary.
+and adds their case counts for its summary. If the learner's fold output is
+incomplete, `xval` keeps the detail files and the `.xsum` file and exits with
+status 1.
 If the case count or effective fold count varies across repetitions, `xval`
 exits with status 1 before writing the summary and keeps the detail files and
 the `.xsum` file.
