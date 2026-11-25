@@ -92,7 +92,11 @@ struct options {
     bool winnow = false;                 /**< Remove unhelpful attributes. */
     bool global_pruning = true;         /**< Apply global tree pruning. */
     bool probabilistic_thresholds = false; /**< Use soft continuous thresholds. */
-    bool ignore_costs = false;           /**< Ignore costs in training and prediction. */
+    /** Ignore costs in training and prediction.
+     *
+     * Supplied costs text must still be free of NUL bytes. An embedded NUL
+     * throws `exception` with `error_code::invalid_argument`. */
+    bool ignore_costs = false;
     double minimum_cases = 2;            /**< Minimum branch cases, 1 to 1000000. */
     double confidence_factor = 0.25;     /**< Pruning confidence in [0, 1]. */
     double sample_fraction = 0;          /**< Training fraction in [0, 0.999], zero disables sampling. */
@@ -436,11 +440,11 @@ public:
      * @param names Names-file contents.
      * @param serialized Tree or rules file contents.
      * @param costs Optional costs-file contents, required by cost-bearing models.
-     *        A model without costs ignores them. Missing required costs throw
-     *        `error_code::invalid_argument`. Costs text that sets no cost
-     *        other than the default of 1 counts as missing. That includes
-     *        empty text, text with only comments, and text whose entries
-     *        all have cost 1 or name one class twice.
+     *        A model without costs skips parsing them. An embedded NUL byte
+     *        or missing required costs throw `error_code::invalid_argument`.
+     *        Costs text that sets no cost other than the default of 1 counts
+     *        as missing. That includes empty text, text with only comments,
+     *        and text whose entries all have cost 1 or name one class twice.
      * @param settings Loading options. The call reads a copy. A zero
      *        `max_tree_depth` throws `error_code::invalid_argument`, and a
      *        tree deeper than a nonzero limit throws
