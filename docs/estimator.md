@@ -483,8 +483,8 @@ to `NaN` or `None` instead.
 
 The estimator passes the weights to C5.0 as its case-weight attribute. C5.0
 uses case weights when it counts cases but never tests them in a classifier.
-Without `sample_weight`, the names buffer has no case-weight attribute, and the
-classifier is unchanged.
+The native names buffer includes the case-weight attribute when either
+`sample_weight` or `class_weight` supplies weights.
 
 C5.0 divides each case weight by the mean weight, so only the ratios between
 weights matter. Multiplying every weight by a constant does not change the
