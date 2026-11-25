@@ -94,6 +94,46 @@ tie-breaking differences.
 Each training operation starts from the state of a fresh C5.0 process, so
 reusing a context does not change the classifier.
 
+## Sampling text data
+
+The sampling prescan treats escaped non-whitespace characters as part of a
+value and ignores carriage returns as whitespace. Equivalent records with
+escaped values or CRLF blank lines now select the same rows as their LF
+counterparts at the same sample fraction and seed. In Release 2.07 those
+spellings could change the estimated population and the rows selected for
+training or evaluation.
+
+The prescan counts records by lines: one record for each line that has a
+value and does not end in a comma. Release 2.07 counts the same way. Training
+reads records by fields and treats a line break between values as white space.
+The two counts agree for one record per line with no trailing comma. They
+differ for the layouts below, which the reader accepts. The sample is then
+sized from the prescan count, so it does not follow `sample_fraction`
+over the records that training reads.
+
+- A line that ends in a comma after its last value counts no record.
+- Two records on one line, joined by a period and a space, count one.
+- A line break inside a record that does not follow a comma counts an extra
+  record.
+- A file that mixes these layouts combines their effects.
+
+For a file of 200 records, sampling with `c5.0 -f t -S 50 -I 7` or
+`sample_fraction=0.5` and `random_seed=7` reads these cases:
+
+| Layout | Cases read |
+| --- | --- |
+| One record per line | 100 |
+| Every line ends in a comma | 0 |
+| Every other line ends in a comma | 50 |
+| Two records per line | 50 |
+| A line break after the first value of every record | 103 |
+
+Without sampling, every layout trains on all 200 records and gives the same
+classifier. When no line counts, the library raises `parse_error` with
+`training data contains no cases`, and `c5.0` reads 0 cases and exits with
+status 0. Write one record per line, without a trailing comma, to sample
+a file.
+
 ## Order of discrete values
 
 The order in which a `.names` file declares the values of a discrete attribute
