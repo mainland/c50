@@ -237,13 +237,17 @@ void Prepare(c50_context *Context)
 	First = Last+1;
     }
 
-    /*  Organize into stratified blocks  */
+    /*  Organize into stratified blocks. CrossVal limits the fold count to
+	the number of cases, so each block starts at a valid case index.  */
 
-    ForEach(First, 0, Context->options.folds-1)
+    const CaseNo MaxCase = Context->cases.max_case;
+    const int Folds = Context->options.folds;
+    ForEach(First, 0, Folds-1)
     {
-	for ( i = First ; i <= Context->cases.max_case ; i += Context->options.folds )
+	for ( i = First ; ; i += Folds )
 	{
 	    Context->cross_validation.blocked_cases[Next++] = Context->cases.records[Temp[i]];
+	    if ( Folds > MaxCase - i ) break;
 	}
     }
 }
