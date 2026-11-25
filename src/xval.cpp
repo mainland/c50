@@ -37,6 +37,7 @@
 #include "defns.i"
 #include "extern.i"
 #include "c50_api_internal.h"
+#include "c50_xval_stats.h"
 
 namespace c50::core {
 
@@ -288,6 +289,7 @@ void Summary(c50_context *Context)
     int		i, f, t;
     Boolean	PrintSize=true;
     float	Sum[3], SumSq[3];
+    const int Folds = Context->options.folds;
     const char *const FoldHead[] = { F_Fold, F_UFold, "" };
     const char *const StdP[] = { "  " F_DecisionTree16 "  ",
 			    "  ----------------  ", "  " F_SizeErrors "  " };
@@ -305,7 +307,7 @@ void Summary(c50_context *Context)
 	Sum[i] = SumSq[i] = 0;
     }
 
-    ForEach(f, 0, Context->options.folds-1)
+    ForEach(f, 0, Folds-1)
     {
 	if ( Context->cross_validation.results[f][0] < 1 ) PrintSize = false;
     }
@@ -328,7 +330,7 @@ void Summary(c50_context *Context)
     }
     c50_diagnostic_putc('\n', Context->io.output);
 
-    ForEach(f, 0, Context->options.folds-1)
+    ForEach(f, 0, Folds-1)
     {
 	c50_diagnostic_printf(Context->io.output, "%4d\t", f+1);
 
@@ -363,14 +365,14 @@ void Summary(c50_context *Context)
     }
     else
     {
-	c50_diagnostic_printf(Context->io.output, "%6.1f", Sum[0] / Context->options.folds);
+	c50_diagnostic_printf(Context->io.output, "%6.1f", Sum[0] / Folds);
     }
 
-    c50_diagnostic_printf(Context->io.output, " %10.1f%%", Sum[1] / Context->options.folds);
+    c50_diagnostic_printf(Context->io.output, " %10.1f%%", Sum[1] / Folds);
 
     if ( Context->costs.has_costs() )
     {
-	c50_diagnostic_printf(Context->io.output, "%7.2f", Sum[2] / Context->options.folds);
+	c50_diagnostic_printf(Context->io.output, "%7.2f", Sum[2] / Folds);
     }
 
     c50_diagnostic_printf(Context->io.output, "\n  " T_SE "\t");
@@ -381,28 +383,22 @@ void Summary(c50_context *Context)
     }
     else
     {
-	c50_diagnostic_printf(Context->io.output, "%6.1f", SE(Sum[0], SumSq[0], Context->options.folds));
+        c50_diagnostic_printf(
+            Context->io.output, "%6.1f",
+            cross_validation_standard_error(Sum[0], SumSq[0], Folds));
     }
 
-    c50_diagnostic_printf(Context->io.output, " %10.1f%%", SE(Sum[1], SumSq[1], Context->options.folds));
+    c50_diagnostic_printf(
+        Context->io.output, " %10.1f%%",
+        cross_validation_standard_error(Sum[1], SumSq[1], Folds));
 
     if ( Context->costs.has_costs() )
     {
-	c50_diagnostic_printf(Context->io.output, "%7.2f", SE(Sum[2], SumSq[2], Context->options.folds));
+        c50_diagnostic_printf(
+            Context->io.output, "%7.2f",
+            cross_validation_standard_error(Sum[2], SumSq[2], Folds));
     }
     c50_diagnostic_printf(Context->io.output, "\n");
-}
-
-
-
-float SE(float sum, float sumsq, int no)
-/*    --  */
-{
-    float mean;
-
-    mean = sum / no;
-
-    return sqrt( (double) (((sumsq - no * mean * mean) / (no - 1)) / no) );
 }
 
 }  // namespace c50::core
