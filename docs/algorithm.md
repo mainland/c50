@@ -277,10 +277,11 @@ a tree classifier, it also merges leaves of the same class.
 
 With `-p` or `probabilistic_thresholds`, `SoftenThresh` in
 `src/p-thresh.cpp` gives each continuous test a lower bound, a midpoint, and an
-upper bound. `FindBounds` sets the bounds where the errors of sending the
-nearby cases to the other branch grow too large, using limits of half a
-standard error and twice the errors of the correct branch after a Laplace
-correction.
+upper bound. `FindBounds` moves each bound outward across nearby cases while
+two limits hold. The excess errors on the other branch may be at most one
+standard error, $\sqrt{E (K - E) / (K + 10^{-3})}$, where $E$ is the node's
+weighted error count and $K$ is the weight of cases with known values. The
+other branch may also make at most twice the correct branch's errors plus one.
 
 When classifying a value $v$, `Interpolate` in `src/classify.cpp` gives the
 lower branch weight 1 at or below the lower bound $l$, and weight 0 at or
