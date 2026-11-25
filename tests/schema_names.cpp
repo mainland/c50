@@ -212,6 +212,61 @@ void close_thresholds()
         require(rejected, "ambiguous legacy reference is rejected");
     }
 }
+void dense_rules_reject_ambiguous_names()
+{
+    const double features[] = {0, 1, 0, 1, 0, 1, 0, 1};
+    const std::size_t classes[] = {0, 1, 0, 1, 0, 1, 0, 1};
+    const c50::dense_dataset dense(features, 8, 1, classes);
+    constexpr auto tree = c50::model_kind::tree;
+    constexpr auto rules = c50::model_kind::rules;
+
+    c50::context context;
+    for (const auto &schema : {
+             "a, b.\nx: red, blue.\n", "a, a.\nx: continuous.\n",
+             "a, b.\nx: red, red.\n", "a, b.\nx: red, N/A.\n"}) {
+        const auto model = c50::model::train(context, tree, schema, dense);
+        const auto predictions = model.predict(context, dense);
+        for (std::size_t row = 0; row < dense.row_count; ++row)
+            require(predictions.class_index(row) == classes[row],
+                    "dense tree preserves index predictions");
+    }
+    const auto ordinary = c50::model::train(
+        context, rules, "a, b.\nx: red, blue.\n", dense);
+    const auto predictions = ordinary.predict(context, dense);
+    for (std::size_t row = 0; row < dense.row_count; ++row)
+        require(predictions.class_index(row) == classes[row],
+                "ordinary dense rules predict both classes");
+
+    struct ambiguous_schema {
+        const char *names;
+        const char *record_pair;
+        const char *diagnostic;
+    };
+    for (const auto &schema : {
+             ambiguous_schema{"a, a.\nx: continuous.\n", "0,a\n1,a\n",
+                              "unique class names"},
+             ambiguous_schema{"a, b.\nx: red, red.\n", "red,a\nred,b\n",
+                              "unique category names"},
+             ambiguous_schema{"a, b.\nx: red, N/A.\n", "red,a\nN/A,b\n",
+                              "reserves N/A"}}) {
+        bool rejected = false;
+        try {
+            c50::model::train(context, rules, schema.names, dense);
+        } catch (const c50::exception &error) {
+            rejected = error.code() == c50::error_code::parse_error &&
+                       contains(error.what(), schema.diagnostic);
+        }
+        require(rejected, "ambiguous dense rules schema is rejected");
+
+        const std::string pair = schema.record_pair;
+        const auto legacy = c50::model::train(context, rules, schema.names,
+                                              pair + pair + pair + pair);
+        const auto loaded = c50::model::load(context, rules, schema.names,
+                                             legacy.serialized_data());
+        const auto result = loaded.predict(context, pair);
+        require(result.size() == 2, "legacy text rules train, reload, and predict");
+    }
+}
 }  // namespace
 
 int main()
@@ -223,6 +278,7 @@ int main()
         dynamic_values_overflow();
         thresholded_class();
         close_thresholds();
+        dense_rules_reject_ambiguous_names();
     } catch (const std::exception &error) {
         std::fprintf(stderr, "%s\n", error.what());
         return 1;

@@ -413,6 +413,12 @@ public:
                        std::string_view names, std::string_view training,
                        const options &settings = {}, std::string_view costs = {});
     /** Train from borrowed dense arrays and names/costs file contents.
+     *
+     * Rules store class and category names. Dense rules training requires
+     * unique class names and unique category names within each feature.
+     * An explicit category name of `N/A` is reserved for not-applicable
+     * values. Violations throw `error_code::parse_error`.
+     *
      * @param workspace Exclusive operation workspace.
      * @param kind Classifier representation.
      * @param names Names-file contents.
