@@ -166,6 +166,28 @@ test "$(grep -Ec '<<[[:space:]]*$' varying.o0)" -eq 7 &&
     test "$(grep -Ec '<<[[:space:]]*$' varying.xsum)" -eq 18 ||
     fail 'xval did not keep all the fold results with inconsistent counts'
 
+# A fixed fold count still requires equal numbers of cases to report errors
+# correctly in each fold.
+case_exit_code=0
+run_xval good -f varying -S 55 F=2 R=3 +fixed-folds || case_exit_code=$?
+test "$case_exit_code" -eq 1 ||
+    fail 'xval treated repetitions with different case counts as uniform'
+grep -Fq 'inconsistent case counts' "$test_dir/good.out" ||
+    fail 'xval did not diagnose the inconsistent case counts'
+if test -e varying.res+fixed-folds; then
+    fail 'xval invoked report with inconsistent case counts'
+fi
+repetition=0
+for cases in 7 5 6; do
+    detail="varying.o$repetition+fixed-folds"
+    grep -q "^Read $cases cases " "$detail" &&
+        test "$(grep -Ec '<<[[:space:]]*$' "$detail")" -eq 2 ||
+        fail "xval did not keep two folds for the repetition with $cases cases"
+    repetition=$((repetition + 1))
+done
+test "$(grep -Ec '<<[[:space:]]*$' varying.xsum)" -eq 6 ||
+    fail 'xval did not keep the fold results with inconsistent case counts'
+
 # Utility selection implies rules for either argument form.
 run_xval good -f basic F=2 -u 3 ||
     fail 'xval failed with a separate utility argument'
