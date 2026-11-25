@@ -460,11 +460,15 @@ command line then evaluates the classifier on the cases that were not
 sampled. Below 50%, it evaluates a random subset of them. See
 {doc}`compatibility` for how this project draws that subset.
 
-The command line's `-X` option performs cross-validation. `Prepare` in
-`src/xval.cpp` shuffles the cases, groups them by class, and deals them into
-folds so that each fold has about the same class distribution. `CrossVal`
-trains on all folds but one, tests on the held-out fold, and reports the
-results for each fold and the average.
+The command line's `-X` option performs cross-validation. Before forming
+folds, C5.0 normalizes binary misclassification costs and winnows attributes
+when those options are active. Both steps use all cases loaded for
+cross-validation. Then `Prepare` in `src/xval.cpp` shuffles the cases, groups
+them by class, and deals them into folds so that each fold has about the same
+class distribution. `CrossVal` trains on all folds but one, tests on the
+held-out fold, and reports the results for each fold and the average. Fitting
+each fold separately can produce different multipliers and selected
+attributes because each fit uses only that fold's training cases.
 
 ## Classification
 
