@@ -39,7 +39,7 @@ while ( $i <= $#argv )
 
     switch ( "$opt" )
     case "F=*":
-	set folds = `echo $opt | sed s/F=//`
+	set folds = "$opt:s/F=//"
 	breaksw
     case "R=*":
 	set repeats = `echo $opt | sed s/R=//`
@@ -65,6 +65,7 @@ while ( $i <= $#argv )
     case "-I":
 	@ i++
 	set opts = ( $opts ${opt}$argv[$i] )
+	if ( "$opt" == "-u" ) set rules = 1
 	breaksw
     case "-b":
     case "-p":
@@ -73,23 +74,23 @@ while ( $i <= $#argv )
     case "-g":
     case "-s":
     case "-w":
-    case "-u*":
     case "-m*":
     case "-c*":
     case "-S*":
     case "-I*":
 	set opts = ( $opts $opt )
 	breaksw
+    case "-u*":
     case "-r":
 	set opts = ( $opts $opt )
 	set rules = 1
 	breaksw
     case "-X":
 	@ i++
-	set folds = $argv[$i]
+	set folds = "$argv[$i]"
 	breaksw
     case "-X*":
-	set folds = `echo $opt | sed s/-X//`
+	set folds = "$opt:s/-X//"
 	breaksw
     default:
 	echo "unrecognised or inappropriate option" $opt
@@ -129,34 +130,81 @@ end
 set summary = "$filestem.xsum"
 cp -- /dev/null "$summary"
 
+# Count only completed hold-out evaluations in numbered fold sections.
+# The learner also prints user-supplied names outside these evaluations.
+set fold_parser = '\
+    function invalid() {\
+        state = "invalid"\
+        exit 1\
+    }\
+    BEGIN { state = "between" }\
+    /^\[ Fold [1-9][0-9]* \]$/ {\
+        if (state != "between" || $3 != folds + 1) invalid()\
+        ++folds\
+        state = "fold"\
+        next\
+    }\
+    /^Evaluation on hold-out data \([1-9][0-9]* cases\):$/ {\
+        if (state != "fold") invalid()\
+        cases += substr($5, 2)\
+        state = "evaluation"\
+        next\
+    }\
+    state == "evaluation" && /<<[[:space:]]*$/ {\
+        rows[folds] = $0\
+        state = "between"\
+        next\
+    }\
+    /^\[ Summary \]$/ {\
+        if (state != "between" || folds < 2) invalid()\
+        state = "done"\
+    }\
+    END {\
+        if (state != "done") exit 1\
+        summary = ENVIRON["C50_XVAL_SUMMARY"]\
+        for (fold = 1; fold <= folds; ++fold) print rows[fold] >> summary\
+        if (close(summary) != 0) exit 1\
+        printf "%d %d\n", cases, folds\
+    }'
 
 #	Repeat cross-validations, incrementing the random seed
 
 set detail_paths = ( )
+set fold_mismatch = ""
 set r = 0
 while ( $r < $repeats )
 
     set outf = "$filestem.o$r$label"
     set detail_paths = ( $detail_paths:q "$outf" )
-    c5.0 -f "$filestem" $opts -X $folds -I $r > "$outf"
-    grep '<<[[:space:]]*$' < "$outf" >> "$summary"
+    c5.0 -f "$filestem" $opts -X "$folds" -I $r > "$outf"
+    set counts = ( `env C50_XVAL_SUMMARY="$summary" awk $fold_parser:q < "$outf"` )
+    if ( $#counts != 2 ) then
+        echo "xval: could not collect fold results, keeping $summary and $outf"
+        exit 1
+    endif
+
+    # Report expects the same fold count for every repetition.
+    set examples = $counts[1]
+    set run_folds = $counts[2]
+    if ( $r == 0 ) then
+        set effective_folds = $run_folds
+    else if ( $run_folds != $effective_folds && "$fold_mismatch" == "" ) then
+        set fold_mismatch = "$outf used $run_folds folds, $detail_paths[1] used $effective_folds"
+    endif
 
     @ r++
 end
 
-
-#	Find the number of cases in the training and test files
-
-set junk = `grep ^Read < "$outf"`
-@ examples = $junk[2]
-if ( -e "$filestem.test" ) then
-    @ examples += $junk[9]
+if ( "$fold_mismatch" != "" ) then
+    echo "xval: inconsistent fold counts ($fold_mismatch)."
+    echo "xval: kept $summary and the detail files. Use c5.0 -X with a separate -I seed for each run."
+    exit 1
 endif
 
 
-#	Remove the temporary file and summarize results
+#	Summarize results, then remove temporary files.
 
-report $examples $folds $repeats $rules < "$summary" > "$filestem.res$label"
+report $examples $effective_folds $repeats $rules < "$summary" > "$filestem.res$label"
 if ( $status != 0 ) then
     echo "xval: report failed, keeping $filestem.xsum"
     exit 1

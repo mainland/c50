@@ -611,6 +611,15 @@ error and exits with status 1. `xval` then prints a message, keeps the
 without `+d`, it removes only the detail files it wrote for that invocation.
 Detail files retained under a different label are kept.
 
+When there are fewer cases than requested folds, the learner reduces the fold
+count to the number of cases. `xval` counts the completed hold-out evaluations
+and adds their case counts for its summary. If the learner's fold output is
+incomplete, `xval` keeps the detail files and the `.xsum` file and exits with
+status 1.
+If the effective fold count varies across repetitions, `xval` exits with status
+1 before writing the summary and keeps the detail files and `.xsum` file.
+`xval` reports rule counts when `-u` selects rules.
+
 Release 2.07's `report` also accepted a fold line with a negative error count,
 an error count above the number of cases in the fold, or a negative size, and
 included it in the mean. A fold of ten cases with `-1` or `11` errors printed
