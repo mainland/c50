@@ -81,10 +81,10 @@ are downloaded on first use.
 
 ## Running the suite
 
-The suite requires Linux or macOS, CMake, a C++17 compiler, GCC for the
-reference program, and Python with NumPy, pandas, scikit-learn, and pybind11.
-The development environment described in `docs/building-testing.md` provides
-them.
+The suite requires Linux or macOS, CMake with a single-configuration generator
+such as `Ninja` or `Unix Makefiles`, a C++17 compiler, GCC for the reference
+program, and Python with NumPy, pandas, scikit-learn, and pybind11. The
+development environment described in `docs/building-testing.md` provides them.
 
 The `smoke` suite trains small synthetic datasets in a few seconds and needs no
 network access. CI runs it through `tests/benchmark_smoke.py`:

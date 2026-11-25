@@ -295,6 +295,35 @@ def build_record(build: Path) -> dict[str, Any]:
     }
 
 
+def configure_release(
+    configure: Sequence[str | Path], build: Path, *options: str
+) -> None:
+    """Configure a Release build with a single-configuration generator.
+
+    Args:
+        configure: Initial arguments of the CMake configure command.
+        build: Build directory for the CMake file API query.
+        *options: Additional CMake configure arguments.
+
+    Raises:
+        SystemExit: CMake selected a multi-configuration generator.
+    """
+    api = build / ".cmake" / "api" / "v1"
+    query = api / "query" / "client-c50-benchmark"
+    query.mkdir(parents=True, exist_ok=True)
+    # The reply index identifies the generator even for an empty query.
+    (query / "query.json").write_text('{"requests": []}\n')
+    run([*configure, "-B", build, *options])
+    (index,) = (api / "reply").glob("index-*.json")
+    generator = json.loads(index.read_text())["cmake"]["generator"]
+    if generator["multiConfig"]:
+        raise SystemExit(
+            "the benchmark suite requires a single-configuration CMake "
+            f"generator (got {generator['name']}). Set CMAKE_GENERATOR to "
+            "Ninja or Unix Makefiles and use a fresh --work directory"
+        )
+
+
 def build_library(
     work: Path, jobs: int, python_module: bool
 ) -> dict[str, Any]:
@@ -325,15 +354,12 @@ def build_library(
         # ordinary CLI and Python package policies, respectively.
         "-UCMAKE_INTERPROCEDURAL_OPTIMIZATION*",
     ]
-    run(
-        [
-            *configure,
-            "-B",
-            build,
-            "-DC50_BUILD_PYTHON=OFF",
-            "-DC50_PRIVATE_CORE=OFF",
-            "-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF",
-        ]
+    configure_release(
+        configure,
+        build,
+        "-DC50_BUILD_PYTHON=OFF",
+        "-DC50_PRIVATE_CORE=OFF",
+        "-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF",
     )
     run(
         [
@@ -354,16 +380,13 @@ def build_library(
         import pybind11
 
         python_build = work / "python-build"
-        run(
-            [
-                *configure,
-                "-B",
-                python_build,
-                "-DC50_BUILD_PYTHON=ON",
-                "-DC50_PRIVATE_CORE=ON",
-                f"-DPython_EXECUTABLE={sys.executable}",
-                f"-Dpybind11_DIR={pybind11.get_cmake_dir()}",
-            ]
+        configure_release(
+            configure,
+            python_build,
+            "-DC50_BUILD_PYTHON=ON",
+            "-DC50_PRIVATE_CORE=ON",
+            f"-DPython_EXECUTABLE={sys.executable}",
+            f"-Dpybind11_DIR={pybind11.get_cmake_dir()}",
         )
         run(
             [
@@ -1086,8 +1109,8 @@ def main(argv: Sequence[str]) -> int:
     ).resolve()
     work.mkdir(parents=True, exist_ok=True)
     progress(f"building in {work}")
-    LAUNCHER = build_launcher(work)
     library = build_library(work, args.jobs, not args.installed_python)
+    LAUNCHER = build_launcher(work)
     programs = {"c50": library["program"]}
     builds: dict[str, Any] = {"c50": library["record"]}
     if args.reference_archive is not None:

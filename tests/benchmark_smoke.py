@@ -18,6 +18,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -37,6 +38,39 @@ assert _CLEAN_ENVIRONMENT is not None
 BUILD_VARIABLES = _CLEAN_ENVIRONMENT.group(1).split()
 
 
+def check_multi_config(scratch: Path, environment: dict[str, str]) -> None:
+    """Check that a multi-configuration generator fails before building.
+
+    Args:
+        scratch: Temporary directory for the test.
+        environment: Environment passed to the test process.
+    """
+    if not shutil.which("ninja"):
+        return
+    work = scratch / "multi-config"
+    rejected = subprocess.run(
+        [
+            sys.executable,
+            str(REPOSITORY / "benchmarks" / "run.py"),
+            "--suite",
+            "smoke",
+            "--installed-python",
+            "--allow-dirty",
+            "--work",
+            str(work),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        env={**environment, "CMAKE_GENERATOR": "Ninja Multi-Config"},
+    )
+    assert rejected.returncode == 1, rejected.stderr
+    assert "requires a single-configuration CMake generator" in rejected.stderr
+    assert "Ninja Multi-Config" in rejected.stderr
+    assert not (work / "measure").exists()
+    assert not any((work / "build").rglob("c5.0"))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--build-python", action="store_true")
@@ -48,6 +82,7 @@ def main() -> None:
     }
     with tempfile.TemporaryDirectory(prefix="c50-benchmark-smoke-") as scratch:
         scratch_path = Path(scratch)
+        check_multi_config(scratch_path, environment)
         output = scratch_path / "results" / "smoke.json"
         subprocess.run(
             [
