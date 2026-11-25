@@ -767,7 +767,9 @@ address-space figure.
 
 When memory is not available, the command-line program reports
 `*** unable to allocate sufficient memory` and exits 1, and the library
-entry points raise `std::bad_alloc`.
+entry points raise `std::bad_alloc`. The program prints the message for every
+allocation failure, including those in storage that Release 2.07 did not
+allocate.
 
 Release 2.07 counts the elements of these tables in `int`. For a schema of
 46,340 to 65,534 classes, `(classes + 1)^2` exceeds `INT_MAX` but stays below

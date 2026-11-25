@@ -387,6 +387,19 @@ if(BUILD_TESTING)
         target_link_libraries(c50_allocation_failure PRIVATE C50::cpp)
         target_link_options(c50_allocation_failure PRIVATE
                             -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=strdup)
+        # The command-line program with a replacement operator new that fails
+        # the Nth allocation. The test runs it once for each N.
+        add_executable(c50_cli_fail_new src/c50.cpp tests/fail_nth_new.cpp)
+        target_link_libraries(c50_cli_fail_new PRIVATE C50::core)
+        target_link_options(c50_cli_fail_new PRIVATE -Wl,--wrap=main)
+        list(APPEND C50_COMPILE_TARGETS c50_cli_fail_new)
+        list(APPEND C50_EXECUTABLE_TARGETS c50_cli_fail_new)
+        add_test(NAME cli-allocation-failure
+                 COMMAND ${C50_TEST_SHELL_COMMAND}
+                         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cli_allocation_failure.sh"
+                         $<TARGET_FILE:c50_cli_fail_new>
+                         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+        set_tests_properties(cli-allocation-failure PROPERTIES TIMEOUT 60)
         list(APPEND C50_COMPILE_TARGETS c50_allocation_failure)
         list(APPEND C50_EXECUTABLE_TARGETS c50_allocation_failure)
         add_test(NAME allocation-failure COMMAND c50_allocation_failure
