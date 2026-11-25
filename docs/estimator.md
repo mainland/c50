@@ -517,6 +517,11 @@ single-precision case weights. A zero factor removes its samples. Class
 weights change the training distribution, while `cost_matrix` changes the
 cost of each error. Both may be used together.
 
+Cloning and grid search require constructor parameters that can be deep
+copied, and pickling requires serializable parameters. Pass
+`class_weight=dict(weights)` to use a read-only mapping such as
+`types.MappingProxyType` with those workflows.
+
 ## Scikit-learn workflows
 
 Tests fit the estimator in pipelines with a pandas `ColumnTransformer`, grid
