@@ -313,6 +313,9 @@ conversion uses checked arithmetic and rejects offsets outside the native
 integer range or at least one billion minutes after the base. Representable
 timestamps retain their existing rounded-minute values.
 
+Model records may end in LF or CRLF. The reader preserves both bytes of a
+CRLF inside a quoted property. C5.0 writes model records with LF.
+
 Model loading rejects inconsistent branch counts, invalid attribute kinds,
 missing required classes or rule fields, nonfinite numeric properties, and
 frequency vectors that disagree with the class schema. Dynamic attribute lists

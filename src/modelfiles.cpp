@@ -1075,9 +1075,20 @@ int ReadProp(c50_context *Context, c50_input *Input, char *Delim)
 	Context->property_name.push_back(static_cast<char>(c));
     }
 
-    for ( p = Context->property_value.data() ;
-	  ((c = c50_input_getc(Input)) != ' ' && c != '\n') || Quote ; )
+    for ( p = Context->property_value.data(); ; )
     {
+        c = c50_input_getc(Input);
+        if ( ! Quote )
+        {
+            if ( c == '\r' )
+            {
+                c = c50_input_getc(Input);
+                if ( c != '\n' )
+                    Error(Context, MODELFILE, "invalid property suffix",
+                          Context->property_name.c_str());
+            }
+            if ( c == ' ' || c == '\n' ) break;
+        }
 	if ( c == EOF )
 	{
 	    Error(Context, MODELFILE, E_MFEOF, "");
