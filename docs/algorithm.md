@@ -277,10 +277,11 @@ a tree classifier, it also merges leaves of the same class.
 
 With `-p` or `probabilistic_thresholds`, `SoftenThresh` in
 `src/p-thresh.cpp` gives each continuous test a lower bound, a midpoint, and an
-upper bound. `FindBounds` sets the bounds where the errors of sending the
-nearby cases to the other branch grow too large, using limits of half a
-standard error and twice the errors of the correct branch after a Laplace
-correction.
+upper bound. `FindBounds` moves each bound outward across nearby cases while
+two limits hold. The excess errors on the other branch may be at most one
+standard error, $\sqrt{E (K - E) / (K + 10^{-3})}$, where $E$ is the node's
+weighted error count and $K$ is the weight of cases with known values. The
+other branch may also make at most twice the correct branch's errors plus one.
 
 When classifying a value $v$, `Interpolate` in `src/classify.cpp` gives the
 lower branch weight 1 at or below the lower bound $l$, and weight 0 at or
@@ -459,11 +460,15 @@ command line then evaluates the classifier on the cases that were not
 sampled. Below 50%, it evaluates a random subset of them. See
 {doc}`compatibility` for how this project draws that subset.
 
-The command line's `-X` option performs cross-validation. `Prepare` in
-`src/xval.cpp` shuffles the cases, groups them by class, and deals them into
-folds so that each fold has about the same class distribution. `CrossVal`
-trains on all folds but one, tests on the held-out fold, and reports the
-results for each fold and the average.
+The command line's `-X` option performs cross-validation. Before forming
+folds, C5.0 normalizes binary misclassification costs and winnows attributes
+when those options are active. Both steps use all cases loaded for
+cross-validation. Then `Prepare` in `src/xval.cpp` shuffles the cases, groups
+them by class, and deals them into folds so that each fold has about the same
+class distribution. `CrossVal` trains on all folds but one, tests on the
+held-out fold, and reports the results for each fold and the average. Fitting
+each fold separately can produce different multipliers and selected
+attributes because each fit uses only that fold's training cases.
 
 ## Classification
 

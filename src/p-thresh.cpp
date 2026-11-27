@@ -244,10 +244,10 @@ void FindBounds(c50_context *Context, Tree T, CaseNo Fp, CaseNo Lp)
 
 		/*  Consider cutoff points below and above the threshold.
 		    The errors on the cases between the cutoff and the threshold
-		    are computed for both the LE and GT branches.  The additional
-		    errors must be less than 0.5SE and, further, the errors
-		    on the "other" branch must not exceed twice the errors
-		    on the "real" branch, both after Laplace adjustment  */
+		    are computed for both the LE and GT branches.  The excess
+		    errors can be at most one standard error (half of SE below).
+		    The "other" branch can make at most twice the errors on the
+		    "real" branch plus one  */
 
 		SE = sqrt(T->Errors * (KnownCases - T->Errors) / (KnownCases + 1E-3))
 		     * 2;
