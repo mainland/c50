@@ -52,6 +52,7 @@
 #include "c50_xval_stats.h"
 
 using c50::core::cross_validation_standard_error;
+using c50::core::cross_validation_fold_size;
 using Metrics = std::array<float, 3>;
 
 void PrintSummary(const std::vector<Metrics> &Val, const char *Title);
@@ -213,13 +214,13 @@ int main(int argc, char *argv[])
     {
 	for ( f = 0 ; f < Folds ; f++ )
 	{
-	    if ( r + f != 0 && ! std::getline(std::cin, Line) )
+	    if ( (r != 0 || f != 0) && ! std::getline(std::cin, Line) )
 	    {
 		printf("\nExpecting %lld lines\n", ExpectedLines);
 		return 1;
 	    }
 
-	    const int FoldCases = Cases / Folds + ( f >= Folds - Cases % Folds);
+	    const int FoldCases = cross_validation_fold_size(Cases, Folds, f);
 	    Tests = FoldCases;
             const bool BoostLine = Line.compare(0, 5, "boost") == 0;
             if ( BoostLine ) Boost = 1;

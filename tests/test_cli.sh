@@ -475,6 +475,108 @@ run_read_error()
     done
 }
 
+# An existing optional file that cannot be opened must fail instead of being
+# treated as absent. A non-root POSIX run can create this condition with file
+# permissions; root and Windows cannot rely on mode 000 to reject the open.
+run_failed_optional_open()
+{
+    case $(uname -s) in
+        Linux|Darwin|*BSD) ;;
+        *) return 0 ;;
+    esac
+    if test "$(id -u)" -eq 0; then
+        return 0
+    fi
+
+    for extension in costs test; do
+        case_dir="$test_dir/failed-open-$extension"
+        mkdir "$case_dir"
+        for input in names data costs test; do
+            cp "$script_dir/fixtures/basic/basic.$input" "$case_dir/"
+        done
+        chmod 000 "$case_dir/basic.$extension"
+        if test "$extension" = test; then
+            option=-X
+            value=2
+        else
+            option=-I
+            value=0
+        fi
+
+        status=0
+        (cd "$case_dir" && "$binary" -f basic "$option" "$value" \
+            > output.raw 2>&1) || status=$?
+        if test "$status" -ne 1 ||
+            ! grep -F "cannot open file basic.$extension: " \
+                "$case_dir/output.raw" > /dev/null; then
+            printf 'failed open of basic.%s was not diagnosed\n' \
+                "$extension" >&2
+            cat "$case_dir/output.raw" >&2
+            return 1
+        fi
+
+        if test "$extension" = costs; then
+            (cd "$case_dir" && "$binary" -f basic -e > ignored.raw 2>&1) ||
+                return 1
+        fi
+        chmod 600 "$case_dir/basic.$extension"
+    done
+}
+
+run_dangling_optional_input()
+{
+    case $(uname -s) in
+        Linux|Darwin|*BSD) ;;
+        *) return 0 ;;
+    esac
+
+    case_dir="$test_dir/dangling-optional-input"
+    mkdir "$case_dir"
+    cp "$script_dir/fixtures/basic/basic.names" "$case_dir/"
+    cp "$script_dir/fixtures/basic/basic.data" "$case_dir/"
+    ln -s missing-costs "$case_dir/basic.costs"
+    status=0
+    (cd "$case_dir" && "$binary" -f basic > output.raw 2>&1) || status=$?
+    if test "$status" -ne 1 ||
+        ! grep -F 'cannot open file basic.costs: ' \
+            "$case_dir/output.raw" > /dev/null; then
+        printf 'dangling optional input was treated as absent\n' >&2
+        cat "$case_dir/output.raw" >&2
+        return 1
+    fi
+}
+
+run_missing_sample_reopen()
+{
+    case $(uname -s) in
+        Linux|Darwin|*BSD) ;;
+        *) return 0 ;;
+    esac
+
+    case_dir="$test_dir/missing-sample-reopen"
+    mkdir "$case_dir"
+    cp "$script_dir/fixtures/basic/basic.names" "$case_dir/"
+    mkfifo "$case_dir/basic.data"
+    (
+        exec 3> "$case_dir/basic.data"
+        rm "$case_dir/basic.data"
+        cat "$script_dir/fixtures/basic/basic.data" >&3
+        exec 3>&-
+    ) &
+    writer_pid=$!
+    status=0
+    (cd "$case_dir" && "$binary" -f basic -S 50 -I 1 \
+        > output.raw 2>&1) || status=$?
+    wait "$writer_pid"
+    if test "$status" -ne 1 ||
+        ! grep -F 'cannot open file basic.data: ' \
+            "$case_dir/output.raw" > /dev/null; then
+        printf 'missing sampled data reopen was not diagnosed\n' >&2
+        cat "$case_dir/output.raw" >&2
+        return 1
+    fi
+}
+
 # A bad data value that the run survives must not hide the message of a later
 # failure. Release 2.07 reports neither failure and exits 0, so the exit status
 # has no reference. This project reports the later failure once and exits 1.
@@ -1140,6 +1242,9 @@ run_missing_file_format
 run_unwritable_classifier
 run_report_failures
 run_read_error
+run_failed_optional_open
+run_dangling_optional_input
+run_missing_sample_reopen
 run_failure_after_bad_values full '\*\*\* could not close classifier'
 run_failure_after_bad_values test '\*\*\* could not read bad-values\.test: .*'
 run_failure_after_bad_values costs \

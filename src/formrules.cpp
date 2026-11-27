@@ -139,7 +139,8 @@ CRuleSet FormRules(c50_context *Context, Tree T)
 
     SiftRules(Context,
 	      (T->Errors + Context->schema.max_class-1) /
-	      (Context->cases.max_case+1 + Context->schema.max_class));
+	      RuleErrorDenominator(Context->cases.max_case,
+	                           Context->schema.max_class));
 
     c50_release_vector(Context->costs.normalized_matrix);
 

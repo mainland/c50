@@ -534,6 +534,15 @@ deliberate.
 
 ## Read errors
 
+Release 2.07 also treats a failed open of an optional `.test` or `.costs`
+file as if the file were absent. An unreadable `.costs` file can therefore
+change the classifier while the command reports success. This project treats
+only a missing optional file as absent. A file that exists but cannot be
+opened produces `*** cannot open file <path>: <reason>` and exits with status
+`1`. The `-e` option still ignores a costs file explicitly. A failed reopen of
+the required `.data` file during sampled evaluation also ends the run with
+that diagnostic. This difference is deliberate.
+
 Release 2.07 treats a failed read of a `.names`, `.data`, `.test`, or
 `.costs` file as the end of the input. A `basic.test` that is a directory, for
 example, evaluates 0 cases and the program exits with status 0. This project

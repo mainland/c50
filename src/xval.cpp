@@ -53,7 +53,7 @@ void CrossVal(c50_context *Context)
 /*   --------  */
 {
     CaseNo	i, Size, Start=0, Next, SaveMaxCase;
-    int		f, SmallTestBlocks, t, SaveTRIALS;
+    int		f, t, SaveTRIALS;
     ClassNo	c;
     /*  Folds are sized by dividing by the number of cases, and at least two
 	folds each need a case to hold out and a case to train on  */
@@ -87,14 +87,12 @@ void CrossVal(c50_context *Context)
 
     /*  First test blocks may be smaller than the others  */
 
-    SmallTestBlocks = Context->options.folds - ((Context->cases.max_case+1) % Context->options.folds);
-    Size = (Context->cases.max_case + 1) / Context->options.folds;
-
     ForEach(f, 0, Context->options.folds-1)
     {
 	c50_diagnostic_printf(Context->io.output, "\n\n[ " T_Fold " %d ]\n", f+1);
 
-	if ( f == SmallTestBlocks ) Size++;
+	Size = cross_validation_fold_size(SaveMaxCase + 1,
+	                                  Context->options.folds, f);
 	Context->cases.max_case = SaveMaxCase - Size;
 
 	ForEach(i, 0, Context->cases.max_case)

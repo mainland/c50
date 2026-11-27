@@ -30,6 +30,29 @@ inline bool GrowsWithinInt(int Size, int Step)
     return Step <= std::numeric_limits<int>::max() - Size;
 }
 
+/* The log tables hold entries 0 through MaxN+1. Widen before adding the
+   sentinel entries so a valid INT_MAX count does not overflow. */
+inline std::size_t RuleLogTableSlots(int MaxN)
+{
+    return static_cast<std::size_t>(MaxN) + 2;
+}
+
+/* A case's compressed coverage reserves one entry per covering rule and
+   Extra filler entries. Both inputs are nonnegative int counts. */
+inline std::size_t RuleCoverageStride(int Coverage, int Extra)
+{
+    return static_cast<std::size_t>(Coverage) +
+           static_cast<std::size_t>(Extra);
+}
+
+/* Keep the ordinary int-to-float conversion after forming the denominator,
+   while allowing the case and class counts together to exceed INT_MAX. */
+inline float RuleErrorDenominator(int MaxCase, int MaxClass)
+{
+    return static_cast<float>(static_cast<std::size_t>(MaxCase) + 1 +
+                              static_cast<std::size_t>(MaxClass));
+}
+
 /* The arithmetic of the evaluation report in 64 bits.  A count of cases
    times 100, or a count of rules times a band number, passes INT_MAX for
    about 21 million cases or 214,000 rules, and the product in int then wraps.

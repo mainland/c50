@@ -45,9 +45,11 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <limits>
 #include <new>
 #include <string>
+#include <system_error>
 #include <type_traits>
 
 #if !defined(_WIN32)
@@ -154,6 +156,36 @@ struct cli_arguments
     int argc;
     char **argv;
 };
+
+enum class InputPresence { Optional, Required };
+
+// Only a missing optional file is absent. A failed open of a supplied test or
+// costs file must not silently change the cases or the trained classifier.
+c50_file OpenInput(c50_context *Context, const char *Extension,
+                   InputPresence Presence)
+{
+    errno = 0;
+    c50_file File(GetFile(Context, Extension, "r"));
+    const int OpenError = errno;
+    bool Absent = false;
+    if ( ! File && OpenError == ENOENT &&
+         Presence == InputPresence::Optional )
+    {
+        std::error_code StatusError;
+        const auto Status = std::filesystem::symlink_status(
+            Context->io.file_name, StatusError);
+        Absent = Status.type() == std::filesystem::file_type::not_found &&
+                 (! StatusError ||
+                  StatusError == std::errc::no_such_file_or_directory);
+    }
+    if ( ! File && ! Absent )
+    {
+        const std::string Reason = ": " + std::string(
+            OpenError ? std::strerror(OpenError) : "open error");
+        Error(Context, NOFILE, "", Reason.c_str());
+    }
+    return File;
+}
 
 void Run(c50_context *Context, void *UserData)
 /*   ---  */
@@ -335,7 +367,8 @@ void Run(c50_context *Context, void *UserData)
     GetData(Context, std::move(F), true, false);
     c50_diagnostic_printf(Context->io.output, TX_ReadData(Context->cases.max_case+1, Context->schema.max_attribute, Context->io.file_stem));
 
-    if ( Context->options.cross_validation && (F = c50_file(GetFile(Context, ".test", "r"))) )
+    if ( Context->options.cross_validation &&
+         (F = OpenInput(Context, ".test", InputPresence::Optional)) )
     {
 	SaveMaxCase = Context->cases.max_case;
 	GetData(Context, std::move(F), false, false);
@@ -349,7 +382,8 @@ void Run(c50_context *Context, void *UserData)
 	c50_diagnostic_printf(Context->io.output, T_CWtAtt);
     }
 
-    if ( ! Context->options.ignore_costs && (F = c50_file(GetFile(Context, ".costs", "r"))) )
+    if ( ! Context->options.ignore_costs &&
+         (F = OpenInput(Context, ".costs", InputPresence::Optional)) )
     {
 	GetMCosts(Context, std::move(F));
 	if ( Context->costs.has_costs() )
@@ -412,7 +446,9 @@ void Run(c50_context *Context, void *UserData)
 
 	Evaluate(Context, CMINFO | USAGEINFO);
 
-	if ( (F = c50_file(GetFile(Context, ( Context->options.sample_fraction ? ".data" : ".test" ), "r"))) )
+	if ( (F = Context->options.sample_fraction ?
+	      OpenInput(Context, ".data", InputPresence::Required) :
+	      OpenInput(Context, ".test", InputPresence::Optional)) )
 	{
 	    NotifyStage(Context, READTEST);
 	    c50_diagnostic_printf(Context->io.output, "\n");
