@@ -5,8 +5,8 @@
 # Public License, version 3 or later (see gpl.txt).
 # Modifications Copyright 2026 Geoffrey Mainland.
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Modified 2026 by Geoffrey Mainland: stop and keep the fold results when
-# report fails.
+# Modified 2026 by Geoffrey Mainland: preserve filestems and retained
+# details, correct the summary arguments, and keep fold results on failure.
 #
 #---------------------------------------------------------------------
 # Multi F-fold cross-validation script
@@ -35,27 +35,27 @@ set rules       = 0
 
 set i = 1
 while ( $i <= $#argv )
-    set opt = $argv[$i]
+    set opt = "$argv[$i]"
 
-    switch ( $opt )
+    switch ( "$opt" )
     case "F=*":
-	set folds = `echo $opt | sed s/F=//`
+	set folds = "$opt:s/F=//"
 	breaksw
     case "R=*":
-	set repeats = `echo $opt | sed s/R=//`
+	set repeats = "$opt:s/R=//"
 	breaksw
     case "+d":
 	set details
 	breaksw
     case "+*":
-	set label = $opt
+	set label = "$opt"
 	breaksw
     case "-f":
 	@ i++
-	set filestem = $argv[$i]
+	set filestem = "$argv[$i]"
 	breaksw
     case "-f*":
-	set filestem = `echo $opt | sed s/-f//`
+	set filestem = "$opt:s/-f//"
 	breaksw
     case "-t":
     case "-m":
@@ -65,6 +65,7 @@ while ( $i <= $#argv )
     case "-I":
 	@ i++
 	set opts = ( $opts ${opt}$argv[$i] )
+	if ( "$opt" == "-u" ) set rules = 1
 	breaksw
     case "-b":
     case "-p":
@@ -73,26 +74,24 @@ while ( $i <= $#argv )
     case "-g":
     case "-s":
     case "-w":
-    case "-u*":
     case "-m*":
     case "-c*":
     case "-S*":
     case "-I*":
 	set opts = ( $opts $opt )
 	breaksw
+    case "-u*":
     case "-r":
 	set opts = ( $opts $opt )
 	set rules = 1
 	breaksw
     case "-X":
 	@ i++
-	set folds = $argv[$i]
+	set folds = "$argv[$i]"
 	breaksw
     case "-X*":
-	set folds = `echo $opt | sed s/-X//`
+	set folds = "$opt:s/-X//"
 	breaksw
-    default:
-	echo "unrecognised or inappropriate option" $opt
     case "-h":
 	echo ""
 	echo "Summary of options for xval:"
@@ -118,46 +117,203 @@ while ( $i <= $#argv )
 	echo "    -I <integer>  random seed [ignored]"
 	echo "    -h            print this message"
 	exit 0
+    default:
+	echo "unrecognised or inappropriate option" "$opt"
+	exit 1
     endsw
 
     @ i++
 end
 
 
-#	Clear the summary file
+# Normalize the count for shell arithmetic and keep it in report's int range.
+set repeat_parser = '\
+    BEGIN {\
+        count = ENVIRON["C50_XVAL_REPEATS"]\
+        if (count !~ /^[ \t]*[0-9]+[ \t]*$/) exit 1\
+        count += 0\
+        if (count < 1 || count > 2147483647) exit 1\
+        printf "%d\n", count\
+    }'
+set repeats = `env C50_XVAL_REPEATS="$repeats" awk $repeat_parser:q`
+if ( "$repeats" == "" ) then
+    echo "xval: repetition count must be an integer from 1 to 2147483647"
+    exit 1
+endif
 
-cp /dev/null $filestem.xsum
 
+# Stage the fold rows, learner output, and candidate report beside the final
+# report. Each run owns its diagnostic files until it publishes the report.
+set result = "$filestem.res$label"
+set directory = "$result:h"
+if ( "$directory" == "$result" ) set directory = .
+if ( "$directory" == "" ) set directory = /
+set template = "$directory/.xval.XXXXXX"
+# Return just the directory name so csh can read it through backticks even
+# when the parent directory contains spaces.
+set stage_name = `env C50_XVAL_TEMPLATE="$template" sh -c 'stage=$(mktemp -d -- "$C50_XVAL_TEMPLATE") || exit 1; echo "${stage##*/}"'`
+if ( "$stage_name" == "" ) then
+    echo "xval: could not create a staging directory in $directory"
+    exit 1
+endif
+set stage = "$directory/$stage_name"
+set summary = "$stage/folds.xsum"
+set candidate = "$stage/report"
+set failure_status = 1
+onintr keep_diagnostics
+cp -- /dev/null "$summary"
+if ( $status != 0 ) goto keep_diagnostics
+
+# Count only completed hold-out evaluations in numbered fold sections.
+# The learner also prints user-supplied names outside these evaluations.
+set fold_parser = '\
+    function invalid() {\
+        state = "invalid"\
+        exit 1\
+    }\
+    BEGIN { state = "between" }\
+    /^\[ Fold [1-9][0-9]* \]$/ {\
+        if (state != "between" || $3 != folds + 1) invalid()\
+        ++folds\
+        state = "fold"\
+        next\
+    }\
+    /^Evaluation on hold-out data \([1-9][0-9]* cases\):$/ {\
+        if (state != "fold") invalid()\
+        cases += substr($5, 2)\
+        state = "evaluation"\
+        next\
+    }\
+    state == "evaluation" && /<<[[:space:]]*$/ {\
+        rows[folds] = $0\
+        state = "between"\
+        next\
+    }\
+    /^\[ Summary \]$/ {\
+        if (state != "between" || folds < 2) invalid()\
+        state = "done"\
+    }\
+    END {\
+        if (state != "done") exit 1\
+        summary = ENVIRON["C50_XVAL_SUMMARY"]\
+        for (fold = 1; fold <= folds; ++fold) print rows[fold] >> summary\
+        if (close(summary) != 0) exit 1\
+        printf "%d %d\n", cases, folds\
+    }'
 
 #	Repeat cross-validations, incrementing the random seed
 
+set mismatch = ""
 set r = 0
 while ( $r < $repeats )
 
-    set outf = $filestem.o$r$label
-    c5.0 -f $filestem $opts -X $folds -I $r >$outf
-    grep "<<" $outf >> $filestem.xsum
+    set outf = "$stage/o$r"
+    c5.0 -f "$filestem" $opts -X "$folds" -I $r > "$outf"
+    set learner_status = $status
+    if ( $learner_status != 0 ) then
+        echo "xval: c5.0 exited with status $learner_status"
+        set failure_status = $learner_status
+        goto keep_diagnostics
+    endif
+    set counts = ( `env C50_XVAL_SUMMARY="$summary" awk $fold_parser:q < "$outf"` )
+    if ( $#counts != 2 ) then
+        echo "xval: could not collect fold results from repetition $r"
+        goto keep_diagnostics
+    endif
+
+    # Report uses one case count and fold count for all repetitions.
+    set run_cases = $counts[1]
+    set run_folds = $counts[2]
+    if ( $r == 0 ) then
+        set examples = $run_cases
+        set effective_folds = $run_folds
+    else if ( "$mismatch" == "" && \
+              ( $run_folds != $effective_folds || $run_cases != $examples ) ) then
+        set mismatch = "case counts"
+        if ( $run_folds != $effective_folds ) set mismatch = "fold counts"
+        set observed = "repetition $r read $run_cases cases and used $run_folds folds"
+        set first_run = "repetition 0 read $examples cases and used $effective_folds folds"
+    endif
 
     @ r++
 end
 
-
-#	Find the number of cases in the training and test files
-
-set junk = `grep ^Read $outf`
-@ examples = $junk[2]
-if ( -e $filestem.test ) then
-    @ examples += $junk[9]
+if ( "$mismatch" != "" ) then
+    echo "xval: inconsistent $mismatch ($observed, $first_run)."
+    echo "xval: use c5.0 -X with a separate -I seed for each run."
+    goto keep_diagnostics
 endif
 
 
-#	Remove the temporary file and summarize results
-
-report $examples $folds $repeats $rules <$filestem.xsum >$filestem.res$label
+# Publish the report only after it is complete. Keep all private diagnostics
+# until publication succeeds, including when writing retained details fails.
+report $examples $effective_folds $repeats $rules < "$summary" > "$candidate"
 if ( $status != 0 ) then
-    echo "xval: report failed, keeping $filestem.xsum"
-    exit 1
+    echo "xval: report failed"
+    goto keep_diagnostics
 endif
 
-rm $filestem.xsum
-if ( ! $?details ) rm -f $filestem.o[0-9]*$label
+# mv treats a directory target as a destination directory.
+if ( -d "$result" ) then
+    echo "xval: cannot publish report $result"
+    goto keep_diagnostics
+endif
+
+# A rename replaces the file's mode. Keep the mode of an existing regular
+# result without following a symlink at its destination.
+set preserve_mode = '\
+    if test -L "$1"; then exit 0; fi\
+    mode=$(stat -c %a -- "$1" 2>/dev/null || stat -f %p -- "$1") || exit 1\
+    mode=$(printf "%o" "$((0$mode & 07777))") || exit 1\
+    chmod -- "$mode" "$2"\
+'
+if ( -f "$result" ) then
+    sh -c $preserve_mode:q sh "$result" "$candidate"
+    if ( $status != 0 ) then
+        echo "xval: cannot preserve permissions on $result"
+        goto keep_diagnostics
+    endif
+endif
+
+if ( $?details ) then
+    set r = 0
+    while ( $r < $repeats )
+        set detail = "$filestem.o$r$label"
+        set staged_detail = "$stage/detail$r"
+        if ( -d "$detail" ) then
+            echo "xval: cannot publish detail file $detail"
+            goto keep_diagnostics
+        endif
+        cp -- "$stage/o$r" "$staged_detail"
+        if ( $status != 0 ) goto keep_diagnostics
+        if ( -f "$detail" ) then
+            sh -c $preserve_mode:q sh "$detail" "$staged_detail"
+            if ( $status != 0 ) then
+                echo "xval: cannot preserve permissions on $detail"
+                goto keep_diagnostics
+            endif
+        endif
+        @ r++
+    end
+
+    # Publish only after every detail copy is complete. Each rename replaces
+    # one path atomically; the set of repetitions is not one transaction.
+    set r = 0
+    while ( $r < $repeats )
+        set detail = "$filestem.o$r$label"
+        set staged_detail = "$stage/detail$r"
+        mv -f -- "$staged_detail" "$detail"
+        if ( $status != 0 ) goto keep_diagnostics
+        @ r++
+    end
+endif
+
+mv -f -- "$candidate" "$result"
+if ( $status != 0 ) goto keep_diagnostics
+
+rm -rf -- "$stage"
+exit 0
+
+keep_diagnostics:
+echo "xval: kept diagnostics in $stage"
+exit $failure_status
