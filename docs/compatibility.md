@@ -308,6 +308,15 @@ changed to `?` and counts it toward the ten errors that end the run, as
 Release 2.07 does. A library call ends at the first such case and throws
 `error_code::parse_error` with the line number.
 
+### Continuous target class names
+
+Continuous target intervals retain their Release 2.07 names when those names
+are distinct. If two interval names collide at the original precision, C5.0
+prints their schema's bounds with enough digits to distinguish the classes.
+Models and cost files may use an original name when it identifies one
+class. An ambiguous name produces a parse error. Release 2.07 may reject a
+model that uses the higher-precision names.
+
 ### Model loading
 
 Serialized properties must use the quoted syntax emitted by C5.0. Unquoted
@@ -317,6 +326,9 @@ Recovered timestamp base years must lie between 0 and 9999. Timestamp
 conversion uses checked arithmetic and rejects offsets outside the native
 integer range or at least one billion minutes after the base. Representable
 timestamps retain their existing rounded-minute values.
+
+Model records may end in LF or CRLF. The reader preserves both bytes of a
+CRLF inside a quoted property. C5.0 writes model records with LF.
 
 Model loading rejects inconsistent branch counts, invalid attribute kinds,
 missing required classes or rule fields, nonfinite numeric properties, and
