@@ -246,10 +246,35 @@ systemd-run --user --scope --quiet env \
 ```
 
 If the user systemd manager is unavailable, run from an ordinary host
-terminal or use the `address-undefined-leak` CI job. A passing run with
-`detect_leaks=0` does not establish that leak detection passed. The Python
-module tests described above still disable leak detection for the interpreter
-even when the other sanitizer tests enable it.
+terminal or use the `address-undefined-leak` CI job. On Linux, also check
+the [Yama ptrace setting](https://docs.kernel.org/admin-guide/LSM/Yama.html)
+if an untraced run still cannot attach:
+
+```sh
+sysctl kernel.yama.ptrace_scope
+```
+
+The value is `1` on the development host, where the leak-enabled native suite
+passes. Some environments may require `0` for LeakSanitizer. If an untraced
+run fails because Yama prevents attachment, an administrator can temporarily
+set `kernel.yama.ptrace_scope=0` and restore the prior value after the test.
+For a prior value of `1` or `2`:
+
+```sh
+previous=$(sysctl -n kernel.yama.ptrace_scope)
+sudo sysctl -w kernel.yama.ptrace_scope=0
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
+    ctest --test-dir build/sanitize --output-on-failure
+sudo sysctl -w kernel.yama.ptrace_scope="$previous"
+```
+
+The temporary setting relaxes ptrace restrictions system-wide. A value of
+`3` cannot be changed until reboot. Changing this setting does not help a
+process already running under a tracer; leave the traced session first.
+
+A passing run with `detect_leaks=0` does not establish that leak detection
+passed. The Python module tests described above still disable leak detection
+for the interpreter even when the other sanitizer tests enable it.
 
 ## ThreadSanitizer
 
