@@ -189,8 +189,10 @@ ASAN_OPTIONS=detect_leaks=0 \
     ctest --test-dir build/sanitize --output-on-failure
 ```
 
-Leak detection is disabled in the example because ptrace restrictions prevent
-LeakSanitizer from running reliably in some containers.
+Leak detection is disabled in the example because some traced or restricted
+environments prevent LeakSanitizer from attaching to the process. This still
+checks AddressSanitizer and UndefinedBehaviorSanitizer, but it does not check
+for leaks. Use the leak-enabled command below for the release gate.
 
 ### Python module under the sanitizers
 
@@ -229,6 +231,25 @@ ASAN_OPTIONS=detect_leaks=1 \
 
 LeakSanitizer runs through the AddressSanitizer configuration. It does not
 require a separate CMake option.
+
+Run that command from a Linux terminal where the test processes are not under
+`strace`, `gdb`, or another process tracer and where LeakSanitizer can attach
+to them. If the output says `LeakSanitizer does not work under ptrace`, leave
+the traced session and rerun the same command on the host. On a host with an
+accessible user systemd manager, a transient scope can run the command
+outside a traced command runner:
+
+```sh
+systemd-run --user --scope --quiet env \
+    ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
+    ctest --test-dir build/sanitize --output-on-failure
+```
+
+If the user systemd manager is unavailable, run from an ordinary host
+terminal or use the `address-undefined-leak` CI job. A passing run with
+`detect_leaks=0` does not establish that leak detection passed. The Python
+module tests described above still disable leak detection for the interpreter
+even when the other sanitizer tests enable it.
 
 ## ThreadSanitizer
 
