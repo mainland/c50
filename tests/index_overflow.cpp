@@ -122,6 +122,17 @@ int main()
     expect("case space past the last block",
            GrowsWithinInt(INT_MAX - 2048, 2049), false);
 
+    // The rules phase accepts INT_MAX cases. Its log table, coverage stride,
+    // and error denominator must form their sizes before int can overflow.
+    expect("rule log slots at INT_MAX", RuleLogTableSlots(INT_MAX),
+           static_cast<std::size_t>(INT_MAX) + 2);
+    expect("rule coverage stride past INT_MAX",
+           RuleCoverageStride(INT_MAX, INT_MAX / 128),
+           static_cast<std::size_t>(INT_MAX) + INT_MAX / 128);
+    expect("rule denominator past INT_MAX",
+           RuleErrorDenominator(INT_MAX - 1, INT_MAX) >
+               static_cast<float>(INT_MAX), true);
+
     if constexpr (sizeof(std::size_t) < 8) {
         std::puts("index-overflow: size_t is narrower than 64 bits, "
                   "boundary cases skipped");
