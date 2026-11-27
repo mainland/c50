@@ -580,8 +580,42 @@ ordinary inputs as well.
 Release 2.07's `report` exited with status 0 when it could not write the
 summary, for example to a full device, and `xval` then deleted the fold
 results. This project's `report` prints `Cannot write the summary` on standard
-error and exits with status 1. `xval` then prints a message, keeps the
-`.xsum` file that holds the fold results, and exits with status 1.
+error and exits with status 1.
+
+Each `xval` invocation stages its fold rows, learner output, and candidate
+summary in a private `.xval.*` directory beside the final summary. After
+`report` succeeds, `xval` atomically replaces `<filestem>.res[+label]` with
+the complete summary and removes the staging directory. An existing regular
+summary keeps its permission bits. A symbolic link to a file at the summary
+path is replaced and its target stays intact. With `+d`, a successful run
+also publishes `<filestem>.o<repetition>[+label]` files, starting at
+repetition 0. It completes every detail copy in the private directory before
+replacing any detail path by rename. A failed copy leaves prior details and
+the summary intact. Each rename replaces one detail atomically, so a later
+rename failure can leave earlier details replaced while retaining the prior
+summary. Existing regular details keep their permission bits. A symbolic
+link to a file at a detail path is replaced without changing its target.
+Without `+d`, a run leaves previously published detail files in place.
+Different labels have independent summary and detail files. Overlapping
+learners on the same filestem still share the learner's `.tmp` progress file.
+
+If the learner, fold collection, or report fails, `xval` prints the path of
+the private directory and preserves any previous summary. The directory
+contains the available learner output in `o0`, `o1`, and so on, collected
+fold rows in `folds.xsum`, and any output produced by `report` in `report`.
+Remove the directory after inspecting these files.
+
+`xval` accepts a quoted filestem containing spaces in both the separate
+`-f "trial two"` and attached `"-ftrial two"` forms. When there are fewer cases
+than requested folds, the learner reduces the fold count to the number of
+cases. `xval` counts the completed hold-out evaluations and adds their case
+counts for its summary. It exits with status 1 if fold output is incomplete,
+the case count or effective fold count varies across repetitions, or the
+report fails. `xval` reports rule counts when `-u` selects rules.
+
+`xval -h` prints help and exits with status 0. An unrecognized option prints a
+diagnostic and exits with status 1. If `c5.0` fails, `xval` stops before invoking
+`report` and returns the learner's exit status.
 
 Release 2.07's `report` also accepted a fold line with a negative error count,
 an error count above the number of cases in the fold, or a negative size, and
