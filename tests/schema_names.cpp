@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -118,6 +119,99 @@ void thresholded_class()
                 std::vector<std::string>({"y <= 1", "1 < y <= 2.5", "y > 2.5"}),
             "threshold class names");
 }
+void close_thresholds()
+{
+    const std::string names =
+        "y: 1, 1.00000012, 1.00000024.\n"
+        "x: red, green, blue, yellow.\ny: continuous.\n";
+    const std::string data =
+        "red, 0\ngreen, 1.00000012\nblue, 1.00000024\nyellow, 2\n";
+    const std::string cases = "red, ?\ngreen, ?\nblue, ?\nyellow, ?\n";
+    c50::context context;
+    for (auto kind : {c50::model_kind::tree, c50::model_kind::rules}) {
+        const auto trained = c50::model::train(context, kind, names, data + data + data);
+        const auto loaded = c50::model::load(context, kind, names, trained.serialized_data());
+        for (const auto *model : {&trained, &loaded}) {
+            const auto inspection = model->inspect(context);
+            const auto predictions = model->predict(context, cases);
+            require(inspection.class_names.size() == 4, "four threshold classes");
+            require(inspection.class_names[1] != inspection.class_names[2],
+                    "distinct names for the middle intervals");
+            for (std::size_t row = 0; row < 4; ++row) {
+                require(predictions.class_index(row) == row, "predicted interval");
+                require(predictions.class_name(row) == inspection.class_names[row],
+                        "prediction and inspection class names agree");
+            }
+            if (kind == c50::model_kind::tree) {
+                for (const auto &node : inspection.trees.at(0).nodes) {
+                    if (node.kind == c50::node_kind::leaf && node.case_weight > 0)
+                        require(node.class_weights.at(node.predicted_class) ==
+                                    node.case_weight, "pure leaf names its interval");
+                }
+            }
+        }
+    }
+
+    const std::string header = "id=\"See5/C5.0 2.07 GPL Edition\"\nentries=\"1\"\n";
+    const auto tree = c50::model_kind::tree;
+    const auto rules = c50::model_kind::rules;
+
+    const auto legacy_tree = c50::model::load(
+        context, tree, names, header + "type=\"0\" class=\"y > 1\" freq=\"0,0,0,4\"\n");
+    require(legacy_tree.inspect(context).trees.at(0).nodes.at(0).predicted_class == 3,
+            "unique legacy leaf alias");
+    require(legacy_tree.predict(context, cases).class_index(0) == 3,
+            "legacy tree predicts the aliased interval");
+    const auto legacy_cost_tree = c50::model::load(
+        context, tree, names,
+        "id=\"See5/C5.0 2.07 GPL Edition\"\ncosts=\"1\"\nentries=\"1\"\n"
+        "type=\"0\" class=\"y > 1\" freq=\"0,0,0,4\"\n",
+        "y > 1, y <= 1: 2\n");
+    require(legacy_cost_tree.predict(context, cases).class_index(0) == 3,
+            "legacy costs refer to the aliased interval");
+
+    const std::string long_target(988, 'y');
+    const std::string long_names = long_target +
+        ": 1, 1.00000012, 1.00000024.\n"
+        "x: red, green, blue, yellow.\n" + long_target + ": continuous.\n";
+    const auto long_tree = c50::model::train(context, tree, long_names, data + data + data);
+    const auto labels = long_tree.inspect(context).class_names;
+    require(labels.at(2).size() >= 1000, "higher precision lengthens the label");
+    const auto cost_tree = c50::model::train(
+        context, tree, long_names, data + data + data, {},
+        labels.at(2) + ", " + labels.at(1) + ": 2\n");
+    require(cost_tree.inspect(context).class_names == labels,
+            "costs accept the full higher-precision labels");
+
+    const auto legacy_rules = c50::model::load(
+        context, rules, names, header +
+        "rules=\"1\" default=\"y > 1\"\n"
+        "conds=\"1\" cover=\"4\" ok=\"4\" lift=\"1\" class=\"y <= 1\"\n"
+        "type=\"1\" att=\"x\" val=\"red\"\n");
+    const auto inspection = legacy_rules.inspect(context);
+    require(inspection.rulesets.at(0).default_class == 3 &&
+            inspection.rulesets.at(0).rules.at(0).predicted_class == 0,
+            "unique legacy default and consequent aliases");
+    const auto predictions = legacy_rules.predict(context, cases);
+    require(predictions.class_index(0) == 0 && predictions.class_index(1) == 3,
+            "legacy rule and fallback predict the aliased intervals");
+
+    for (const auto &[kind, records] :
+         std::vector<std::pair<c50::model_kind, std::string>>{
+             {tree, "type=\"0\" class=\"1 < y <= 1\" freq=\"0,1,0,0\"\n"},
+             {rules, "rules=\"0\" default=\"1 < y <= 1\"\n"},
+             {rules, "rules=\"1\" default=\"y <= 1\"\n"
+                     "conds=\"0\" cover=\"4\" ok=\"4\" lift=\"1\" class=\"1 < y <= 1\"\n"}}) {
+        bool rejected = false;
+        try {
+            c50::model::load(context, kind, names, header + records);
+        } catch (const c50::exception &error) {
+            rejected = error.code() == c50::error_code::parse_error &&
+                       contains(error.what(), "ambiguous legacy class name");
+        }
+        require(rejected, "ambiguous legacy reference is rejected");
+    }
+}
 }  // namespace
 
 int main()
@@ -128,6 +222,7 @@ int main()
         dynamic_values();
         dynamic_values_overflow();
         thresholded_class();
+        close_thresholds();
     } catch (const std::exception &error) {
         std::fprintf(stderr, "%s\n", error.what());
         return 1;

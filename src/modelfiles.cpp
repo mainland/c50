@@ -148,6 +148,15 @@ static int ReadRecordProperty(c50_context *Context, c50_input *Input,
     return property;
 }
 
+static ClassNo ReadClass(c50_context *Context)
+{
+    const char *Name = RemoveQuotes(Context->property_value.data());
+    const int Class = Context->schema.find_serialized_class(Name);
+    if (Class < 0) Error(Context, MODELFILE, "ambiguous legacy class name", Name);
+    if (!Class) Error(Context, MODELFILE, E_MFCLASS, Name);
+    return Class;
+}
+
 static void ModelWriteError(c50_context *Context)
 {
     if (Context->classifier_output.kind == C50_OUTPUT_MEMORY)
@@ -680,9 +689,7 @@ static Tree InTreeAtDepth(c50_context *Context, c50_input *Input, Tree *Slot,
 		break;
 
 	    case CLASSP:
-		Unquoted = RemoveQuotes(Context->property_value.data());
-		T->Leaf = Context->schema.find_class(Unquoted);
-		if ( ! T->Leaf ) Error(Context, MODELFILE, E_MFCLASS, Unquoted);
+		T->Leaf = ReadClass(Context);
 		break;
 
 	    case ATTP:
@@ -796,7 +803,7 @@ CRuleSet InRulesAt(c50_context *Context, c50_input *Input, CRuleSet *Slot)
 {
     CRuleSet	RS;
     RuleNo	r, RuleCount=0;
-    char	Delim, *Unquoted;
+    char	Delim;
 
     RS = Alloc(1, RuleSetRec);
     *Slot = RS;
@@ -815,9 +822,7 @@ CRuleSet InRulesAt(c50_context *Context, c50_input *Input, CRuleSet *Slot)
 		break;
 
 	    case DEFAULTP:
-		Unquoted = RemoveQuotes(Context->property_value.data());
-		RS->SDefault = Context->schema.find_class(Unquoted);
-		if ( ! RS->SDefault ) Error(Context, MODELFILE, E_MFCLASS, Unquoted);
+		RS->SDefault = ReadClass(Context);
 		break;
 	}
     }
@@ -864,7 +869,7 @@ CRule InRuleAt(c50_context *Context, c50_input *Input, CRule *Slot)
 {
     CRule	R;
     int		d, ConditionCount=0;
-    char	Delim, *Unquoted;
+    char	Delim;
     float	Lift=0;
 
     R = Alloc(1, RuleRec);
@@ -896,9 +901,7 @@ CRule InRuleAt(c50_context *Context, c50_input *Input, CRule *Slot)
 		break;
 
 	    case CLASSP:
-		Unquoted = RemoveQuotes(Context->property_value.data());
-		R->Rhs = Context->schema.find_class(Unquoted);
-		if ( ! R->Rhs ) Error(Context, MODELFILE, E_MFCLASS, Unquoted);
+		R->Rhs = ReadClass(Context);
 		break;
 	}
     }
@@ -1072,9 +1075,20 @@ int ReadProp(c50_context *Context, c50_input *Input, char *Delim)
 	Context->property_name.push_back(static_cast<char>(c));
     }
 
-    for ( p = Context->property_value.data() ;
-	  ((c = c50_input_getc(Input)) != ' ' && c != '\n') || Quote ; )
+    for ( p = Context->property_value.data(); ; )
     {
+        c = c50_input_getc(Input);
+        if ( ! Quote )
+        {
+            if ( c == '\r' )
+            {
+                c = c50_input_getc(Input);
+                if ( c != '\n' )
+                    Error(Context, MODELFILE, "invalid property suffix",
+                          Context->property_name.c_str());
+            }
+            if ( c == ' ' || c == '\n' ) break;
+        }
 	if ( c == EOF )
 	{
 	    Error(Context, MODELFILE, E_MFEOF, "");

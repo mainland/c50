@@ -267,10 +267,43 @@ static void float_limit_cuts(c50::context &context)
         "class=\"no\"\n"); });
 }
 
+static void crlf_model_records(c50::context &context)
+{
+    const std::string crlf_header =
+        "id=\"See5/C5.0 2.07 GPL Edition\"\r\nentries=\"1\"\r\n";
+    const auto tree = c50::model::load(context, c50::model_kind::tree, names,
+        crlf_header + "type=\"0\" class=\"no\" freq=\"2,0\"\r\n");
+    if (tree.predict(context, "0, ?\n").class_index(0) != 0)
+        throw std::runtime_error("CRLF tree prediction differs");
+
+    const std::string dynamic_names = "no, yes.\nx: discrete 2.\n";
+    const auto rules = c50::model::load(context, c50::model_kind::rules, dynamic_names,
+        "id=\"See5/C5.0 2.07 GPL Edition\"\r\n"
+        "att=\"x\" elts=\"red\",\"blue\r\ngreen\"\r\n"
+        "entries=\"1\"\r\n"
+        "rules=\"1\" default=\"no\"\r\n"
+        "conds=\"1\" cover=\"2\" ok=\"2\" lift=\"1\" class=\"yes\"\r\n"
+        "type=\"1\" att=\"x\" val=\"blue\r\ngreen\"\r\n");
+    const auto inspection = rules.inspect(context);
+    const auto &condition = inspection.rulesets.at(0).rules.at(0).conditions.at(0);
+    if (condition.values.size() != 1 || condition.values.at(0) != "blue\r\ngreen")
+        throw std::runtime_error("CRLF in a quoted property changed");
+    if (rules.predict(context, "red, ?\n").class_index(0) != 0)
+        throw std::runtime_error("CRLF ruleset default differs");
+
+    for (auto kind : {c50::model_kind::tree, c50::model_kind::rules}) {
+        const auto model = c50::model::train(context, kind, names,
+            "0, no\r\n0, no\r\n1, yes\r\n1, yes\r\n");
+        if (model.serialized_data().find('\r') != std::string::npos)
+            throw std::runtime_error("trained model records must end in LF");
+    }
+}
+
 int main()
 {
     try {
         c50::context context;
+        crlf_model_records(context);
         const auto kind = c50::model_kind::tree;
         auto model = c50::model::load(context, kind, names, header + leaf);
         rejects([&] { c50::model::load(context, kind, names,
