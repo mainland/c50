@@ -861,6 +861,5 @@ void	    CrossVal(c50_context *Context);
 void	    Prepare(c50_context *Context);
 void	    Shuffle(c50_context *Context, int *Vec);
 void	    Summary(c50_context *Context);
-float	    SE(float sum, float sumsq, int no);
 
 }  // namespace c50::core

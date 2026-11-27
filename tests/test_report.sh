@@ -208,6 +208,18 @@ run_failure vertical-padding usage 20 "$(printf '\n2')" 1 0
 run_failure padded-folds-out-of-range usage 20 ' 21 ' 1 0
 run_failure missing-input missing-input 20 2 1 0
 
+set +e
+printf '%s\n' '3 1 (10.0%)' '5 2 (20.0%)' '3 0 (0.0%)' | \
+    "$binary" 20 2 1 0 > "$test_dir/surplus.actual" 2>&1
+surplus_exit_code=$?
+set -e
+if test "$surplus_exit_code" -ne 1 || \
+    ! grep -F 'Expecting 2 lines' "$test_dir/surplus.actual" > /dev/null; then
+    printf 'surplus input did not fail with the expected line count\n' >&2
+    cat "$test_dir/surplus.actual" >&2
+    exit 1
+fi
+
 {
     printf '%200s%s\n' '' '3 1 (10.0%)'
     printf '%s\n' '5 2 (20.0%)'
@@ -285,6 +297,10 @@ run_fold_bounds negative-cost 1 '3 1 (10.0%) -5.00\n3 1 (10.0%) 0.10\n'
 run_fold_bounds negative-cost-second 1 \
     '3 1 (10.0%) 0.10\n3 1 (10.0%) -5.00\n'
 run_fold_bounds zero-cost 0 '3 1 (10.0%) 0.00\n3 1 (10.0%) 0.10\n'
+run_fold_bounds composite 0 \
+    'composite ruleset 3 1 (10.0%)\ncomposite ruleset 5 2 (20.0%)\n'
+run_fold_bounds corrupt-composite 1 \
+    'composite ruleset 3 1 (10.0%)\nXXXXXXXXXXXXXXXXXX5 2 (20.0%)\n'
 
 # A summary that cannot be written is a failure, so that a cross-validation
 # does not report success after it loses its results. /dev/full accepts the
