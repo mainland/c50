@@ -37,6 +37,7 @@
 #include "defns.i"
 #include "extern.i"
 #include "c50_api_internal.h"
+#include "c50_index.h"
 
 namespace c50::core {
 
@@ -628,7 +629,7 @@ ContValue GreatestValueBelow(c50_context *Context, ContValue Th, CaseNo *Ep)
 
     while ( Low < High )
     {
-	Mid = (Low + High + 1) / 2;
+	Mid = UpperMidpoint(Low, High);
 
 	if ( Context->training.environment->SRec[Mid].V > Th )
 	{

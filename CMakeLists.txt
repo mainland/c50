@@ -540,6 +540,7 @@ if(BUILD_TESTING)
         c50_index_overflow
         PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
     )
+    target_link_libraries(c50_index_overflow PRIVATE C50::core)
     add_executable(c50_parallel_workload tests/parallel_workload.cpp)
     target_compile_features(c50_parallel_workload PRIVATE cxx_std_17)
     target_include_directories(c50_parallel_workload PRIVATE

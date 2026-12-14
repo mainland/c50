@@ -4,9 +4,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <initializer_list>
 
+#include "defns.i"
+#include "extern.i"
+#include "c50_api_internal.h"
 #include "c50_index.h"
 
 using namespace c50::core;
@@ -100,8 +104,79 @@ static void check_report_arithmetic_above_limit()
            UtilityBandCut(300000, 9999, 10000) > 2.9e5, true);
 }
 
+// The greatest value at or below a threshold, for sorted values 0, 1, ...,
+// Count - 1 with each value repeated Repeat times, found through the search
+// that the threshold adjustment uses.
+static void check_greatest_value_below()
+{
+    const int count = 40;
+    const int repeat = 3;
+    const int last = count * repeat - 1;
+
+    c50_context context{};
+    context.training.environment.reset(new SplitWorkspace{});
+    SortRec *records = static_cast<SortRec *>(
+        std::calloc(static_cast<std::size_t>(last) + 1, sizeof(SortRec)));
+    if (records == nullptr) {
+        expect("allocate records", 0, 1);
+        return;
+    }
+    context.training.environment->SRec = records;
+    for (int i = 0; i <= last; ++i)
+        records[i].V = static_cast<ContValue>(i / repeat);
+
+    for (int v = 0; v < count; ++v) {
+        for (ContValue offset : {0.0f, 0.25f, 0.5f, 0.75f}) {
+            CaseNo end = last;
+            const ContValue found = GreatestValueBelow(
+                &context, static_cast<ContValue>(v) + offset, &end);
+            if (found != static_cast<ContValue>(v))
+                expect("cut selection", 1, 0);
+        }
+    }
+    CaseNo end = last;
+    expect("threshold below every value",
+           GreatestValueBelow(&context, -1.0f, &end) == 0.0f, true);
+    end = last;
+    expect("threshold above every value",
+           GreatestValueBelow(&context, 1000.0f, &end) ==
+               static_cast<ContValue>(count - 1), true);
+    end = 0;
+    expect("single value", GreatestValueBelow(&context, 5.0f, &end) == 0.0f,
+           true);
+
+    std::free(records);
+    context.training.environment->SRec = nullptr;
+}
+
+static void check_upper_midpoint()
+{
+    // Over an ordinary range the midpoint equals the expression that it
+    // replaces.
+    for (int low = 0; low < 200; ++low)
+        for (int high = low; high < 200; ++high)
+            if (UpperMidpoint(low, high) != (low + high + 1) / 2)
+                expect("ordinary midpoint", 1, 0);
+
+    // Adjacent indices give the upper one, so a search that moves Low to the
+    // midpoint advances.
+    expect("adjacent", UpperMidpoint(7, 8), 8);
+    expect("adjacent near INT_MAX", UpperMidpoint(INT_MAX - 1, INT_MAX),
+           INT_MAX);
+    expect("equal", UpperMidpoint(INT_MAX, INT_MAX), INT_MAX);
+    expect("origin", UpperMidpoint(0, 0), 0);
+
+    // The sum of these indices exceeds INT_MAX.
+    expect("sum past INT_MAX", UpperMidpoint(1065625000, 1100000000),
+           1082812500);
+    expect("full range", UpperMidpoint(0, INT_MAX), (INT_MAX / 2) + 1);
+    expect("high half", UpperMidpoint(INT_MAX - 10, INT_MAX), INT_MAX - 5);
+}
+
 int main()
 {
+    check_upper_midpoint();
+    check_greatest_value_below();
     check_report_arithmetic_below_limit();
     check_report_arithmetic_above_limit();
 

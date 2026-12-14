@@ -21,6 +21,16 @@ inline std::size_t FlatIndex(std::size_t row, std::size_t stride,
     return row * stride + column;
 }
 
+/* The upper midpoint of the case indices Low through High, which is
+   (Low + High + 1) / 2 without the sum.  The sum overflows an int when both
+   indices are large, and the training reader accepts up to INT_MAX cases.
+   For adjacent indices the result is High, so a binary search that moves Low
+   to the midpoint always makes progress.  Requires 0 <= Low <= High.  */
+inline int UpperMidpoint(int Low, int High)
+{
+    return High - (High - Low) / 2;
+}
+
 /* True when a counter that holds Size can grow by Step and still hold the
    result in an int.  The text readers count cases and bytes in int.  Callers
    check this before the addition, because the sum of two ints that overflows
