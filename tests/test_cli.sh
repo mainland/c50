@@ -1052,6 +1052,8 @@ run_case basic subsets tree -s
 run_case basic winnow tree -w
 run_case basic soft-thresholds tree -p
 run_case soft-threshold-ties soft-thresholds tree -p
+run_case soft-threshold-missing soft-thresholds tree -p
+run_case soft-threshold-missing tree tree
 run_case basic sample tree -S 70 -I 17
 
 # The training and held-out reads report empty class tokens. Counting tokens

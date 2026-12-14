@@ -850,6 +850,32 @@ record this project's bare cut where Release 2.07 writes bounds from a sibling
 node, from a held-out case, and from a discarded case. The library and Python
 tests train on the same values with text and dense input.
 
+## Soft thresholds and missing values
+
+Before it places soft bounds (`-p`), C5.0 recomputes the errors of each node.
+It sends the cases that lack the tested value down every branch, weighted by
+the share of the known cases that follow the branch. Release 2.07 takes that
+share from a count of known cases that it never sets when costs do not weight
+the cases: the count starts at zero, and the missing cases are subtracted from
+it. With missing values the share is negative, so both the weights of the
+missing cases and the test of whether a branch keeps enough cases are wrong.
+The errors, and the bounds that depend on them, then come out wrong too.
+
+This project counts the known cases of the node, as the weighted path already
+does. The change applies only when `-p` is set, costs do not weight the cases,
+and cases of a node lack the value that it tests. It can change the `low` and
+`high` bounds of a cut, and so the model file and the predictions between the
+old and the new bounds. A run without `-p`, and a run whose cases all have
+known values, are unchanged. In the `soft-threshold-missing` fixture of 60
+cases with six missing values, the root cut is `2.5` in both programs. Release
+2.07 writes `low="2.5" mid="2.55" high="2.6"`, and this project writes
+`low="2.4" mid="2.55" high="3.2"`. A case with `x` of `2.6` is class `b` with
+score 0.82 in Release 2.07 and class `a` with score 0.51 here.
+
+The [comparison with Release 2.07](building-testing.md) checks that this
+count is the only difference. It requires the cases that it affects to match a
+build of Release 2.07 in which that one statement is corrected.
+
 ## Evaluation percentages above 21 million cases
 
 `c5.0` prints a percentage beside each error count and attribute usage in its

@@ -650,12 +650,18 @@ implicit definition by a value that wraps Release 2.07's precision multiplier,
 to a positive value, a negative value, 0, and the most negative `int`, for a
 six-decimal numerator and an integer one, and in a nested comparison.
 
-The comparison avoids the differences that
-{doc}`compatibility` documents. Winnowing runs only on a dataset without a
-case-weight attribute, because the library computes the average case weight
-before winnowing and Release 2.07 does not. The cases do not train a
-`timestamp` attribute. The comparison does not cover prediction and report
-output.
+The library counts the known cases of a node for soft thresholds differently
+from Release 2.07, as {doc}`compatibility` describes. Five cases that use `-p`
+on missing values show that difference. The check compares them with a second
+build of Release 2.07, which corrects only that count, and requires that each
+also differs from the unmodified program. `C50_REFERENCE_KNOWN_CASES=1` makes
+`tests/reference/build_reference.sh` build the corrected program.
+
+The comparison avoids the other differences that {doc}`compatibility`
+documents. Winnowing runs only on a dataset without a case-weight attribute,
+because the library computes the average case weight before winnowing and
+Release 2.07 does not. The cases do not train a `timestamp` attribute. The
+comparison does not cover prediction and report output.
 
 `.github/workflows/reference-comparison.yml` runs the check on `ubuntu-24.04`,
 on the ARM64 runner `ubuntu-24.04-arm`, and on `macos-15`, which builds the

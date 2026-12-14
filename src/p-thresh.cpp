@@ -71,7 +71,7 @@ void ResubErrs(c50_context *Context, Tree T, CaseNo Fp, CaseNo Lp)
 /*   ---------  */
 {
     CaseNo	i, Bp, Ep, Missing;
-    CaseCount	Cases=0, KnownCases, BranchCases, MissingCases;
+    CaseCount	KnownCases, BranchCases, MissingCases;
     double	Factor;
     DiscrValue	v;
     Boolean	PrevUnitWeights;
@@ -96,7 +96,7 @@ void ResubErrs(c50_context *Context, Tree T, CaseNo Fp, CaseNo Lp)
     else
     {
 	MissingCases = CountCases(Context, Fp, Ep);
-	KnownCases   = Cases - MissingCases;
+	KnownCases   = CountCases(Context, Ep+1, Lp);
     }
 
     PrevUnitWeights = Context->costs.unit_weights;

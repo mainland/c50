@@ -12,8 +12,14 @@ what `tests/test_cli.sh` normalizes: the start time, the elapsed time, the date
 of the model `id`, and trailing white space. Any other difference, including a
 different exit status, fails the case.
 
-usage: compare.py --reference REFC50 --candidate C50 [--only TEXT]
-                  [--keep DIRECTORY] [--jobs N]
+The library counts the known cases of a node for soft thresholds, where Release
+2.07 uses a variable that is always zero. The cases in `KNOWN_CASES` train with
+`-p` on missing values and show that difference. They are compared with a build
+of Release 2.07 that corrects only that statement, and each must also differ
+from the unmodified program, so that the list names no case without need.
+
+usage: compare.py --reference REFC50 --known-cases-reference REFC50K
+                  --candidate C50 [--only TEXT] [--keep DIRECTORY] [--jobs N]
 """
 
 from __future__ import annotations
@@ -32,6 +38,17 @@ from pathlib import Path
 import generate
 
 TIMEOUT_SECONDS = 300
+
+# Names of the cases that the corrected count of known cases changes.
+KNOWN_CASES = frozenset(
+    {
+        "mixed: -p -b -t 3",
+        "binary: -p",
+        "binary: -p -r",
+        "mixed: -p +costs",
+        "plain: -p +costs",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -261,6 +278,7 @@ def _compare(
     index: int,
     case: Case,
     reference: Path,
+    known_cases_reference: Path,
     candidate: Path,
     source: Path,
     work: Path,
@@ -269,6 +287,16 @@ def _compare(
     expected = _run(reference, case, base / "reference", source)
     actual = _run(candidate, case, base / "candidate", source)
     problems: list[str] = []
+    if case.name in KNOWN_CASES:
+        corrected = _run(
+            known_cases_reference, case, base / "known-cases", source
+        )
+        if corrected == expected:
+            problems.append(
+                "the corrected count of known cases changes nothing, so this "
+                "case does not belong in KNOWN_CASES"
+            )
+        expected = corrected
     # The first line of each report is the exit status.
     if expected[0] != actual[0]:
         problems.append(
@@ -290,18 +318,25 @@ def _compare(
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", type=Path, required=True)
+    parser.add_argument("--known-cases-reference", type=Path, required=True)
     parser.add_argument("--candidate", type=Path, required=True)
     parser.add_argument("--only", default="", help="run cases containing TEXT")
     parser.add_argument("--keep", type=Path, help="keep files in DIRECTORY")
     parser.add_argument("--jobs", type=int, default=2)
     args = parser.parse_args(argv[1:])
 
-    cases = [case for case in _cases() if args.only in case.name]
+    all_cases = _cases()
+    if unknown := KNOWN_CASES - {case.name for case in all_cases}:
+        print(f"no such case: {sorted(unknown)}", file=sys.stderr)
+        return 2
+    cases = [case for case in all_cases if args.only in case.name]
     if not cases:
         print("no case matches", file=sys.stderr)
         return 2
-    programs = [args.reference.resolve(), args.candidate.resolve()]
-    for program in programs:
+    reference = args.reference.resolve()
+    known_cases_reference = args.known_cases_reference.resolve()
+    candidate = args.candidate.resolve()
+    for program in (reference, known_cases_reference, candidate):
         if not program.is_file():
             print(f"missing program: {program}", file=sys.stderr)
             return 2
@@ -317,8 +352,9 @@ def main(argv: list[str]) -> int:
                     _compare,
                     index,
                     case,
-                    programs[0],
-                    programs[1],
+                    reference,
+                    known_cases_reference,
+                    candidate,
                     source,
                     work,
                 )

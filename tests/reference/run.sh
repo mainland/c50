@@ -30,14 +30,21 @@ fi
 work_dir=$(mktemp -d "${TMPDIR:-/tmp}/c50-release-207.XXXXXX")
 trap 'rm -rf "$work_dir"' EXIT HUP INT TERM
 
+# The second program corrects the count of known cases for soft thresholds.
+# compare.py uses it for the cases that the correction affects.
 if test $# -eq 2; then
     "$script_dir/build_reference.sh" "$2" "$work_dir/refc5.0"
+    C50_REFERENCE_KNOWN_CASES=1 \
+        "$script_dir/build_reference.sh" "$2" "$work_dir/refc5.0-known-cases"
 else
     "$script_dir/build_reference.sh" "$work_dir/refc5.0"
+    C50_REFERENCE_KNOWN_CASES=1 \
+        "$script_dir/build_reference.sh" "$work_dir/refc5.0-known-cases"
 fi
 
 python=${PYTHON:-python3}
 "$python" "$script_dir/compare.py" \
     --reference "$work_dir/refc5.0" \
+    --known-cases-reference "$work_dir/refc5.0-known-cases" \
     --candidate "$candidate" \
     --jobs "${C50_COMPARE_JOBS:-2}"

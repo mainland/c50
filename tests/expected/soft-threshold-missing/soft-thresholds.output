@@ -1,0 +1,52 @@
+
+C5.0 [Release 2.07 GPL Edition] <timestamp>
+-------------------------------
+
+    Options:
+	Application `soft-threshold-missing'
+	Probability thresholds
+
+Read 60 cases (1 attributes) from soft-threshold-missing.data
+
+Decision tree:
+
+x <= 2.4 (2.55): a (26.7/2.8)
+x >= 3.2 (2.55): b (33.3/6.1)
+
+
+Evaluation on training data (60 cases):
+
+	    Decision Tree
+	  ----------------
+	  Size      Errors
+
+	     2   11(18.3%)   <<
+
+
+	   (a)   (b)    <-classified as
+	  ----  ----
+	    25     5    (a): class a
+	     6    24    (b): class b
+
+
+	Attribute usage:
+
+	     90%  x
+
+
+Evaluation on test data (9 cases):
+
+	    Decision Tree
+	  ----------------
+	  Size      Errors
+
+	     2    4(44.4%)   <<
+
+
+	   (a)   (b)    <-classified as
+	  ----  ----
+	     5     4    (a): class a
+	                (b): class b
+
+
+Time: <elapsed> secs

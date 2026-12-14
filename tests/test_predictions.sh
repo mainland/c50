@@ -110,6 +110,7 @@ run_case basic rules -r
 run_case boost tree -t 5
 run_case multiclass tree
 run_case multiclass rules -r
+run_case soft-threshold-missing tree -p
 run_invalid_model
 
 printf 'Prediction regression tests passed\n'

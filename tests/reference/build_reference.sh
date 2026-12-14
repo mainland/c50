@@ -20,6 +20,11 @@
 #
 # C50_REFERENCE_CFLAGS adds compiler flags. `-DVerbOpt` builds the
 # verbose-diagnostics program, `c5.0dbg`.
+#
+# C50_REFERENCE_KNOWN_CASES=1 corrects one statement of ResubErrs, which takes
+# the known cases of a node from a variable that is always zero. The result is
+# the reference for soft thresholds with missing values, where the library
+# differs from Release 2.07 on purpose.
 
 set -eu
 
@@ -94,6 +99,20 @@ fi
     cd "$source_dir"
     # shellcheck disable=SC2086 # The list holds plain file names.
     cat defns.i $sources | grep -E -v 'defns.i|extern.i' > "$work_dir/c50gt.c"
+    if test "${C50_REFERENCE_KNOWN_CASES:-0}" = 1; then
+        # prune.c holds the same statement, where the variable is set, so the
+        # substitution applies only within ResubErrs.
+        sed '/^void ResubErrs(Tree T, CaseNo Fp, CaseNo Lp)$/,/^}/ s/KnownCases   = Cases - MissingCases;/KnownCases   = CountCases(Ep+1, Lp);/' \
+            "$work_dir/c50gt.c" > "$work_dir/corrected.c"
+        changed=$(diff "$work_dir/c50gt.c" "$work_dir/corrected.c" |
+            grep -c '^>' || true)
+        if test "$changed" -ne 1; then
+            printf 'ResubErrs: corrected %s statements, not 1\n' \
+                "$changed" >&2
+            exit 1
+        fi
+        mv "$work_dir/corrected.c" "$work_dir/c50gt.c"
+    fi
     # -ffp-contract=off keeps the reference to x86-64 arithmetic on targets
     # with fused multiply-add. It changes nothing on x86-64.
     # shellcheck disable=SC2086 # The lists hold plain flags.
