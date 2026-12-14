@@ -53,6 +53,16 @@ namespace c50::core {
 /*************************************************************************/
 
 
+int RuleVote(CaseCount Correct, CaseCount Cover)
+/*  --------  */
+{
+    /*  The Laplace accuracy in thousandths, rounded half up  */
+
+    return 1000 * (Correct + 1.0) / (Cover + 2.0) + 0.5;
+}
+
+
+
 Boolean NewRule(c50_context *Context, Condition Cond[], int NCond,
 		ClassNo TargetClass,
 		Boolean *Deleted, CRule Existing,
@@ -112,7 +122,7 @@ Boolean NewRule(c50_context *Context, Condition Cond[], int NCond,
 	Size = NCond;
     }
 
-    Vote = 1000 * (Correct + 1.0) / (Cover + 2.0) + 0.5;
+    Vote = RuleVote(Correct, Cover);
 
     /*  See if rule already exists  */
 

@@ -299,6 +299,60 @@ def test_text_ignores_the_decimal_context_of_the_caller(
             )
 
 
+def _rule_vote(correct: float, cover: float) -> int:
+    return int(1000 * (correct + 1.0) / (cover + 2.0) + 0.5)
+
+
+def _boost_rules() -> Model:
+    fixture = Path(__file__).resolve().parents[1] / "fixtures" / "boost"
+    names = (fixture / "boost.names").read_text()
+    data = (fixture / "boost.data").read_text()
+    return Model.train(names, data, ModelKind.RULES)
+
+
+def test_trained_rule_votes_round_the_laplace_accuracy() -> None:
+    rules = [
+        rule
+        for ruleset in _boost_rules().inspect().rulesets
+        for rule in ruleset.rules
+    ]
+    assert rules
+    for rule in rules:
+        assert rule.vote == _rule_vote(rule.correct, rule.cover)
+
+
+# (cover, correct, vote): with 14 cases each even count of correct cases falls
+# on a half step, and with 30 cases every fourth count from 1 does.
+_HALF_STEP_VOTES = [
+    (14, 10, 688),
+    (14, 11, 750),
+    (14, 12, 813),
+    (14, 13, 875),
+    (30, 0, 31),
+    (30, 1, 63),
+    (30, 2, 94),
+]
+
+
+@pytest.mark.parametrize(("cover", "correct", "vote"), _HALF_STEP_VOTES)
+def test_loaded_rule_votes_round_half_up(
+    cover: int, correct: int, vote: int
+) -> None:
+    model = _boost_rules()
+    text = re.sub(
+        r'cover="[^"]*" ok="[^"]*"',
+        f'cover="{cover}" ok="{correct}"',
+        model.serialized_data,
+    )
+    loaded = Model.load(model.names_data, text, ModelKind.RULES)
+    rules = [
+        rule for ruleset in loaded.inspect().rulesets for rule in ruleset.rules
+    ]
+    assert rules
+    assert {rule.vote for rule in rules} == {vote}
+    assert vote == _rule_vote(correct, cover)
+
+
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 
 

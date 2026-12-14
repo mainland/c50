@@ -39,6 +39,18 @@ int main(int argc, char **argv)
     expect_int("Denominator(0.498761)", Denominator(0.498761f), 1000000);
     expect_int("Denominator(493.769)", Denominator(493.769f), 1000);
 
+    /*  A rule vote rounds half up from double arithmetic. With 14 cases, each
+	even count of correct cases is a half step. With 30 cases, every fourth
+	count from 1 is one  */
+
+    expect_int("RuleVote(11, 14)", RuleVote(11, 14), 750);
+    expect_int("RuleVote(10, 14)", RuleVote(10, 14), 688);
+    expect_int("RuleVote(12, 14)", RuleVote(12, 14), 813);
+    expect_int("RuleVote(13, 14)", RuleVote(13, 14), 875);
+    expect_int("RuleVote(0, 30)", RuleVote(0, 30), 31);
+    expect_int("RuleVote(1, 30)", RuleVote(1, 30), 63);
+    expect_int("RuleVote(2, 30)", RuleVote(2, 30), 94);
+
     /*  N * (1 - exp(log(CF) / N)) cancels for large N, and its float steps
 	give 1.3709068 at N = 10^6 instead of 1.3862934  */
 

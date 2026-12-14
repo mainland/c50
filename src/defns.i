@@ -781,6 +781,7 @@ void	    FreeFormRuleData(c50_context *Context);
 
 	/* rules.c */
 
+int	    RuleVote(CaseCount Correct, CaseCount Cover);
 Boolean	    NewRule(c50_context *Context, Condition Cond[], int NConds,
 		    ClassNo TargetClass,
 		    Boolean *Deleted, CRule Existing,

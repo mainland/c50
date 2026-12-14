@@ -929,7 +929,7 @@ CRule InRuleAt(c50_context *Context, c50_input *Input, CRule *Slot)
 	InConditionAt(Context, Input, &R->Lhs[d]);
     }
 
-    R->Vote = 1000 * (R->Correct + 1.0) / (R->Cover + 2.0) + 0.5;
+    R->Vote = RuleVote(R->Correct, R->Cover);
 
     return R;
 }
