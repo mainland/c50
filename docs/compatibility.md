@@ -81,11 +81,11 @@ Python callers retain their existing interface.
 
 Split evaluation can use 1 through 8 workers for a node with at least 10,000
 rows and multiple eligible attributes. The default remains one worker. The
-experimental parallel path is disabled for verbose diagnostics and
-legacy split-value subsampling. Attribute results are published in serial
-queue order before selection. The cross-worker workload test checks exact
-serialized classifier digests at the 10,000-row boundary. Training-row
-sampling remains eligible; other training phases remain serial.
+experimental parallel path is disabled for verbose diagnostics. Attribute
+results are published in serial queue order before selection. The cross-worker
+workload test checks exact serialized classifier digests at the 10,000-row
+boundary. Training-row sampling remains eligible; other training phases remain
+serial.
 
 Parallel training must reproduce the classifier produced by the reference
 GPL C5.0 implementation, except for explicitly documented floating-point

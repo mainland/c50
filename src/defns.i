@@ -38,12 +38,6 @@
 
 #define	 RELEASE	"2.07 GPL Edition"
 
-				/*  Uncomment following line to enable
-				    sample estimates for large datasets.
-				    This can lead to some variablility,
-				    especially when used with SMP  */
-//#define	SAMPLE_ESTIMATES
-
 #include <stdio.h>
 #include <math.h>
 #include <string.h>
@@ -409,7 +403,6 @@ typedef struct _split_result
      {
 	float Gain;
 	float Information;
-	float EstimatedMaxGR;
 	ContValue Threshold;
 	int SubsetCount;
 	SubsetRows Subsets; /* borrowed per-attribute output buffer */
@@ -566,17 +559,13 @@ void	    ScanTree(Tree T, Boolean *Used);
 void	    InitialiseTreeData(c50_context *Context);
 void	    SetMinGainThresh(c50_context *Context);
 void	    FormTree(c50_context *Context, CaseNo, CaseNo, int, Tree *);
-void	    SampleEstimate(c50_context *Context, CaseNo Fp, CaseNo Lp,
-			   CaseCount Cases);
-void	    Sample(c50_context *Context, CaseNo Fp, CaseNo Lp, CaseNo N);
 Attribute   ChooseSplit(c50_context *Context, CaseNo Fp, CaseNo Lp,
-			CaseCount Cases, Boolean sampled);
+			CaseCount Cases);
 void	    ProcessQueue(c50_context *Context, CaseNo WFp, CaseNo WLp,
 			 CaseCount WCases);
 Attribute   FindBestAtt(c50_context *Context, CaseCount Cases);
 void	    EvalDiscrSplit(c50_context *Context, SplitWorkspace &Workspace, SplitResult &Result, Attribute Att,
 			   CaseCount Cases);
-void	    EvalDiscrSplit(c50_context *Context, Attribute Att, CaseCount Cases);
 CaseNo	    Group(c50_context *Context, DiscrValue, CaseNo, CaseNo, Tree);
 CaseCount   SumWeights(c50_context *Context, CaseNo, CaseNo);
 CaseCount   SumNocostWeights(c50_context *Context, CaseNo, CaseNo);
@@ -601,9 +590,6 @@ void	    DiscreteTest(c50_context *Context, Tree Node, Attribute Att);
 void	    EvalContinuousAtt(c50_context *Context, SplitWorkspace &Workspace, SplitResult &Result,
 			      Attribute Att,
 			      CaseNo Fp, CaseNo Lp);
-void	    EstimateMaxGR(c50_context *Context, SplitWorkspace &Workspace, SplitResult &Result,
-			  Attribute Att, CaseNo Fp,
-			  CaseNo Lp);
 void	    PrepareForContin(c50_context *Context, SplitWorkspace &Workspace,
 			     Attribute Att, CaseNo Fp,
 			     CaseNo Lp);

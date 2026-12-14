@@ -66,7 +66,6 @@ static void cleanup_resets_phases()
     context->costs.unit_weights = 0;
     context->costs.weighted = 1;
     context->cases.max_case = 20;
-    context->splits.sample_fraction = 0.5f;
     context->splits.waiting_count = 2;
     context->progress.stage = 4;
     context->rule_tree.tests.resize(1000);
@@ -86,7 +85,6 @@ static void cleanup_resets_phases()
         context->costs.unit_weights == fresh.costs.unit_weights &&
         context->costs.weighted == 0 &&
         context->cases.max_case == fresh.cases.max_case &&
-        context->splits.sample_fraction == fresh.splits.sample_fraction &&
         context->splits.waiting_count == 0 &&
         context->progress.stage == 0 &&
         context->rule_tree.tests.empty() && context->rule_tree.test_count == 0 &&

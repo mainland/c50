@@ -344,13 +344,11 @@ struct c50_split_state : c50_state_record
     std::vector<std::vector<double>> discrete_frequencies;
     std::vector<float> gain;
     std::vector<float> information;
-    std::vector<float> estimated_max_gain_ratio;
     std::vector<c50_continuous_value> thresholds;
     double base_information = 0;
     /* Bell numbers, row n holding entries 1 to n. Empty unless subset splits
      * are in use. */
     std::vector<std::vector<double>> bell_numbers;
-    float sample_fraction = 1;
     /* Candidate cuts of each continuous attribute. Empty unless building
      * rules, so emptiness means that cuts are not counted. */
     std::vector<int> possible_cuts;
@@ -367,7 +365,6 @@ struct c50_split_state : c50_state_record
      * use, so emptiness means that subset results exist. */
     std::vector<int> subset_counts;
     unsigned char all_attributes_multi_valued = 0;
-    unsigned char use_subsampling = 0;
     float average_gain_weight = 0;
     float mdl_weight = 0;
     /* The discrete attributes that split, in the first
@@ -375,8 +372,6 @@ struct c50_split_state : c50_state_record
     std::vector<int> discrete_attributes;
     int discrete_attribute_count = 0;
     int max_leaves = 0;
-    float value_threshold = 0;
-    unsigned char sampled = 0;
     /* The queue of attributes to evaluate, in the first waiting_count entries
      * from 0. */
     std::vector<int> waiting_attributes;

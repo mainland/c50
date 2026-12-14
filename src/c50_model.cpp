@@ -590,7 +590,6 @@ static void TrainModel(c50_context *Context, void *user_data)
         (float) state->options.confidence_factor;
     Context->options.sample_fraction =
         (float) state->options.sample_fraction;
-    Context->splits.sample_fraction = 1;
     Context->last_model_extension = NULL;
 
     c50_output_init_memory(&Context->classifier_output);

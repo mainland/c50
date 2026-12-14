@@ -227,113 +227,8 @@ void EvalContinuousAtt(c50_context *Context, SplitWorkspace &Workspace, SplitRes
 
 
 /*************************************************************************/
-/*                                                                	 */
-/*	Estimate max gain ratio available from any cut, using sample	 */
-/*	of Context->splits.sample_fraction of all cases					 */
-/*                                                                	 */
-/*************************************************************************/
-
-
-void EstimateMaxGR(c50_context *Context, SplitWorkspace &Workspace, SplitResult &Result,
-		   Attribute Att, CaseNo Fp, CaseNo Lp)
-/*   -------------  */
-{
-    CaseNo	i, j;
-    double	LHInfo, w, SplitInfo, ThisGain, GR;
-    ClassNo	c;
-
-    Result.EstimatedMaxGR = 0;
-
-    if ( Skip(Att) || Att == Context->schema.class_attribute ) return;
-
-    PrepareForContin(Context, Workspace, Att, Fp, Lp);
-
-    /*  Special case when very few known values  */
-
-    if ( Workspace.ApplicCases < 2 * Context->options.minimum_cases * Context->splits.sample_fraction )
-    {
-	return;
-    }
-
-    /*  Try possible cuts between cases i and i+1.  Use conservative
-	value of Workspace.MinSplit to allow for sampling  */
-
-    Workspace.MinSplit = 0.10 * Workspace.KnownCases / Context->schema.max_class;
-    if ( Workspace.MinSplit > 25 ) Workspace.MinSplit = 25;
-    if ( Workspace.MinSplit < Context->options.minimum_cases ) Workspace.MinSplit = Context->options.minimum_cases;
-
-    Workspace.MinSplit *= Context->splits.sample_fraction * 0.33;
-
-    i = PrepareForScan(Context, Workspace, Lp);
-
-    /*  Repeatedly check next possible cut  */
-
-    for ( ; i <= Workspace.Ep ; i++ )
-    {
-	c = Workspace.SRec[i].C;
-	w = Workspace.SRec[i].W;
-	assert(c >= 1 && c <= Context->schema.max_class);
-
-	Workspace.LowCases   += w;
-	Workspace.Freq[2][c] += w;
-	Workspace.Freq[3][c] -= w;
-
-	Workspace.HighVal = Workspace.SRec[i+1].V;
-	if ( Workspace.HighVal > Workspace.LowVal )
-	{
-	    Workspace.LowClass  = Workspace.HighClass;
-	    Workspace.HighClass = Workspace.SRec[i+1].C;
-	    for ( j = i+2 ;
-		  Workspace.HighClass && j <= Workspace.Ep && Workspace.SRec[j].V == Workspace.HighVal ;
-		  j++ )
-	    {
-		if ( Workspace.SRec[j].C != Workspace.HighClass ) Workspace.HighClass = 0;
-	    }
-
-	    if ( ! Workspace.LowClass || Workspace.LowClass != Workspace.HighClass || j > Workspace.Ep )
-	    {
-		LHInfo = TotalInfo(Workspace.Freq[2], 1, Context->schema.max_class)
-			 + TotalInfo(Workspace.Freq[3], 1, Context->schema.max_class);
-
-		SplitInfo = (Workspace.FixedSplitInfo
-			    + PartInfo(Workspace.LowCases)
-			    + PartInfo(Workspace.ApplicCases - Workspace.LowCases)) / Workspace.Cases;
-
-		ThisGain = (1 - Workspace.UnknownRate) *
-			   (Workspace.BaseInfo - (Workspace.NAInfo + LHInfo) / Workspace.KnownCases);
-		if ( ThisGain > Result.Gain ) Result.Gain = ThisGain;
-
-		/*  Adjust GR to make it more conservative upper bound  */
-
-		GR = (ThisGain + 1E-5) / SplitInfo;
-		if ( GR > Result.EstimatedMaxGR )
-		{
-		    Result.EstimatedMaxGR = GR;
-		}
-
-		Verbosity(3,
-		{
-		    c50_diagnostic_printf(Context->io.output, "\t\tCut at %.3f  (gain %.3f):",
-			   (Workspace.LowVal + Workspace.HighVal) / 2, ThisGain);
-		    PrintDistribution(Context, Att, 2, 3, Workspace.Freq, Workspace.ValFreq, true);
-		})
-	    }
-
-	    Workspace.LowVal = Workspace.HighVal;
-	}
-    }
-
-    Verbosity(2,
-	c50_diagnostic_printf(Context->io.output, "\tAtt %s: max GR estimate %.3f\n",
-		    Context->schema.attribute_names[Att].c_str(), Result.EstimatedMaxGR))
-}
-
-
-
-/*************************************************************************/
 /*								  	 */
-/*	Routine to set some preparatory values used by both		 */
-/*	EvalContinuousAtt and EstimateMaxGR				 */
+/*	Routine to set some preparatory values used by EvalContinuousAtt */
 /*								  	 */
 /*************************************************************************/
 
@@ -438,9 +333,9 @@ void PrepareForContin(c50_context *Context, SplitWorkspace &Workspace,
 	Cachesort(Workspace.Xp, Lp, Workspace.SRec);
     }
 
-    /*  If unknowns or using sampling, must recompute base information  */
+    /*  If unknowns, must recompute base information  */
 
-    if ( Workspace.ValFreq[0] > 0 || Context->splits.sample_fraction < 1 )
+    if ( Workspace.ValFreq[0] > 0 )
     {
 	/*  Determine base information using Workspace.Freq[0] as temp buffer  */
 
@@ -462,7 +357,7 @@ void PrepareForContin(c50_context *Context, SplitWorkspace &Workspace,
 /*************************************************************************/
 /*								  	 */
 /*	Set low and high bounds for scan and initial class		 */
-/*	(used by EvalContinuousAtt and EstimateMaxGR)			 */
+/*	(used by EvalContinuousAtt)					 */
 /*								  	 */
 /*************************************************************************/
 

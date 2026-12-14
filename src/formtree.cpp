@@ -57,9 +57,6 @@
 
 namespace c50::core {
 
-#define		SAMPLEUNIT	2000
-
-
 void c50_split_workspace_deleter::operator()(
     SplitWorkspace *Workspace) const noexcept
 {
@@ -171,8 +168,6 @@ void InitialiseTreeData(c50_context *Context)
     Context->splits.information     = c50_make_vector<float>(Context, AttributeSlots);
     Context->splits.thresholds      = c50_make_vector<ContValue>(Context, AttributeSlots);
 
-    Context->splits.estimated_max_gain_ratio = c50_make_vector<float>(Context, AttributeSlots);
-
     /*  Data for subsets  */
 
     if ( Context->options.subset_splits )
@@ -237,10 +232,6 @@ void InitialiseTreeData(c50_context *Context)
 	    }
 	}
     }
-
-    /*  See whether there are continuous attributes for subsampling  */
-
-    Context->splits.use_subsampling = false;
 
     /*  Set parameters for RawExtraErrs() */
 
@@ -330,7 +321,7 @@ void FormTree(c50_context *Context, CaseNo Fp, CaseNo Lp, int Level,
 {
     CaseCount	Cases=0, TreeErrs=0;
     Attribute	BestAtt;
-    ClassNo	c, BestLeaf=1, Least=1;
+    ClassNo	c, BestLeaf=1;
     Tree	Node;
     DiscrValue	v;
 
@@ -342,18 +333,13 @@ void FormTree(c50_context *Context, CaseNo Fp, CaseNo Lp, int Level,
 
     FindAllFreq(Context, Fp, Lp);
 
-    /*  Choose the best leaf and the least prevalent class  */
+    /*  Choose the best leaf  */
 
     ForEach(c, 2, Context->schema.max_class)
     {
 	if ( Context->training.class_frequencies[c] > Context->training.class_frequencies[BestLeaf] )
 	{
 	    BestLeaf = c;
-	}
-	else
-	if ( Context->training.class_frequencies[c] > 0.1 && Context->training.class_frequencies[c] < Context->training.class_frequencies[Least] )
-	{
-	    Least = c;
 	}
     }
 
@@ -391,22 +377,7 @@ void FormTree(c50_context *Context, CaseNo Fp, CaseNo Lp, int Level,
 
     Context->splits.base_information = TotalInfo(Context->training.class_frequencies.data(), 1, Context->schema.max_class) / Cases;
 
-    /*  Perform preliminary evaluation if using subsampling.
-	Must expect at least 10 of least prevalent class  */
-
-    Context->splits.value_threshold = 0;
-    if ( Context->splits.use_subsampling && No(Fp, Lp) > 5 * Context->schema.max_class * SAMPLEUNIT &&
-	 (Context->training.class_frequencies[Least] * Context->schema.max_class * SAMPLEUNIT) / No(Fp, Lp) >= 10 )
-    {
-	SampleEstimate(Context, Fp, Lp, Cases);
-	Context->splits.sampled   = true;
-    }
-    else
-    {
-	Context->splits.sampled = false;
-    }
-
-    BestAtt = ChooseSplit(Context, Fp, Lp, Cases, Context->splits.sampled);
+    BestAtt = ChooseSplit(Context, Fp, Lp, Cases);
 
     /*  Decide whether to branch or not  */
 
@@ -478,161 +449,32 @@ void FormTree(c50_context *Context, CaseNo Fp, CaseNo Lp, int Level,
 
 /*************************************************************************/
 /*								 	 */
-/*	Estimate Context->splits.gain[] and Context->splits.information[] using sample				 */
-/*								 	 */
-/*************************************************************************/
-
-
-void SampleEstimate(c50_context *Context, CaseNo Fp, CaseNo Lp,
-		    CaseCount Cases)
-/*   --------------  */
-{
-    CaseNo	SLp, SampleSize;
-    CaseCount	NewCases;
-    Attribute	Att;
-    float	GR;
-
-    /*  Phase 1: evaluate all discrete attributes and record best GR  */
-
-    ForEach(Att, 1, Context->schema.max_attribute)
-    { 
-	Context->splits.gain[Att] = None;
-
-	if ( Discrete(Att) )
-	{
-	    EvalDiscrSplit(Context, Att, Cases);
-
-	    if ( Context->splits.information[Att] > Epsilon &&
-		 (GR = Context->splits.gain[Att] / Context->splits.information[Att]) > Context->splits.value_threshold )
-	    {
-		Context->splits.value_threshold = GR;
-	    }
-	}
-    }
-
-    /*  Phase 2: generate sample  */
-
-    SampleSize = Context->schema.max_class * SAMPLEUNIT;
-    Sample(Context, Fp, Lp, SampleSize);
-    SLp = Fp + SampleSize - 1;
-
-    /*  Phase 3: evaluate continuous attributes using sample  */
-
-    NewCases   = CountCases(Context, Fp, SLp);
-    Context->splits.sample_fraction = NewCases / Cases;
-    Context->splits.waiting_count   = 0;
-
-    ForEach(Att, 1, Context->schema.max_attribute)
-    { 
-	if ( Continuous(Att) )
-	{
-	    Context->splits.waiting_attributes[Context->splits.waiting_count++] = Att;
-	}
-    } 
-
-    ProcessQueue(Context, Fp, SLp, NewCases);
-
-    Context->splits.sample_fraction = 1.0;
-}
-
-
-
-/*************************************************************************/
-/*								 	 */
-/*	Sample N cases from cases Fp through Lp				 */
-/*								 	 */
-/*************************************************************************/
-
-
-void Sample(c50_context *Context, CaseNo Fp, CaseNo Lp, CaseNo N)
-/*   ------  */
-{
-    CaseNo	i, j;
-    double	Interval;
-
-    Interval = No(Fp, Lp) / (double) N;
-
-    ForEach(i, 0, N-1)
-    {
-	j = (i + 0.5) * Interval;
-
-	assert(j >= 0 && Fp + j <= Lp);
-
-	Swap(Fp + i, Fp + j);
-    }
-}
-
-
-
-/*************************************************************************/
-/*								 	 */
 /*	Evaluate splits and choose best attribute to split on.		 */
-/*	If Context->splits.sampled, Context->splits.gain[] and Context->splits.information[] have been estimated on		 */
-/*	sample and unlikely candidates are not evaluated on all cases	 */
 /*								 	 */
 /*************************************************************************/
 
 
 Attribute ChooseSplit(c50_context *Context, CaseNo Fp, CaseNo Lp,
-		      CaseCount Cases, Boolean sampled)
+		      CaseCount Cases)
 /*        -----------  */
 {
     Attribute	Att;
-    int		i, j;
 
 
     /*  For each available attribute, find the information and gain  */
 
     Context->splits.waiting_count = 0;
 
-    if ( sampled )
+    for ( Att = Context->schema.max_attribute ; Att > 0 ; Att-- )
     {
-	/*  If samples have been used, do not re-evaluate discrete atts
-	    or atts that have low GR  */
+	Context->splits.gain[Att] = None;
 
-	for ( Att = Context->schema.max_attribute ; Att > 0 ; Att-- )
+	if ( Skip(Att) || Att == Context->schema.class_attribute )
 	{
-	    if ( ! Continuous(Att) ) continue;
-
-	    if ( Context->splits.estimated_max_gain_ratio[Att] >= Context->splits.value_threshold )
-	    {
-		/*  Add attributes in reverse order of estimated max GR  */
-
-		for ( i = 0 ;
-		      i < Context->splits.waiting_count && Context->splits.estimated_max_gain_ratio[Context->splits.waiting_attributes[i]] < Context->splits.estimated_max_gain_ratio[Att] ;
-		      i++ )
-		    ;
-
-		for ( j = Context->splits.waiting_count-1 ; j >= i ; j-- )
-		{
-		    Context->splits.waiting_attributes[j+1] = Context->splits.waiting_attributes[j];
-		}
-		Context->splits.waiting_count++;
-
-		Context->splits.waiting_attributes[i] = Att;
-	    }
-	    else
-	    {
-		/*  Don't use -- attribute hasn't been fully evaluated.
-		    Leave Context->splits.gain unchanged to get correct count for Possible  */
-
-		Context->splits.information[Att] = -1E6;	/* negative so GR also negative */
-	    }
+	    continue;
 	}
-    }
-    else
-    {
-	for ( Att = Context->schema.max_attribute ; Att > 0 ; Att-- )
-	{
-	    Context->splits.gain[Att] = None;
 
-	    if ( Skip(Att) || Att == Context->schema.class_attribute )
-	    {
-		continue;
-	    }
-
-	    Context->splits.waiting_attributes[Context->splits.waiting_count++] = Att;
-	}
+	Context->splits.waiting_attributes[Context->splits.waiting_count++] = Att;
     }
 
     ProcessQueue(Context, Fp, Lp, Cases);
@@ -647,7 +489,6 @@ static SplitResult ReadSplitResult(c50_context *Context, Attribute Att)
     SplitResult Result{};
     Result.Gain = Context->splits.gain[Att];
     Result.Information = Context->splits.information[Att];
-    Result.EstimatedMaxGR = Context->splits.estimated_max_gain_ratio[Att];
     Result.Threshold = Context->splits.thresholds[Att];
     if ( ! Context->splits.subset_counts.empty() )
     {
@@ -663,7 +504,6 @@ static void PublishSplitResult(c50_context *Context, Attribute Att,
 {
     Context->splits.gain[Att] = Result.Gain;
     Context->splits.information[Att] = Result.Information;
-    Context->splits.estimated_max_gain_ratio[Att] = Result.EstimatedMaxGR;
     Context->splits.thresholds[Att] = Result.Threshold;
     if ( ! Context->splits.subset_counts.empty() )
     {
@@ -678,8 +518,6 @@ static bool CanEvaluateQueueInParallel(c50_context *Context,
     constexpr size_t MinimumCases = 10000;
     return Context->split_worker_count > 1 &&
            Context->splits.waiting_count > 1 &&
-           ! Context->splits.sampled &&
-           Context->splits.sample_fraction == 1 &&
            Context->options.verbosity == 0 &&
            WFp >= 0 && WLp >= WFp &&
            static_cast<size_t>(WLp - WFp) + 1 >= MinimumCases;
@@ -814,8 +652,6 @@ void ProcessQueue(c50_context *Context, CaseNo WFp, CaseNo WLp,
         return;
     }
 
-    float GR;
-
     for ( ; Context->splits.waiting_count > 0 ; )
     {
         Attribute Att =
@@ -826,26 +662,6 @@ void ProcessQueue(c50_context *Context, CaseNo WFp, CaseNo WLp,
         {
             EvalDiscrSplit(Context, *Context->training.environment, Result,
                            Att, WCases);
-        }
-        else if ( Context->splits.sample_fraction < 1 )
-        {
-            EstimateMaxGR(Context, *Context->training.environment, Result,
-                          Att, WFp, WLp);
-        }
-        else if ( Context->splits.sampled )
-        {
-            Result.Information = -1E16;
-            if ( Result.EstimatedMaxGR > Context->splits.value_threshold )
-            {
-                EvalContinuousAtt(Context, *Context->training.environment,
-                                  Result, Att, WFp, WLp);
-                if ( Result.Information > Epsilon &&
-                     (GR = Result.Gain / Result.Information) >
-                         Context->splits.value_threshold )
-                {
-                    Context->splits.value_threshold = GR;
-                }
-            }
         }
         else
         {
@@ -986,14 +802,6 @@ void EvalDiscrSplit(c50_context *Context, SplitWorkspace &Workspace, SplitResult
 
 	Result.Gain = None;
     }
-}
-
-
-void EvalDiscrSplit(c50_context *Context, Attribute Att, CaseCount Cases)
-{
-    SplitResult Result = ReadSplitResult(Context, Att);
-    EvalDiscrSplit(Context, *Context->training.environment, Result, Att, Cases);
-    PublishSplitResult(Context, Att, Result);
 }
 
 

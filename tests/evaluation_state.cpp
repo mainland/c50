@@ -144,7 +144,6 @@ static void operation(c50_context *Context, void *data)
     Context->options.leaf_ratio = 0;
     Context->options.confidence_factor = 0.25f;
     Context->options.sample_fraction = 0;
-    Context->splits.sample_fraction = 1;
     Context->last_model_extension = nullptr;
 
     c50_output_init_memory(&Context->classifier_output);
