@@ -363,6 +363,14 @@ Models and cost files may use an original name when it identifies one
 class. An ambiguous name produces a parse error. Release 2.07 may reject a
 model that uses the higher-precision names.
 
+The names reader rejects a defined target with `cannot define target
+attribute` according to the number of class thresholds, as Release 2.07 does.
+A discrete target, or a continuous target with one threshold, as in `y: 10.`,
+is rejected. A continuous target with two or more thresholds, as in
+`y: 10, 30.`, is accepted, and the classifier computes each case's class from
+the definition. The library and `c5.0` behave alike. This project keeps the
+rule, because rejecting those schemas would change which schemas load.
+
 ### Model loading
 
 Serialized properties must use the quoted syntax emitted by C5.0. Unquoted
