@@ -19,6 +19,42 @@ int main()
             "no, yes: 3e38\nyes, no: 2.5e38\n");
         if (large.predict(context, "0, ?\n").class_index(0) != 1)
             throw std::runtime_error("large expected costs ignored");
+        // A rejected entry names the value and the reason, or what is missing.
+        struct rejected_costs {
+            const char *text;
+            const char *message;
+        };
+        for (const auto &entry : {
+                 rejected_costs{"no, yes: 1e-46\n",
+                                "bad cost value `1e-46' (below the single-precision range)"},
+                 rejected_costs{"no, yes: 1e50\n",
+                                "bad cost value `1e50' (above the single-precision range)"},
+                 rejected_costs{"no, yes: -1e-50\n",
+                                "bad cost value `-1e-50' (negative)"},
+                 rejected_costs{"no, yes: -1\n", "bad cost value `-1' (negative)"},
+                 rejected_costs{"no, yes: inf\n", "bad cost value `inf' (not finite)"},
+                 rejected_costs{"no, yes: nan\n", "bad cost value `nan' (not finite)"},
+                 rejected_costs{"no, yes: 2junk\n",
+                                "bad cost value `2junk' (not a number)"},
+                 rejected_costs{"no, yes\n",
+                                "bad cost value (no cost follows the classes `no' and `yes')"},
+                 rejected_costs{"no\n",
+                                "bad class (no actual class follows the predicted class `no')"},
+                 rejected_costs{"no, maybe: 2\n", "bad class `maybe'"}}) {
+            bool rejected = false;
+            try {
+                c50::model::train(context, c50::model_kind::tree, names, data, {},
+                                  entry.text);
+            } catch (const c50::exception &error) {
+                rejected = error.code() == c50::error_code::parse_error &&
+                           std::string(error.what()).find(entry.message) !=
+                               std::string::npos;
+                if (!rejected)
+                    std::cerr << "costs " << entry.text << "gave: " << error.what()
+                              << '\n';
+            }
+            if (!rejected) throw std::runtime_error("costs message is wrong");
+        }
         for (auto kind : {c50::model_kind::tree, c50::model_kind::rules}) {
             for (const auto &costs : {"no, yes: 0\nyes, no: 0\n", "no, yes: 0\n",
                 "no, yes: 1e100\n", "no, yes: 1e-100\n",

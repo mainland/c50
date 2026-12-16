@@ -1056,6 +1056,43 @@ run_case soft-threshold-missing soft-thresholds tree -p
 run_case soft-threshold-missing tree tree
 run_case basic sample tree -S 70 -I 17
 
+# A rejected costs entry names the value and the reason, or what is missing,
+# and the run still exits with status 1.
+run_bad_costs()
+{
+    costs_name=$1
+    costs_text=$2
+    costs_message=$3
+
+    mkdir "$test_dir/bad-costs-$costs_name"
+    (
+        cd "$test_dir/bad-costs-$costs_name"
+        printf 'a, b.\nx: continuous.\n' > bad.names
+        printf '1, a\n2, b\n3, a\n4, b\n' > bad.data
+        printf '%s\n' "$costs_text" > bad.costs
+
+        set +e
+        "$binary" -f bad > output.raw 2>&1
+        costs_status=$?
+        set -e
+        if test "$costs_status" -ne 1 ||
+            ! grep -F -x "*** line 1 of \`bad.costs': $costs_message" \
+                output.raw > /dev/null; then
+            printf 'wrong diagnostic for costs %s\n' "$costs_name" >&2
+            cat output.raw >&2
+            exit 1
+        fi
+    )
+}
+
+run_bad_costs underflow 'a, b: 1e-46' \
+    "bad cost value \`1e-46' (below the single-precision range)"
+run_bad_costs negative 'a, b: -2' "bad cost value \`-2' (negative)"
+run_bad_costs missing-cost 'a, b' \
+    "bad cost value (no cost follows the classes \`a' and \`b')"
+run_bad_costs missing-class 'a' \
+    "bad class (no actual class follows the predicted class \`a')"
+
 # The training and held-out reads report empty class tokens. Counting tokens
 # beforehand must leave the diagnostic budget available for those reads.
 (

@@ -40,6 +40,7 @@
 #include "extern.i"
 #include "c50_api_internal.h"
 #include <cerrno>
+#include <cmath>
 #include <string>
 
 namespace c50::core {
@@ -86,12 +87,16 @@ void GetMCostsInput(c50_context *Context, c50_input *Cf)
     while ( ReadNameInput(Context, Cf, Name, NameCapacity, ':') )
     {
 	Pred = CostClass(Context, Name);
+	const std::string PredName = Name;
 
 	if ( ! ReadNameInput(Context, Cf, Name, NameCapacity, ':') )
 	{
-	    Error(Context, BADCOSTCLASS, Name, "");
+	    Error(Context, BADCOSTCLASS, "",
+		  ("no actual class follows the predicted class `" + PredName +
+		   "'").c_str());
 	}
 	Real = CostClass(Context, Name);
+	const std::string RealName = Name;
 
         const bool have_value = ReadNameInput(Context, Cf, Name, 1000, ':');
         char *end = Name;
@@ -99,11 +104,28 @@ void GetMCostsInput(c50_context *Context, c50_input *Cf)
         Val = have_value ? strtof(Name, &end) : 0;
         // A libc may signal underflow even when rounding to FLT_MIN.
         const bool positive_underflow = Val > 0 && Val <= FLT_MIN;
-	if ( !have_value || end == Name || *end ||
-             (errno == ERANGE && !positive_underflow) ||
+	const bool out_of_range = errno == ERANGE && !positive_underflow;
+	if ( !have_value || end == Name || *end || out_of_range ||
              !isfinite(Val) || Val < 0 )
 	{
-	    Error(Context, BADCOST, "", "");
+	    /*  Name the value and the reason, so that a rejected entry can be
+		found in the text.  */
+
+	    if ( ! have_value )
+	    {
+		Error(Context, BADCOST, "",
+		      ("no cost follows the classes `" + PredName + "' and `" +
+		       RealName + "'").c_str());
+	    }
+	    else
+	    {
+		Error(Context, BADCOST, Name,
+		      end == Name || *end ? "not a number" :
+		      ! out_of_range && ! isfinite(Val) ? "not finite" :
+		      std::signbit(Val) ? "negative" :
+		      std::isinf(Val) ? "above the single-precision range" :
+		      "below the single-precision range");
+	    }
 	    Val = 1;
 	}
 

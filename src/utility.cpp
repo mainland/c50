@@ -502,7 +502,18 @@ void ErrorContext(c50_context *Context, int ErrNo, const char *S1,
 	    break;
 
 	case BADCOST:
-	    AppendFormatted(Buffer, E_BADCOST, S1);
+	    if ( ! *S2 )
+	    {
+		AppendFormatted(Buffer, E_BADCOST, S1);
+	    }
+	    else if ( *S1 )
+	    {
+		AppendFormatted(Buffer, "bad cost value `%s' (%s)\n", S1, S2);
+	    }
+	    else
+	    {
+		AppendFormatted(Buffer, "bad cost value (%s)\n", S2);
+	    }
 	    Quit = true;
 	    break;
 
