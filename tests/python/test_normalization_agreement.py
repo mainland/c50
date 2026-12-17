@@ -37,7 +37,6 @@ LINES = [
     "x\x85",
     "x\u00a0",
     "x\u2003 ",
-    "x\x00",
     " lead",
 ]
 
@@ -50,8 +49,7 @@ def script_expression() -> str:
     return match.group(1)
 
 
-def test_trailing_characters_match_the_script() -> None:
-    text = "\n".join(LINES) + "\n"
+def run_script(text: str) -> list[str]:
     stripped = subprocess.run(
         ["sed", "-e", script_expression()],
         input=text.encode("utf-8", errors="surrogateescape"),
@@ -59,4 +57,29 @@ def test_trailing_characters_match_the_script() -> None:
         capture_output=True,
         check=True,
     ).stdout.decode("utf-8", errors="surrogateescape")
-    assert compare.normalize_output(text) == stripped.split("\n")
+    return stripped.split("\n")
+
+
+def is_gnu_sed() -> bool:
+    # BSD sed rejects --version. BusyBox accepts it but prints a line that does
+    # not start with this prefix.
+    version = subprocess.run(
+        ["sed", "--version"], capture_output=True, text=True, check=False
+    )
+    return version.returncode == 0 and version.stdout.startswith(
+        "sed (GNU sed)"
+    )
+
+
+def test_trailing_characters_match_the_script() -> None:
+    text = "\n".join(LINES) + "\n"
+    assert compare.normalize_output(text) == run_script(text)
+
+
+def test_nul_byte_matches_gnu_sed() -> None:
+    # GNU sed keeps a NUL byte, as normalize_output does. BSD sed on macOS
+    # drops it.
+    if not is_gnu_sed():
+        pytest.skip("only GNU sed keeps a NUL byte in a line")
+    text = "x\x00\n"
+    assert compare.normalize_output(text) == run_script(text) == ["x\x00", ""]
